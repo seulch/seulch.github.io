@@ -3,7 +3,9 @@ import {carBox,diskHit,dimensions,markImpact} from './collision.js';
 import {fits,settle,travel,walk,footHit,resetDynamics,tickDebris} from './street-physics.js';
 import {places,limits,streetSamples,rng,snapRoad,offset,road,heading,dist,clamp,route,delta,inside,clear,blend} from './map.js';
 import {approach,advance,passengerRoute,crossesVehicle,walkAround} from './transfer.js';
-import {makeCar,updateCar,setCarColor,setCarOccupants,poseBoarding,posePassenger,finishBoarding} from './vehicles.js';
+import {recordDamage} from './vehicles/damage.js';
+import {makeSteam} from './vehicles/steam.js';
+import {makeCar,updateCar,groundCar,setCarDamage,setCarColor,setCarOccupants,poseBoarding,posePassenger,finishBoarding} from './vehicles.js';
 import {makeActor,animateActor,setOutfit,trackFootContacts} from './actors.js';
 import {makeContacts} from './actors/contact.js';
 import {colors,weapons,mission,names} from './session.js';
@@ -120,14 +122,21 @@ function streetProp(i){
 const lateral=(p,q)=>abs((q.x-p.x)*cos(p.yaw)-(q.z-p.z)*sin(p.yaw));
 const roadSpeed=c=>(c.speed<0?-1:1)*Math.hypot(c.speed,c.slip||0);
 const dot=(p,q)=>(q.x-p.x)*sin(p.yaw)+(q.z-p.z)*cos(p.yaw);
-function carData(c){return {x:c.x,z:c.z,yaw:c.yaw,type:c.type,hp:c.hp};}
+const copyDamage=marks=>marks.map(({x,z,depth,span,slide})=>({x,z,depth,span,slide}));
+function carData(c){
+  const data={x:c.x,z:c.z,yaw:c.yaw,type:c.type,hp:c.hp};
+  if(c.damage.length)data.damage=copyDamage(c.damage);
+  return data;
+}
+const injury=loss=>loss>4.1?min(49,.041*(loss-3)**2+.16*(loss-4)):0;
 function place(obj,p){obj.position.set(p.x,.067,p.z);obj.rotation.y=p.yaw;}
 function walkToward(w,to,pace,dt){
   stride(w,heading(w,to),pace,dt,dist(w,to));
 }
 const firstTurn=offset(places.garage.parking,places.garage.parking.yaw,23);
 export class StreetLife{
-  constructor(scene,s,audio,say){
+  constructor(scene,s,audio,say,ground){
+    this.ground=ground;
     this.s=s;this.audio=audio;this.say=say;
     const group=this.group=new T.Group();scene.add(group);
     this.time=0;this.threatTime=0;this.outOfSight=0;this.caught=0;this.fireDelay=0;this.reload=0;
@@ -176,6 +185,7 @@ export class StreetLife{
     }
     this.onProp=(o,c,h,speed)=>this.breakProp(o,c,h,speed);
     this.effects();
+    this.steam=makeSteam(group);
     this.spawnStep();
     if(s.heat)this.raise(s.heat);
   }
@@ -187,7 +197,15 @@ export class StreetLife{
   car(type,loc,task,col){
     const model=makeCar(type,col);this.group.add(model);
     const car={model,type,task,hp:100,speed:0,steer:0,yaw:loc.yaw||0,x:loc.x,z:loc.z,active:true,cool:0};
+    car.damage=copyDamage(loc.damage||[]);
+    if(car.damage.length)setCarDamage(model,car.damage);
     this.cars.push(car);return car;
+  }
+  repair(car){
+    car.hp=100;car.collision=null;
+    if(!car.damage.length)return;
+    car.damage.length=0;
+    setCarDamage(car.model,car.damage);
   }
   effects(){
     const markers=[streetProp(0),streetProp(1)];
@@ -254,6 +272,7 @@ export class StreetLife{
         n.x=pos.x;n.z=pos.z;n.yaw=n.bearing;best=score;
       }
     }
+    if(!walk)this.repair(n);
     n.hp=100;n.flee=0;n.dead=0;n.blocked=0;n.avoid=0;n.passSide=null;
     n.cruise=walk?1.1+Math.random()*.56:6+Math.random()*6;n.speed=n.cruise;n.stuck=0;
   }
@@ -412,7 +431,15 @@ export class StreetLife{
     const last=player.collision;
     if(event.loss<1.25||last&&last.age<.31&&event.loss<last.severity*23+2)return result;
     const {severity,material,slide}=markImpact(player,event);
-    if(event.loss>4.1)this.hurt(min(49,.041*(event.loss-3)**2+.16*(event.loss-4)));
+    if(recordDamage(player,event))setCarDamage(player.model,player.damage);
+    if(event.loss>4.1)this.hurt(injury(event.loss));
+    if(other){
+      // Same impulse, opposite direction. The lighter vehicle takes more damage.
+      const hit={...event,loss:event.loss*dimensions(player.type).mass/dimensions(other.type).mass};
+      markImpact(other,hit);
+      other.hp=max(1,other.hp-injury(hit.loss));
+      if(recordDamage(other,hit))setCarDamage(other.model,other.damage);
+    }
     this.audio.fx('crash',severity,material,slide);
     this.impact=.36+severity*.32;
     return result;
@@ -529,7 +556,7 @@ export class StreetLife{
         pos=offset(q,q.yaw,0,-min(1.55,q.width/4));
         if(dist(p,pos)>29&&!inside(pos.x,pos.z,1.2)&&!this.blockingCar(pos))break;
       }
-      Object.assign(c,pos);resetDynamics(c);
+      Object.assign(c,pos);resetDynamics(c);this.repair(c);
       c.active=true;c.hp=105;c.yaw=heading(c,p);c.speed=5;c.wait=0;c.foot=false;c.target=null;c.cool=2;
       settle(c);c.officer.hp=90;c.officer.active=false;c.officer.cool=1.5;
     }
@@ -734,15 +761,16 @@ export class StreetLife{
     const transfer=this.boarding;
     if(!p.car&&!transfer)animateActor(p.model,dt,p.speed,pose);
     this.footShadow.visible=!p.car;
-    if(indoors){this.contacts.update(true);return;}
+    if(indoors){this.steam.hide();this.contacts.update(true);return;}
     for(const c of this.cars){
       c.model.visible=c.active&&dist(c,p)<[85,119,165][quality];
       if(!c.model.visible)continue;
-      place(c.model,c);c.model.position.y=road(c)?.012:.067;c.model.rotation.order='YXZ';c.model.rotation.z=c.roll||0;
+      place(c.model,c);
+      const shifted=groundCar(c.model,this.ground,c,dt);
       const driving=c===transfer?.car?transfer.elapsed>=transfer.walk:c===p.car;
       const who=driving?'player':c.task==='traffic'?'civilian':c.task==='patrol'&&!c.foot?'police':null;
       setCarOccupants(c.model,who,s.coat,driving&&s.crew.includes('mina'),driving&&s.crew.includes('tae'));
-      if(c.task!=='parked'||c.speed||c.slip)updateCar(c.model,dt,c.speed,c.steer,c.brake,c.task==='patrol',c.collision);
+      if(shifted||c.task!=='parked'||c.speed||c.slip||c.collision)updateCar(c.model,dt,c.speed,c.steer,c.brake,c.task==='patrol',c.collision);
     }
     const show=(w,visible)=>{
       w.model.visible=w.shadow.visible=visible;
@@ -777,6 +805,7 @@ export class StreetLife{
         w.shadow.visible=w.model.visible;
       }
     }
+    this.steam(this.cars,p,dt,quality);
     this.contacts.update(false);
     for(const f of this.trails)if(this.time>=f.userData.expire)f.visible=false;
     this.muzzle.intensity*=.52;

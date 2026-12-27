@@ -1,0 +1,183 @@
+// Rest-space safety glass. No material, sampler or per-frame JS state of its own.
+// halfSize = half width and half length. The lamp footprint matches damage.js.
+export const fractureGLSL = /* glsl */ `
+float fractureLampLoss(float side,float end,vec4 hit,vec2 halfSize){
+  // Keep a healthy light on the other side, except when a broad, centered
+  // head-on impact reaches both inboard ends of the lightbar.
+  float u=(hit.x-side*halfSize.x*.675)/(hit.w*.86+.17);
+  float v=(hit.y-end*halfSize.y)/.58;
+  float energy=hit.z*.42*(1.-.81*min(1.,u*u+v*v));
+  return smoothstep(.095,.251,energy);
+}
+vec2 ldfNoise(vec2 v){
+  vec3 p=fract(v.xyx*vec3(.1031,.1030,.0973));
+  p+=dot(p,p.yzx+33.33);
+  return fract((p.xx+p.yz)*p.zy);
+}
+
+// Integrate a thin fissure over the pixel footprint. At driving distance a
+// hairline loses contrast instead of growing into a thick painted stripe.
+float ldfLine(float d,float width,float px){
+  return (1.-smoothstep(max(0.,width-px*.61),width+px*.61,d))*min(1.,width*1.65/px);
+}
+
+// Tempered safety glass dices into small, individually tilted fragments. Two
+// nearest scattered nuclei give the boundary, the closest one its glint.
+vec2 ldfChips(vec2 q,float grain,float px,float seed){
+  vec2 site=mat2(.92,.392,-.392,.92)*q/grain+seed;
+  vec2 cell=floor(site), f=site-cell;
+  float first=5., second=5., glint=0.;
+  for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+    vec2 o=vec2(float(i),float(j)), r=ldfNoise(cell+o);
+    vec2 u=o+.04+.92*r-f;
+    float d=dot(u,u);
+    if(d<first){second=first;first=d;glint=r.x;}
+    else second=min(second,d);
+  }
+  float edge=(sqrt(second)-sqrt(first))*grain;
+  float thin=ldfLine(edge,.060*grain,px);
+  float lod=smoothstep(.20,.67,px/grain);
+  return mix(vec2(thin,glint*glint),vec2(.11,.28),lod);
+}
+
+// Piecewise planar distortion. Fracture paths kink at irregular intervals,
+// even on adjacent cracks. There is no repeating wave along a fissure.
+vec2 ldfKink(vec2 p){
+  vec2 b=floor(p), f=fract(p);
+  return ldfNoise(b)*(1.-max(f.x,f.y))+ldfNoise(b+1.)*min(f.x,f.y)
+    +ldfNoise(b+step(f.yx,f.xy))*abs(f.x-f.y)-.5;
+}
+
+// A laminated pane holds together. Radial cracks follow broken, kinked
+// trajectories. Cross-cracks meet at shared joints on the rays, but many
+// sectors have missing links and only a few longer branches reach the edge.
+float ldfStar(vec2 q,float seed,float count,float width,float px){
+  float r=length(q);
+  vec2 dent=ldfKink(q*10.7+seed);
+  vec2 nick=ldfKink(q*34.5+seed+15.);
+  q+=(.038*dent+.011*nick)*smoothstep(.004,.23,r);
+  width*=(1.+.79*nick.y-.35*r);
+  r=length(q);
+  float a=count*fract(atan(q.y,q.x+.000001)*.15915494+seed);
+  float k=floor(a);
+  if(fract(a)<.12+.76*ldfNoise(vec2(k,seed)).x)k-=1.;
+  // Wrap the ray indices so the polar seam has exactly the same topology.
+  vec2 i=mod(vec2(k,k+1.),count);
+  vec2 left=ldfNoise(vec2(i.x,seed)),right=ldfNoise(vec2(i.y,seed));
+  vec2 angle=vec2(a-k-.12-.76*left.x,k+1.12+.76*right.x-a);
+  float u=angle.x/(angle.x+angle.y);
+  float arc=r*6.2831853/count;
+  vec2 edge=arc*angle;
+  float dist=min(edge.x,edge.y);
+  float reach=.41+.62*(edge.x<edge.y?left.y:right.y);
+  float radial=ldfLine(dist,width,px)*(1.-smoothstep(reach-.09,reach,r));
+  // A shallow secondary break starts at a random position on the main crack.
+  float fork=r-(.10+.38*left.x);
+  float branch=ldfLine(abs(edge.x-fork*(.095+.19*right.y)),width*.62,px);
+  branch*=step(.34,left.y)*smoothstep(0.,.009,fork)*(1.-smoothstep(.10,.21+.15*right.x,fork));
+  float band=floor(sqrt(r)*5.4);
+  vec2 pair=vec2(ldfNoise(vec2(i.x+71.,seed+band)).x,ldfNoise(vec2(i.y+71.,seed+band)).x);
+  vec2 t=(band+.15+.70*pair)/5.4;
+  float chord=mix(t.x*t.x,t.y*t.y,u);
+  // Interpolate the endpoints as a chord rather than a perfect concentric ring.
+  chord*=1.-angle.x*angle.y*(19.74/(count*count));
+  float limit=.41+.62*min(left.y,right.y);
+  float link=ldfLine(abs(r-chord),width*.72,px)*step(chord*.93,pair.x);
+  link*=1.-smoothstep(limit-.12,limit-.025,chord);
+  return max(radial,max(.81*branch,.87*link));
+}
+
+// hit = local contact X/Z, normalized crush depth and zone width (metres).
+void applyFracture(vec3 p,vec4 part,vec4 hit,vec2 halfSize,inout vec3 light,inout float alpha){
+  if(hit.z<=.27)return;
+  bool lens=part.z< -4.5;
+  bool pane=part.z< -.5;
+  bool emitter=(part.w>.5&&part.w<3.5)||(part.w>7.5&&part.w<9.5)||part.w>15.5;
+  bool van=halfSize.y>2.45;
+  if(!pane&&!emitter)return;
+  float seed=fract(dot(hit.xy,vec2(.671,.823))+hit.w*.417)*43.319;
+  vec2 rnd=ldfNoise(vec2(seed,hit.z));
+  vec2 delta;
+  float extent,stress;
+  bool tempered=false;
+  if(lens||emitter){
+    if(abs(p.z)<halfSize.y-.425||abs(p.x)<.296||p.y<.525||p.y>.868)return;
+    float loss=fractureLampLoss(sign(p.x),sign(p.z),hit,halfSize);
+    if(loss<.018)return;
+    // The impact point of a corner strike sits at the outside of the lens.
+    // Extinguish individual projector bowls, not half of each light bulb.
+    float center=clamp(.56+.66*(abs(hit.x)-.56),.382,.724);
+    float y=p.z<0.?.701:(van?.758:.633);
+    delta=vec2(abs(p.x)-center,p.y-y-.028*(rnd.y-.5));
+    if(emitter){
+      float unit=abs(p.x);
+      if(part.w>15.5)unit=.459+clamp(floor((unit-.459)/.101+.5),0.,2.)*.101;
+      float cutoff=.17+.64*min(1.,abs(unit-center)/.32);
+      float failed=smoothstep(cutoff-.10,cutoff+.064,loss);
+      light*=mix(1.-.18*loss,part.w>15.5?.0018:.009,failed);
+      return;
+    }
+    stress=sqrt(loss);
+    extent=.055+stress*.145;
+  }else{
+    bool side=part.z< -2.5;
+    bool front=part.z< -1.5;
+    float atEnd=smoothstep(halfSize.y-.83,halfSize.y-.24,abs(hit.y));
+    if(side){
+      if(hit.x*p.x<.15||atEnd>.89)return;
+      stress=smoothstep(.32,.91,hit.z)*(1.-atEnd);
+      // A low pressure point near the beltline. Keep it clear of the thick
+      // A/C pillars where a side strike can project outside a tapered window.
+      float z=clamp(hit.y*.91,van?-2.10:-1.12,van?1.51:.61);
+      float y=van?1.13+.38*rnd.y:1.002+.117*rnd.y;
+      delta=vec2(p.z-z,p.y-y);
+      tempered=true;
+      extent=.14+.345*stress;
+    }else{
+      if(atEnd<.10||(front?hit.y<0.:hit.y>0.))return;
+      stress=atEnd*smoothstep(front?.42:.35,.98,hit.z);
+      // Use the actual rake of each screen as the vertical coordinate. The
+      // van's nearly vertical backlight needs a separate, height-based basis.
+      float across=clamp(hit.x*.67+.11*(rnd.x-.5),-.58,.58);
+      float v=front?((van?2.04:1.20)-p.z)*(van?1.39:1.15)
+                   :(van?p.y-.945:(p.z+(halfSize.x>.94?1.842:1.757))*1.105);
+      delta=vec2(p.x-across,v-(.136+.236*rnd.y));
+      tempered=!front;
+      extent=.158+(.372+.19*rnd.x)*stress;
+    }
+    if(stress<.006)return;
+  }
+
+  // Derivatives are taken on the unwarped sheet. Keep expensive cellular
+  // detail confined to a small fracture patch and fade it at distance.
+  float px=max(.00016,max(length(dFdx(delta)),length(dFdy(delta))));
+  float r=length(delta)/extent;
+  if(r>1.||px>.052)return;
+  float fade=smoothstep(0.,.19,stress)*(1.-smoothstep(.018,.052,px));
+  float edge=1.-smoothstep(.68,1.,r);
+  float width=lens?.00086:.00124+.00053*stress;
+  float spokes=lens?9.:(tempered?12.:16.);
+  float line=ldfStar(delta/extent,seed,spokes,width/extent,px/extent);
+  float grit=lens?.106:(tempered?.49:.148);
+  // A granular break grows in patches between stress lines, not a round stamp.
+  float cluster=r;
+  if(tempered&&r<.64)cluster+=.18*ldfKink(delta*(6.4/extent)+seed).x+.10*delta.y/extent;
+  float core=1.-smoothstep(grit*.4,grit,cluster);
+  float chips=0., sheen=0.;
+  if(core>0.){
+    float grain=lens?.0035:(tempered?.019:.009);
+    vec2 shard=px>.72*grain?vec2(.11,.28):ldfChips(delta,grain,px,seed);
+    chips=core*shard.x;
+    sheen=core*shard.y;
+  }
+  float fracture=max(line*(tempered?.67:1.),chips);
+  float opacity=fade*edge*min(1.,.90*fracture+.38*sheen+.16*core);
+  // Edges scatter neutral sky light. In a lit lens only a little of the
+  // intact reflector colour comes through the opaque torn edge.
+  float energy=clamp(dot(light,vec3(.23,.67,.10)),.0,.25);
+  vec3 silver=vec3(.65,.83,.94)*(.235+energy+.165*sheen+.11*line);
+  if(lens&&p.z<0.)silver*=vec3(1.,.65,.6);
+  light=mix(light,silver,opacity);
+  alpha=mix(alpha,.982,opacity);
+}
+`;

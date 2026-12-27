@@ -1,3 +1,4 @@
+import {wheelGround} from './vehicles/ground.js';
 import {districtMaps} from './platform.js';
 import {garden,hotelExterior} from './concourse.js';
 import {exteriorShadows} from './street-shadows.js';
@@ -63,10 +64,12 @@ function plant(batch,point,h,id){
     batch.face(0,0,-.02,width,height,Math.cos(a),Math.sin(a),'#b4babe',rect);
   }
 }
-function makeSector(q,mat,leaves,glassMat){
+function makeSector(q,mat,leaves,glassMat,ground){
   const batch=new Batch(),trees=new Batch(),glass=new Batch();
   trees.plants=q.plants=[];
+  if(!q.profiled)batch.curb=ground.curb;
   for(const r of q.roads)roadPaint(batch,r);
+  q.profiled=true;
   for(const {p,x,side,transformer,planting} of q.lights){
     batch.origin(p,p.yaw);
     streetlamp(batch,p,side,transformer);
@@ -101,7 +104,7 @@ function makeSector(q,mat,leaves,glassMat){
   if(glass.idx.length)result.push(glass.mesh(glassMat));
   return result;
 }
-function citySectors(world,mat,leaves,glassMat){
+function citySectors(world,mat,leaves,glassMat,ground){
   const nearby=avenue(world,mat.uniforms);
   const groups=new Map(),size=streetSectorSize,active=new Set();
   // Mesh lifetimes belong to this scene. The placement arrays are shared
@@ -122,7 +125,7 @@ function citySectors(world,mat,leaves,glassMat){
     for(let i=cx-4;i<=cx+4;i++)for(let j=cz-4;j<=cz+4;j++){
       const q=groups.get(i*1000+j);
       if(!q||q.items||dist(p,q)>limit+68)continue;
-      q.items=makeSector(q,mat,leaves,glassMat);
+      q.items=makeSector(q,mat,leaves,glassMat,ground);
       active.add(q);for(const mesh of q.items){
         mesh.visible=mesh.material!==glassMat||dist(p,q)<147;
         world.add(mesh);
@@ -184,7 +187,8 @@ export async function createCity(renderer,scene){
   },reflection,shadows.uniforms);
   const movingLights=roadLighting(u),props=streetProps(world),spray=tireSpray(world);
   const leaves=makeFoliage(toTex(tree,true),u);
-  const update=citySectors(world,mat,leaves,makeShopGlass(u)),showWires=utilityLines(world,streetSamples);
+  const ground=wheelGround(surfaces);
+  const update=citySectors(world,mat,leaves,makeShopGlass(u),ground),showWires=utilityLines(world,streetSamples);
   const landGroup=new T.Group();world.add(landGroup);
   land(landGroup,surfaces,deck);
   const street=new T.Mesh(new T.PlaneGeometry(6800,5400),deck(0));street.rotation.x=-Math.PI/2;world.add(street);
@@ -361,7 +365,7 @@ export async function createCity(renderer,scene){
     update(p,quality);props(p,quality);
     return Promise.race([Promise.all([update.ready(),props.ready()]),new Promise(resolve=>setTimeout(resolve,450))]);
   }
-  return {world,render,atlas,mat,update,setInterior,roomLight,prepareStreet,streetView,
+  return {world,ground,render,atlas,mat,update,setInterior,roomLight,prepareStreet,streetView,
     setRoom(value){room=value;if(!room)roomLight.reset();}
   };
 }

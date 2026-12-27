@@ -38,7 +38,7 @@ export class Game{
     this.ui.progress('Opening the streets of Gangnam');
     this.dress=await dressStreets(city.world,city.mat.uniforms);
     this.rooms=await createInteriors(this.scene,city);
-    this.life=new StreetLife(this.scene,this.s,this.audio,t=>this.say(t));
+    this.life=new StreetLife(this.scene,this.s,this.audio,t=>this.say(t),city.ground);
     this.gigs=new Gigs(this);this.navigation=new Navigation(this);this.hud=new Hud(this);
     this.staff=new Map();this.guest=makeActor('civilian',4);this.staff.set('clinic',this.guest);this.guest.visible=false;this.scene.add(this.guest);
     this.touch=new TouchControls(this);this.input();
@@ -356,12 +356,13 @@ export class Game{
     if(p.car)p.car.task='parked';
     p.car=null;Object.assign(p,{...offset(spot,spot.yaw,-3.68),yaw:spot.yaw,speed:0,y:0,vy:0});
     if(step?.keep&&life.required)life.ride=life.required;
-    Object.assign(life.ride,spot,{hp:100,speed:0,slip:0,spin:0,collision:null,task:'parked',active:true});
+    life.repair(life.ride);
+    Object.assign(life.ride,spot,{speed:0,slip:0,spin:0,task:'parked',active:true});
     if(step?.take&&life.required)life.required.active=false;
     s.timeLeft=step?.seconds||0;
     life.spawnStep();
     this.view=p.yaw;this.pitch=0;
-    if(step?.keep&&life.required){life.required.hp=100;life.required.story=true;}
+    if(step?.keep&&life.required){life.repair(life.required);life.required.story=true;}
     this.checkpoint();this.ui.play();
   }
   failure(){

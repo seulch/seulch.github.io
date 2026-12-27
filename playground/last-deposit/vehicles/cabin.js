@@ -241,7 +241,7 @@ function seatActor(state,role,seat) {
   model.traverse(o=>{if(o.isMesh)o.castShadow=o.receiveShadow=false;});
   seated.add(model);
   const bone=name=>model.getObjectByName(name);
-  const head=bone('Head'),arms=[];
+  const head=bone('Head'),spine=bone('Spine'),chest=bone('Chest'),neck=bone('Neck'),arms=[];
   for(const [suffix,d] of [['L',1],['R',-1]]) {
     bone('Calf'+suffix).rotation.x=.461;
     bone('Foot'+suffix).rotation.x=.88;
@@ -258,7 +258,7 @@ function seatActor(state,role,seat) {
     arms.push({arm,elbow,hand,d,toChest,u:elbow.position.clone().normalize(),v:hand.position.clone().normalize(),
       a:elbow.position.length(),b:hand.position.length(),x:track,y:wheelY,z:wheelZ});
   }
-  return {model,head,arms,role};
+  return {model,head,arms,role,spine,chest,neck,rest:[spine.rotation.x,chest.rotation.x,neck.rotation.x]};
 }
 
 // Two-link IK accounts for the different arm lengths of the traffic models.
@@ -307,19 +307,50 @@ export function populate(state,role,coat,mina,tae) {
   state.uniforms.interior.value.x=role?1:0;
 }
 
+// The belt arrests the torso before the head reaches its peak. A shorter
+// rearward travel models the seat back. Sample elapsed time directly to
+// keep the same pose at a given instant across different display rates.
+function restrained(rider,seat,hit){
+  const t=hit?.age??1;
+  const strength=hit&&t<.86?max(0,(hit.severity-.14)/.86):0;
+  if(!strength&&!rider.recovering)return false;
+  const {spine,chest,neck,rest}=rider;
+  const u=t*(seat===0?1.09:seat===1?1:.955);
+  const belt=strength*1.84*sin(u*14.3)*Math.exp(-u*6.95);
+  const head=strength*2.33*sin(u*10.8)*Math.exp(-u*6.5);
+  const z=strength?hit.along*(hit.along<0?.46:1):0,x=strength?-hit.across:0;
+  const brace=seat===0?.83:1;
+  spine.rotation.set(rest[0]+.109*z*belt*brace,0,.085*x*belt);
+  chest.rotation.set(rest[1]+.069*z*belt*brace,.041*x*belt,.048*x*belt);
+  neck.rotation.set(rest[2]+.24*z*head,.033*x*head,.159*x*head);
+  rider.recovering=strength>0;
+  return true;
+}
+
 export function steerCabin(state,angle,speed) {
   const a=-angle*3.18;
   state.steering.rotation.z=a;
   state.uniforms.interior.value.y=abs(speed);
   if(!state.role||!state.seated.visible)return;
   const driver=state.occupants[0];
-  if(abs(a-state.lastTurn)>.002)steerHands(driver,a);
+  const moved=restrained(driver,0,state.contact);
+  if(moved){
+    // The shoulders moved in seat space. Reproject the rim into their
+    // current parent space before solving both elbows, including on rebound.
+    const parent=driver.arms[0].arm.parent;
+    parent.updateWorldMatrix(true,false);
+    for(const arm of driver.arms)arm.toChest.copy(parent.matrixWorld).invert().multiply(state.seated.matrixWorld);
+  }
+  if(moved||abs(a-state.lastTurn)>.002)steerHands(driver,a);
   driver.head.rotation.y=angle*.51+.025*sin(state.time*1.4);
   driver.head.rotation.x=.016*sin(state.time*1.75)-state.skin.rotation.x*.38;
   if(state.role==='player'){
     for(let i=1;i<3;i++){
       const guest=state.occupants[i];
-      if(guest?.model.visible) guest.head.rotation.y=.115*sin(state.time*.55+i*4)-.09;
+      if(guest?.model.visible){
+        restrained(guest,i,state.contact);
+        guest.head.rotation.y=.115*sin(state.time*.55+i*4)-.09;
+      }
     }
   }
   state.lastTurn=a;

@@ -85,7 +85,7 @@ export function services(g,id){
     }));
   const workshop=()=>menu('Workshop','A stronger engine raises acceleration and top speed. Protection reduces damage by 14% per level.',[
     ...[['engine','Engine'],['armor','Protection']].map(([key,label])=>s[key]===3?own(label,'Max level'):item(label+' · Level '+(s[key]+1),(s[key]+1)*105000,()=>s[key]++,workshop)),
-    item('Repair '+names[life.ride.type],Math.ceil((100-life.ride.hp)*180),()=>life.ride.hp=100,workshop),
+    item('Repair '+names[life.ride.type],Math.ceil((100-life.ride.hp)*180),()=>life.repair(life.ride),workshop),
     row('Change paint',()=>menu('Respray','Apply a new finish to your car.',['Graphite','Cinnabar','Petrol','Pearl','Black plum','Marigold'].map((label,i)=>
       item(label,s.paint===i?0:18000,()=>{s.paint=i;setCarColor(life.ride.model,colors[i]);},workshop)),workshop))
   ]);

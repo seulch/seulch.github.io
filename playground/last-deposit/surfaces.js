@@ -301,10 +301,10 @@ const deckFS=common+`
     }
     if(kind<1.1&&wet>.12&&d<43.){
       vec2 breakup=n*vec2(5.2,24.);
-      vec3 glints=wetLamps(p,head,lightPower.x,breakup,filmRough);
+      vec3 glints=wetLamps(p,head,lightPower.x,breakup,filmRough,lamps[0]);
       for(int i=0;i<3;i++){
         if(i==carCount)break;
-        glints+=wetLamps(p,traffic[i],lightPower[i+1],breakup,filmRough);
+        glints+=wetLamps(p,traffic[i],lightPower[i+1],breakup,filmRough,lamps[i+1]);
       }
       c+=glints*wet*(.24+poolMask*.59+.13*ard.r)*(1.-day*.71)*sh;
     }

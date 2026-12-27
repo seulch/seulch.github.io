@@ -1,3 +1,4 @@
+import {validDamage} from './vehicles/damage.js';
 import {chapters} from './story.js';
 import {places,offset,inside,limits,clamp,stationStairs} from './map.js';
 export const storageKey='last-deposit.save.v1';
@@ -45,7 +46,7 @@ export function validate(s){
     }
   }
   const list=(a,fn)=>Array.isArray(a)&&a.length<100&&a.every(fn)&&new Set(a).size===a.length;
-  const car=c=>validPosition(c)&&types.includes(c.type)&&num(c.hp,0,200);
+  const car=c=>validPosition(c)&&types.includes(c.type)&&num(c.hp,0,200)&&validDamage(c);
   if(!s||s.version!==1||!['free','started','driving'].every(k=>typeof s[k]==='boolean')||
      !int(s.chapter,0,chapters.length-1)||!int(s.step,0,chapters[s.chapter].steps.length-1)||
      ![null,'proof','cash'].includes(s.ending)||!validPosition(s.checkpoint)||!car(s.car)||

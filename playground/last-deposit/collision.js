@@ -145,13 +145,17 @@ export function impact(car,other,h,kind){
     other.cool=max(other.cool||0,.22+min(.9,approach*.04));
   }
   const loss=j/a.mass;
-  return {approach,loss,slide:abs(slide),material:kind,x:h.x,z:h.z,other};
+  return {approach,loss,slide:abs(slide),material:kind,x:h.x,z:h.z,nx:h.nx,nz:h.nz,other};
 }
 export function markImpact(car,event){
   const s=sin(car.yaw),c=cos(car.yaw),{W,L}=dimensions(car.type);
   const dx=event.x-car.x,dz=event.z-car.z;
   const severity=clamp(event.loss/23,0,1);
-  car.collision={severity,material:event.material,x:event.x,z:event.z,age:0,slide:event.slide,
+  // Contact location drives body roll. The direction of the impulse drives
+  // the occupants, including a side impact near the end of a long vehicle.
+  const sign=dx*event.nx+dz*event.nz<0?-1:1;
+  const across=sign*(event.nx*c-event.nz*s),along=sign*(event.nx*s+event.nz*c);
+  car.collision={severity,across,along,material:event.material,x:event.x,z:event.z,age:0,slide:event.slide,
     forward:clamp((dx*s+dz*c)/L,-1,1),side:clamp((dx*c-dz*s)/W,-1,1)};
   return car.collision;
 }

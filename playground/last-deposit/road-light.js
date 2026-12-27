@@ -3,7 +3,7 @@ import * as T from 'three';
 // Three additional light pairs are enough for traffic immediately around the player.
 // Strength drops at the edge of the radius. No per-car mesh, light pass, or shadow map.
 export function roadLighting(u) {
-  const active=[],distance=[];
+  const active=[],distance=[],intact=new T.Vector4(1,1,1,1);
   return (player,cars,quality)=>{
     const count=[0,2,3][quality];
     active.length=distance.length=0;
@@ -17,9 +17,11 @@ export function roadLighting(u) {
       if(active.length>count){active.pop();distance.pop();}
     }
     u.lightPower.value.set(player.car?.brake?3.88:1,0,0,0);
+    u.lamps.value[0].copy(player.car?.model.userData.bulbs||intact);
     u.carCount.value=active.length;
     for(let i=0;i<active.length;i++){
       const car=active[i];
+      u.lamps.value[i+1].copy(car.model.userData.bulbs);
       u.traffic.value[i].set(car.x,car.z,Math.sin(car.yaw),Math.cos(car.yaw));
       u.lightPower.value.setComponent(i+1,(car.brake?3.2:1)*Math.min(1,(1600-distance[i])/700));
     }
@@ -27,15 +29,16 @@ export function roadLighting(u) {
 }
 
 export const carUniforms=()=>({
+  lamps:Array.from({length:4},()=>new T.Vector4(1,1,1,1)),
   lightPower:new T.Vector4(),traffic:Array.from({length:3},()=>new T.Vector4()),carCount:0
 });
 
 export const beams=`
-  uniform vec4 traffic[3],lightPower;
+  uniform vec4 traffic[3],lightPower,lamps[4];
   uniform int carCount;
   // Two dipped headlights, with a low cut-off at eye level and a small
   // right-hand rise on the kerb side. Run and cross are in car coordinates.
-  vec3 directLamps(vec3 p,vec4 car,float power){
+  vec3 directLamps(vec3 p,vec4 car,float power,vec4 bulbs){
     vec2 d=p.xz-car.xy;
     float t=dot(d,car.zw);
     if(t< -7.||t>37.)return vec3(0.);
@@ -49,24 +52,24 @@ export const beams=`
       vec2 cones=exp(-s*s);
       float cutoff=.78-z*.01+.21*smoothstep(.35,2.7,-crossRoad);
       float height=1.-smoothstep(cutoff-.14,cutoff+.26+.013*z,p.y);
-      beam=dot(cones,vec2(.78,.95))*height*smoothstep(.0,1.88,z)*
+      beam=dot(cones,bulbs.xy*vec2(.78,.95))*height*smoothstep(.0,1.88,z)*
         (1.-smoothstep(14.,35.,z))/(1.+.0045*z*z);
     }
     float back=smoothstep(2.03,2.45,-t)*(1.-smoothstep(2.25,6.8,-t))*
       exp(-3.26*abs(side-.714)*abs(side-.714))*(1.-smoothstep(.35,1.26,p.y));
-    return vec3(2.11,2.48,2.95)*beam*min(1.,power)+vec3(1.44,.012,.008)*back*power;
+    return vec3(2.11,2.48,2.95)*beam*min(1.,power)+vec3(1.44,.012,.008)*back*power*(crossRoad>0.?bulbs.z:bulbs.w);
   }
   vec3 headlights(vec3 p){
-    vec3 c=directLamps(p,head,lightPower.x);
+    vec3 c=directLamps(p,head,lightPower.x,lamps[0]);
     if(p.y<1.6)for(int i=0;i<3;i++){
       if(i==carCount)break;
-      c+=directLamps(p,traffic[i],lightPower[i+1])*.8;
+      c+=directLamps(p,traffic[i],lightPower[i+1],lamps[i+1])*.8;
     }
     return c;
   }
   // Intersect a mirrored lamp with the road plane. Resolve individual reflectors,
   // then elongate the specular footprint in the eye direction on rough aggregate.
-  vec3 wetLamps(vec2 pos,vec4 car,float power,vec2 ripple,float rough){
+  vec3 wetLamps(vec2 pos,vec4 car,float power,vec2 ripple,float rough,vec4 bulbs){
     vec2 eyeDelta=cameraPosition.xz-car.xy;
     float side=dot(eyeDelta,car.zw);
     if(abs(side)<2.05||power<.01)return vec3(0.);
@@ -90,5 +93,5 @@ export const beams=`
     vec2 glint=1./(1.+a*2.3+a*a*.76);
     float facing=smoothstep(.06,.73,abs(dot(dir,car.zw)));
     vec3 lamp=front?vec3(.82,1.16,1.63)*min(1.,power):vec3(.592,.003,.002)*power;
-    return lamp*dot(glint,vec2(1.))*facing*(1.-smoothstep(13.,41.,viewDistance));
+    return lamp*dot(glint,front?bulbs.yx:bulbs.wz)*facing*(1.-smoothstep(13.,41.,viewDistance));
   }`;

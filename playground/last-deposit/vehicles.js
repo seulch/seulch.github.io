@@ -1,5 +1,9 @@
 import {dimensions} from './collision.js';
-import {makeFragments,canScuff} from './crash-fx.js';
+import {support} from './vehicles/ground.js';
+import {zones} from './vehicles/damage.js';
+import {setBodywork} from './vehicles/bodywork.js';
+import {fractureGLSL} from './vehicles/fracture.js';
+import {makeFragments} from './crash-fx.js';
 import {shadeStandard} from './street-shadows.js';
 // Original, metre-scale bodywork for Last Deposit. Local +Z is the nose.
 // Static panels and details share a single indexed mesh. Four wheels are instanced.
@@ -64,7 +68,8 @@ const steel = finishes(0x626c77, .37, .81, .46);
 const forged = finishes(0x63707c, .243, .84, .2);
 
 const cube = new THREE.BoxGeometry(1, 1, 1);
-const bar = new THREE.BoxGeometry(1, 1, 1, 8, 1, 1);
+const bar = new THREE.BoxGeometry(1, 1, 1, 16, 1, 1);
+const plateMount = new THREE.BoxGeometry(1,1,1,14,4,1);
 const lensBulb = new THREE.SphereGeometry(1, 16, 8);
 const rod = new THREE.CylinderGeometry(1, 1, 1, 5, 1, true);
 const up = new V(0, 1, 0);
@@ -171,6 +176,8 @@ class Shell {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos,3));
+    // Door views and unstruck cars share one buffer for rest and current positions.
+    g.setAttribute('restPanel',g.attributes.position);
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.color,3));
     g.setAttribute('part', new THREE.Float32BufferAttribute(this.parts,4));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv,2));
@@ -349,7 +356,7 @@ function carMaterial(uniforms,sport,glazing=false) {
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms,{streetCube,streetStrength,rainFilm,waterMap:{value:waterMap}});
     const panel = 'varying vec4 vPart; varying vec3 vPanel; varying vec3 localSurface; varying float vWheelAO;\n';
-    shader.vertexShader = panel + 'attribute vec4 part; uniform vec4 bladePitch; uniform vec2 sweep;\n' +
+    shader.vertexShader = panel + 'attribute vec3 restPanel; attribute vec4 part; uniform vec4 bladePitch; uniform vec2 sweep;\n' +
       shader.vertexShader.replace('#include <begin_vertex>', `
         #include <begin_vertex>
         localSurface=normal;
@@ -367,6 +374,9 @@ function carMaterial(uniforms,sport,glazing=false) {
         }
         vPart=part;
         vPanel=transformed;
+        #ifndef USE_INSTANCING
+          if(part.w>-.5)vPanel=restPanel;
+        #endif
         vWheelAO=1.;
         #ifdef USE_INSTANCING
           float h=(instanceMatrix*vec4(position,1.)).y;
@@ -382,7 +392,10 @@ function carMaterial(uniforms,sport,glazing=false) {
     shader.fragmentShader = panel + `
       uniform vec3 bodyColor;
       uniform vec4 signals;
-      uniform vec4 impactMark;
+      uniform vec2 halfSize;
+      uniform vec4 hits[${zones}],abrasion,bulbs;
+      uniform int hitCount;
+      ${fractureGLSL}
       uniform vec4 interior;
       uniform float driveLights;
       uniform vec4 bladePitch;
@@ -433,19 +446,35 @@ function carMaterial(uniforms,sport,glazing=false) {
           vec2 slope=(film.rg-vec2(.502))*wet*.83;
           float flake=(film.a-.5);
           if(body)diffuseColor.rgb*=1.+flake*.49;
-          // Contact transfer follows the struck panel, including a hinged
-          // door. Use the paint's grain to break up the abrasion at its edges.
+          // Pigment transfer on exposed ridges, primer along the torn edges
+          // and a comb of gouges in the direction the surfaces slid.
           float scuff=0.;
-          if(body&&impactMark.w>0.){
-            vec2 off=vPanel.xz-impactMark.xy;
-            if(impactMark.z<0.)off=off.yx;
-            float span=abs(impactMark.z);
-            if(abs(off.x)<span&&abs(off.y)<.28){
-              float y=vPanel.y-.492+.052*off.x+.013*flake;
-              float scratch=min(abs(y+.016*off.x+.027),min(abs(y-.013),abs(y-.019*off.x-.054)));
-              float imprint=1.-smoothstep(.28,1.,abs(off.x)/span+abs(y)*5.8+.18*flake);
-              scuff=impactMark.w*imprint*(.22+.55*(1.-smoothstep(.001,.011,scratch))+.41*flake);
-              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.36,.365,.36),scuff);
+          if(body&&hitCount>0){
+            for(int i=0;i<${zones};i++){
+              if(i>=hitCount)break;
+              vec4 hit=hits[i];
+              vec2 offset=vPanel.xz-hit.xy;
+              if(abs(hit.x)>=halfSize.x-.002)offset=offset.yx;
+              float drag=abrasion[i],stress=min(1.,hit.z);
+              float lengthwise=abs(offset.x)/hit.w;
+              if(lengthwise>1.||abs(offset.y)>.38)continue;
+              float y=vPanel.y-.523+offset.x*(.032-.091*drag)+.009*flake;
+              vec2 q=vec2(offset.x,y);
+              vec2 patina=ldfNoise(floor(q*vec2(31.,61.)));
+              vec2 peel=ldfNoise(floor(q*vec2(109.,196.)));
+              float ridge=abs(y)/(.071+.184*stress+.024*drag);
+              float mask=1.-smoothstep(.16,1.,lengthwise*lengthwise+ridge*ridge+
+                5.*offset.y*offset.y+.41*flake+.33*patina.x);
+              vec2 streak=ldfNoise(floor(q*vec2(3.8,151.)));
+              float cuts=drag*smoothstep(.64,.94,streak.x+.3*flake+.15*patina.y);
+              float wear=.45*patina.y+.33*peel.x+flake*.85+.16*streak.y*drag;
+              float torn=smoothstep(.62,.85,wear);
+              float wipe=mask*min(1.,.19+stress*.92+.74*drag);
+              vec3 primer=mix(vec3(.012,.013,.016),vec3(.328,.305,.278),torn);
+              vec3 pigment=mix(primer,vec3(.37,.384,.40),cuts);
+              scuff=max(scuff,wipe*(.52+.46*max(cuts,torn)));
+              diffuseColor.rgb=mix(diffuseColor.rgb,pigment,wipe*(.36+.59*max(cuts,torn)));
+              slope+=vec2(.16*flake,.18*(wear-.41))*wipe;
             }
           }
           if(abs(vPart.z-.037)<.004) {
@@ -575,7 +604,7 @@ function carMaterial(uniforms,sport,glazing=false) {
               intensity=.96;
               metalTint=vec3(.78,.91,1.);
             }
-            outgoingLight += reflected*intensity*metalTint;
+            outgoingLight += reflected*intensity*metalTint*(1.-.82*scuff);
           }
           if(coating>.5) {
             float peak=max(max(outgoingLight.r,outgoingLight.g),outgoingLight.b);
@@ -633,7 +662,7 @@ function carMaterial(uniforms,sport,glazing=false) {
             // Restrict the spill to its local surround rather than the entire body.
             vec2 diff=vec2(max(0.,abs(abs(vPanel.x)-.548)-.194),vPanel.y-.707);
             float spill=exp(-dot(diff,diff)*136.)*smoothstep(1.99,2.282,-vPanel.z);
-            outgoingLight+=vec3(.185,.005,.002)*spill*(.053+.093*driveLights+.65*signals.x);
+            outgoingLight+=vec3(.185,.005,.002)*spill*(vPanel.x>0.?bulbs.z:bulbs.w)*(.053+.093*driveLights+.65*signals.x);
           }
           if(vPart.z>0. && vPart.z<.045 && id<.5) {
             // Roof overhang and the lower door cards occlude direct street light.
@@ -647,6 +676,12 @@ function carMaterial(uniforms,sport,glazing=false) {
           if(vPart.z>.065 && vPart.z<.12) {
             float weave=sin((vPanel.x+vPanel.y)*442.)*sin((vPanel.x-vPanel.y)*442.);
             outgoingLight*=.74+weave*.075;
+          }
+          if(hitCount>0&&(windowPane||id>.5)){
+            for(int i=0;i<${zones};i++){
+              if(i>=hitCount)break;
+              applyFracture(vPanel,vPart,hits[i],halfSize,outgoingLight,diffuseColor.a);
+            }
           }
           #include <opaque_fragment>
         `);
@@ -691,6 +726,7 @@ function lowerBody(b, spec) {
   for (const sign of [-1,1]) {
     const z = sign*axle;
     stations.push(z-arch-.012,z+arch+.012);
+    for(let i=1;i<=14;i++)stations.push(sign*(L-.055*i));
     for(let i=0;i<=18;i++) stations.push(z+arch*cos(PI*i/18));
   }
   const deck=van?-2.35:-1.55, cowl=van?1.89:1.06;
@@ -726,7 +762,12 @@ function lowerBody(b, spec) {
     b.sideStrip(rows.map(r=>r.slice(2,15)),paint,s<0,spec,s);
     b.grid(rows.map(r=>r.slice(14)),paint,s<0);
     for(const section of [rows.slice(0,zs.indexOf(deck)+1),rows.slice(zs.indexOf(cowl))]){
-      b.grid(section.map(r=>r.slice(0,3)),paint,s<0);
+      // Extra longitudinal ribs stop the hood and deck from folding into a
+      // single triangle. The two existing shoulder stations remain welded.
+      b.grid(section.map(r=>Array.from({length:13},(_,i)=>{
+        const k=i<6?0:1,t=(i-k*6)/6;
+        return [lerp(r[k][0],r[k+1][0],t),lerp(r[k][1],r[k+1][1],t),r[0][2]];
+      })),paint,s<0);
     }
     const lining=rows.slice(zs.indexOf(deck),zs.indexOf(cowl)+1).map(r=>{
       const [x,y,z]=r[2];
@@ -1003,8 +1044,11 @@ function details(b,spec,panes) {
   const outlineBack=()=>[[.321,.623],[.748,.64],[.825,.768],[.298,.747]];
   // A sign of +1 is the front bumper, -1 is the rear.
   function decal(sign,x,y,z,w,h,mat,region) {
-    const row = v => [[x-sign*w/2,v,z],[x+sign*w/2,v,z]];
-    b.grid([row(y-h/2),row(y+h/2)],mat,true,region);
+    // Subdivide the printed face along with its mounting bracket. A single
+    // quad would cut through the backing when the bumper bends.
+    const rows=Array.from({length:5},(_,i)=>Array.from({length:15},(_,j)=>
+      [x+sign*w*(j/14-.5),y+h*(i/4-.5),z]));
+    b.grid(rows,mat,true,region);
   }
   function fascia(sign, corners, depth, mat) {
     const z = sign*(L+depth);
@@ -1136,8 +1180,8 @@ function details(b,spec,panes) {
   }
   for(const end of [-1,1]) {
     const y=end<0?.494:van?.483:.397;
-    b.box(0,y,end*(L+.035),.548,.136,.022,black);
-    decal(end,0,y,end*(L+.048),.516,.111,plate,plateRect(type));
+    b.primitive(plateMount,new V(0,y,end*(L+.041)),new V(.548,.136,.022),black,rotation.identity());
+    decal(end,0,y,end*(L+.058),.516,.111,plate,plateRect(type));
   }
   // Rear diffuser and twin rolled tailpipes.
   fascia(-1,[[-.79,sill],[.79,sill],[.688,sill+.18],[-.688,sill+.18]],.019,carbon);
@@ -1336,13 +1380,13 @@ function lensGlow({L,van}) {
   return g;
 }
 
-function glowMaterial(signals,driveLights) {
+function glowMaterial({signals,driveLights,bulbs}) {
   return new THREE.ShaderMaterial({
-    uniforms:{signals,driveLights},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    uniforms:{signals,driveLights,bulbs},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
     vertexShader:`
       varying vec2 lens;
       varying vec4 tint;
-      uniform vec4 signals;
+      uniform vec4 signals,bulbs;
       uniform float driveLights;
       void main() {
         vec4 p = modelViewMatrix * vec4(position,1.);
@@ -1350,7 +1394,8 @@ function glowMaterial(signals,driveLights) {
         float facing = smoothstep(.13,.85,dot(normalView,normalize(-p.xyz)));
         lens = uv;
         tint = position.z>0. ? vec4(.63,.83,1.,.30) : vec4(1.,.044,.017,.29+.45*signals.x);
-        tint.a *= facing*(.09+.91*driveLights);
+        vec2 pair=position.z>0.?bulbs.xy:bulbs.zw;
+        tint.a *= facing*(.09+.91*driveLights)*(position.x>0.?pair.x:pair.y);
         gl_Position = projectionMatrix*p;
       }
     `,
@@ -1469,19 +1514,24 @@ export function makeCar(type='sedan',color=0x415477) {
   const uniforms = {
     bodyColor: { value:new THREE.Color(arguments[1] ?? colors[type] ?? color) },
     signals: { value:new THREE.Vector4() },
-    impactMark: { value:new THREE.Vector4(0,0,0,0) },
+    halfSize:{value:new THREE.Vector2(spec.W,spec.L)},
+    hits:{value:Array.from({length:zones},()=>new THREE.Vector4())},
+    abrasion:{value:new THREE.Vector4()},
+    hitCount:{value:0},
+    bulbs:{value:new THREE.Vector4(1,1,1,1)},
     interior: { value:new THREE.Vector4() },
     driveLights: { value:1 },
     sweep: {value:new THREE.Vector2(1,0)},
     bladePitch: {value:spec.van?new THREE.Vector4(.687,.727,2.015,.052):
       spec.sport?new THREE.Vector4(.874,.486,1.182,.062):new THREE.Vector4(.815,.579,1.167,.065)}
   };
+  group.userData.bulbs=uniforms.bulbs.value;
   const material = carMaterial(uniforms,spec.sport);
   const skin = new THREE.Mesh(body,material);
   skin.name='Coachwork';
   skin.castShadow=true;
   skin.receiveShadow=true;
-  const halo = new THREE.Mesh(glow,glowMaterial(uniforms.signals,uniforms.driveLights));
+  const halo = new THREE.Mesh(glow,glowMaterial(uniforms));
   halo.name='Lens glow';
   const panes=new THREE.Mesh(windows,carMaterial(uniforms,false,true));
   panes.name='Tinted safety glass';
@@ -1503,12 +1553,43 @@ export function makeCar(type='sedan',color=0x415477) {
   patch.position.y=.019;
   const near = new THREE.Group(), lod = new THREE.LOD();
   near.add(skin,tires,patch);
-  lod.addLevel(near,0).addLevel(new THREE.Mesh(far,material),34,.12);
+  const distant=new THREE.Mesh(far,material);
+  lod.addLevel(near,0).addLevel(distant,34,.12);
   group.add(lod);
-  motion.set(group, {spec,uniforms,tires,skin,panes,near,roll:0,time:0,angle:NaN,lastSpeed:0,
+  motion.set(group, {spec,uniforms,tires,skin,panes,distant,near,roll:0,time:0,angle:NaN,lastSpeed:0,
     occupants:[],cabin,seated,steering,lastTurn:0,variant:group.id%8,wipeTime:1.25+(group.id%8)*.113,pitchRate:0,heaveRate:0,leanRate:0,travel:0,accel:0});
   updateCar(group,0,0,0,false);
   return group;
+}
+
+export function groundCar(group,ground,car,dt){
+  const state=motion.get(group),{spec,skin}=state;
+  const seat=state.support??={y:.012,pitch:0,lean:0,twist:0};
+  const {x,z,yaw,y,pitch,lean,twist}=seat;
+  const turn=state.angle||0;
+  const moved=car.x!==x||car.z!==z||car.yaw!==yaw||seat.turn!==turn;
+  if(moved){
+    support(ground,car,car.yaw,spec.W-(spec.sport?.118:.115),spec.axle,spec.radius,seat,turn,spec.sport?.118:.107);
+    seat.turn=turn;
+    seat.x=car.x;seat.z=car.z;seat.yaw=car.yaw;
+    if(seat.twist!==twist)state.angle=NaN;
+    // The wheel follows the step while the sprung body lags and settles.
+    // Ignore the first placement and any checkpoint or fleet relocation.
+    if(dt>0&&abs(x-car.x)+abs(z-car.z)<2.5&&!state.boarding&&car.task!=='parked'){
+      skin.position.y=trim(skin.position.y+.68*(y-seat.y),-.047,.047);
+      skin.rotation.x=trim(skin.rotation.x+.68*(pitch-seat.pitch),-.064,.064);
+      skin.rotation.z=trim(skin.rotation.z+.68*(lean-seat.lean),-.065,.065);
+    }
+  }
+  group.position.y=seat.y;
+  group.rotation.set(seat.pitch,car.yaw,seat.lean+(car.roll||0),'YXZ');
+  return moved&&seat.twist!==twist;
+}
+
+export function setCarDamage(group,marks){
+  const state=motion.get(group);
+  if(state.boarding)state.pendingDamage=marks;
+  else setBodywork(state,marks);
 }
 
 export function setCarColor(group,hex) {
@@ -1525,7 +1606,7 @@ function suspend(group,state,dt,speed,acceleration){
     near.rotation.z=skin.rotation.x=skin.rotation.z=skin.position.y=0;
     return;
   }
-  near.rotation.z=-group.rotation.z;
+  near.rotation.z=(state.support?.lean||0)-group.rotation.z;
   state.travel+=speed*dt;
   const stiffness=spec.sport?15.4:spec.van?10.2:12.7;
   const load=spec.sport?.00116:spec.van?.00183:.00147;
@@ -1533,7 +1614,7 @@ function suspend(group,state,dt,speed,acceleration){
   const energy=min(abs(speed)*.096,1);
   const bridge=sin(phase*1.12)+.48*sin(phase*3.65+.162);
   const bounce=energy*(.0051*bridge+.0016*sin(phase*.41));
-  const roll=trim(group.rotation.z*(spec.sport?.91:1.14),-.029,.029);
+  const roll=trim(-near.rotation.z*(spec.sport?.91:1.14),-.029,.029);
   const span=max(1,Math.ceil(dt*100)),h=dt/span,k=stiffness*stiffness,c=1.24*stiffness;
   for(let n=0;n<span;n++){
     state.accel+=min(1,26*h)*(trim(acceleration,-27,16)-state.accel);
@@ -1559,10 +1640,8 @@ export function updateCar(group,dt,speed,steer,braking,siren=false,collision=nul
   uniforms.signals.value.set(braking?1:0,flash && pulse<.5?1:0,flash && pulse>=.5?1:0,speed<-.55?1:0);
   const acceleration = dt>0 ? (speed-state.lastSpeed)/dt : 0;
   if(state.cloud?.owner===group)state.cloud.tick(group,dt);
-  const mark=uniforms.impactMark.value;
-  if(mark.w>0)mark.w=dt>0?max(0,mark.w-dt*.106):0;
   if(collision&&collision!==state.contact&&dt>0&&collision.age<.15){
-    const {severity,side,forward,material,x,z,slide}=collision;
+    const {severity,side,forward}=collision;
     // Apply the shock as velocity to the existing dampers, once per
     // contact. Wheels and contact patches stay on the ground throughout.
     const energy=trim((severity-.063)/.937,0,1);
@@ -1570,14 +1649,7 @@ export function updateCar(group,dt,speed,steer,braking,siren=false,collision=nul
     state.pitchRate=trim(state.pitchRate+.071*shock*forward,-1.12,1.12);
     state.leanRate=trim(state.leanRate-.099*shock*side,-1.49,1.49);
     state.heaveRate=trim(state.heaveRate-.034*shock,-.54,.4);
-    state.cloud?.emit(group,collision,state.lastSpeed);
-    if((energy>.13||slide>4)&&canScuff(material)){
-      const yaw=group.rotation.y,dx=x-group.position.x,dz=z-group.position.z;
-      const localX=trim(dx*cos(yaw)-dz*sin(yaw),-spec.W,spec.W);
-      const localZ=trim(dx*sin(yaw)+dz*cos(yaw),-spec.L,spec.L);
-      const drag=min(1,slide/13),length=.16+.19*energy+.61*drag;
-      mark.set(localX,localZ,abs(side)>abs(forward)?-length:length,min(1,energy+.5*drag));
-    }
+    if(state.role==='player')state.cloud?.emit(group,collision,state.lastSpeed);
   }
   state.contact=collision;
   state.lastSpeed=speed;
@@ -1601,7 +1673,8 @@ export function updateCar(group,dt,speed,steer,braking,siren=false,collision=nul
   state.roll=(state.roll+speed*dt/spec.radius)%(PI*2);
   for(let i=0;i<4;i++) {
     const side = i%2===0 ? 1 : -1, front=i<2;
-    point.set(side*track,spec.radius,(front?1:-1)*spec.axle);
+    const travel=side*(front?1:-1)*(state.support?.twist||0);
+    point.set(side*track,spec.radius+travel,(front?1:-1)*spec.axle);
     const turn=front?Math.atan2(sin(angle),cos(angle)-side*track/base*sin(angle)):0;
     wheelEuler.set(state.roll*side, (side<0?PI:0)+turn,0,'YXZ');
     transform.compose(point,rotation.setFromEuler(wheelEuler),unit);
@@ -1640,6 +1713,10 @@ export function poseBoarding(group,actor,foot,progress,entering=true,dt=0) {
 export function finishBoarding(group,actor,entering) {
   const state=motion.get(group);
   if(state)unboard(state,actor,entering);
+  if(state?.pendingDamage){
+    setBodywork(state,state.pendingDamage);
+    state.pendingDamage=null;
+  }
 }
 
 export function posePassenger(group,actor,index,foot,progress,entering=true,dt=0) {

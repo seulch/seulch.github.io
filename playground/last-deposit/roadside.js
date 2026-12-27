@@ -125,6 +125,7 @@ export function dressRoad(b,r,begin,finish){
         b.quad([x,.013,a],[x,.013,v],[x,upper,v],[x,lower,a],color,tex.face);
         b.quad([x,lower,a],[x,upper,v],[front,t,v],[front,y,a],plain,tex.cap);
         strip(a,v,.018,.214,y,t,color,tex.cap);
+        b.curb?.(r,z,x+side*.116,.098,step*.5,y,t);
         b.quad([back,.059,a],[back,.059,v],[back,t,v],[back,y,a],'#a4a4a1',tex.face);
         const crossing=marks.some(m=>Math.abs(z-m)<1.8);
         if(w>=7&&step>.5&&!touchesStairs(point(z,.38),step*.55+.3))
