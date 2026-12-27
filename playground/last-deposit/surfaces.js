@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {carUniforms,beams} from './road-light.js';
 
 // The textures store measured quantities. Light is encoded in square-root
 // space and the alpha plane records visibility of the sky above each point.
@@ -7,7 +8,7 @@ const common=`
   uniform float wet,day,hour,clock,mirrorPass,shadowStrength;
   uniform mat4 mirrorVP,lightVP;
   uniform vec4 head,blueLight;
-  uniform vec3 haze;
+  uniform vec3 haze,solarAxis;
   varying vec3 wp;
   varying vec2 coord;
   vec4 irradiance(vec2 p){
@@ -15,17 +16,7 @@ const common=`
     vec4 data=texture2D(lightField,vec2(uv.x,1.-uv.y));
     return vec4(data.rgb*data.rgb*2.605,clamp((data.a-.125)/.875,0.,1.));
   }
-  vec3 headlights(vec3 p){
-    vec2 d=p.xz-head.xy;
-    float run=dot(d,head.zw);
-    float side=abs(d.x*head.w-d.y*head.z);
-    float f=1.-smoothstep(.55,1.95+max(run,0.)*.20,side);
-    float ht=1.-smoothstep(.58,1.36+max(0.,run)*.056,p.y);
-    float beam=smoothstep(1.65,3.4,run)*(1.-smoothstep(4.,32.,run))*ht*f;
-    float back=smoothstep(1.95,2.55,-run)*(1.-smoothstep(2.,5.,-run))*
-      (1.-smoothstep(.1,1.2,abs(side-.71)))*(1.-smoothstep(.1,1.2,p.y));
-    return vec3(1.65,2.05,2.25)*beam+vec3(.86,.014,.006)*back;
-  }
+  ${beams}
   vec3 emergency(vec3 p){
     vec2 q=p.xz-blueLight.xy;
     return vec3(blueLight.z,blueLight.w*.16,blueLight.w)*exp(-.016*dot(q,q)-p.y*.17);
@@ -45,7 +36,7 @@ const common=`
     return 1.-amount*.25*shadowStrength*(1.-smoothstep(.35,.495,border));
   }
   vec3 atmosphere(vec3 c,float d){
-    float mist=1.-exp(-(.000018+.000009*wet)*d*d-.0014*d);
+    float mist=1.-exp(-((.000018+.000009*wet)*d+.0014)*d*(1.-.55*day));
     return mix(c,haze,mist);
   }
   vec2 hash2(vec2 p){
@@ -64,7 +55,7 @@ const common=`
     return v*wave/r;
   }
   vec3 reflection(vec3 p,vec2 distortion,float blur){
-    vec4 q=mirrorVP*vec4(p.x,0.,p.z,1.);
+    vec4 q=mirrorVP*vec4(p,1.);
     vec2 uv=q.xy/max(.01,q.w)*.5+.5;
     vec2 edge=smoothstep(vec2(.0),vec2(.05),min(uv,1.-uv));
     if(q.w<.0)return vec3(0.);
@@ -87,7 +78,7 @@ const vertex=`
 const blockVS='attribute vec3 color;varying vec3 tint;'+vertex.replace('coord=uv;','coord=uv;tint=color;');
 const blockFS=common+`
   varying vec3 tint;
-  uniform sampler2D atlas;
+  uniform sampler2D atlas,sunrise,noon;
   uniform samplerCube streetProbe;
   uniform vec3 probeOrigin;
   vec3 glazing(vec3 N,vec3 V,float distanceToEye,float mip){
@@ -115,14 +106,15 @@ const blockFS=common+`
     vec4 L=irradiance(wp.xz+N.xz*.82);
     float sky=mix(L.a,1.,smoothstep(3.,32.,wp.y));
     float contact=smoothstep(.0,.67,wp.y);
-    float lambert=max(0.,dot(N,normalize(vec3(-.55,.85,-.36))));
+    float lambert=max(0.,dot(N,solarAxis));
     float groundFalloff=exp(-.115*max(wp.y-2.25,0.));
     float micro=texture2D(asphalt,st/3.5).r;
     float staining=texture2D(asphalt,st*vec2(.18,.039)).r;
     float variation=clamp(.8+.66*micro+.7*staining,.60,1.18);
     vec3 spill=L.rgb*(.72+.43*contact)*groundFalloff;
     vec3 skyFill=(.075+.31*sky)*vec3(.56,.73,1.12);
-    vec3 lighting=skyFill+spill+.055+day*(.33+lambert*1.25)*vec3(1.,.87,.68);
+    vec3 lighting=skyFill+spill*(1.-.67*day)+.055;
+    lighting+=day*((.39+.82*sky)*vec3(.83,.94,1.08)+lambert*(2.41-1.27*wet)*vec3(1.,.915,.78));
     lighting+=headlights(wp)+emergency(wp)*.8;
     float shadowing=wp.y<3.?shadow(wp):1.;
     float ambient=.55+.45*contact;
@@ -131,10 +123,14 @@ const blockFS=common+`
     if(painted){
       vec2 uv=wp.xz;
       vec2 n=texture2D(normalField,uv*.24).rg-.5;
-      float wear=smoothstep(.028,.22,micro+staining*.39);
+      float wear=smoothstep(.029,.157,micro+staining*.28);
+      float chips=texture2D(asphalt,uv*.869).r;
+      wear*=mix(.24,1.,smoothstep(.032,.077,chips+.17*staining));
       if(wear<.16)discard;
       c=base*(.32+.73*wear)*(.38+lighting*.8)*shadowing;
       c+=reflection(wp,n*vec2(.021,.052),.005)*wet*.24;
+    }else if(px.x>1024.&&px.y>1024.){
+      c=base*(.94+.20*lighting+1.3*smoothstep(.1,.84,high))+.7*base*base;
     }else if(px.y<1026.&&px.x>832.){
       // Shop windows. Preserve the interior visible behind the glass and
       // add street reflections only at grazing angles and in dark panes.
@@ -150,7 +146,16 @@ const blockFS=common+`
       float spec=pow(clamp(1.-abs(dot(N,V)),0.,1.),3.);
       float window=smoothstep(.105,.36,high);
       c=base*(.36+lighting*.73)*variation;
-      c+=window*base*(.38+1.82*shade);
+      c+=window*base*(.38+1.82*shade)*(1.-.79*day);
+      if(day>.005){
+        vec3 ray=reflect(-V,N);
+        float angle=(atan(ray.z,ray.x)-atan(solarAxis.z,solarAxis.x))/6.283185;
+        vec2 uv=vec2(angle+.638,.501+asin(clamp(ray.y,0.,1.))/3.14159);
+        vec3 outside=mix(textureLod(sunrise,uv,2.6).rgb,textureLod(noon,uv,2.3).rgb,smoothstep(.32,.92,day));
+        float glass=smoothstep(.012,.078,high)*(.67+.33*shade);
+        float viewSky=smoothstep(-.072,.348,ray.y)*(.41+.59*sky);
+        c+=day*glass*mix(haze*.38,outside*vec3(.71,.865,1.),viewSky)*(.38+.37*spec);
+      }
       c+=spec*vec3(.012,.032,.051)*(sky+.26);
       c+=glazing(N,V,d,1.27+micro*2.)*(.029+.16*spec)*(.98-.56*window);
     }else if((px.y>1050.&&px.x<1024.&&(px.y<1504.||px.y>1635.))){
@@ -166,7 +171,7 @@ const blockFS=common+`
     #include <colorspace_fragment>
   }`;
 const deckFS=common+`
-  uniform sampler2D paving;
+  uniform sampler2D paving,asphaltARD,paverNormal;
   uniform vec4 stairwell;
   uniform float kind;
   void main(){
@@ -176,29 +181,48 @@ const deckFS=common+`
     vec3 V=cameraPosition-wp;
     float d=length(V);V/=d;
     vec4 L=irradiance(p);
-    vec2 grain=texture2D(normalField,p/5.3).rg-.5;
+    vec2 st=p/6.2;
+    vec3 ard=texture2D(asphaltARD,st).rgb;
+    vec2 grain=texture2D(normalField,st).rg-.5;
     vec2 bumps=texture2D(normalField,p/21.9).rg-.5;
     float closeUp=1.-smoothstep(8.,38.,d);
     float field=texture2D(asphalt,p/32.).r;
     float mottling=texture2D(asphalt,p/11.+.26).r;
     float basin=.67*field+.33*mottling;
-    float poolMask=smoothstep(.088,.165,basin+.064*(wet-.72));
+    float poolMask=smoothstep(.094,.153,basin+.071*(wet-.72)+.068*(.59-ard.b));
+    float dryRough=smoothstep(.58,.874,ard.g);
+    float filmRough=mix(dryRough,.06,poolMask*wet);
     float varnish=mix(.08,.66+.34*poolMask,wet);
     float grazing=pow(1.-clamp(abs(V.y),0.,1.),3.7);
-    vec3 base=texture2D(asphalt,p/6.2).rgb;
+    vec3 base=texture2D(asphalt,st).rgb*clamp(ard.r*1.42,.33,1.18);
     vec3 light=(.145+.39*L.a)*vec3(.44,.62,.94)+L.rgb*(.88-.23*day);
-    light+=vec3(1.12,.99,.84)*day*(.36+.74*L.a);
-    light+=headlights(wp)+emergency(wp);
+    light+=vec3(1.12,1.04,.97)*day*(.96+1.65*L.a);
+    vec3 carLight=headlights(wp);
+    light+=carLight+emergency(wp);
     float sh=shadow(wp);
-    vec2 n=grain*mix(.074,.012,poolMask)+bumps*.018;
+    vec2 n=grain*mix(.109,.012,poolMask)+bumps*.021;
     vec3 reflected=vec3(0.);
-    float rough=mix(.010,.0009,poolMask);
+    float rough=.001+.016*filmRough;
     if(kind==1.){
-      base=texture2D(paving,coord).rgb;
-      float joint=smoothstep(.048,.13,base.r);
-      n=(grain*.019+bumps*.013)*(.27+.73*joint);
-      base*=vec3(.53,.60,.69)*(.48+.7*mottling);
-      rough=.009;varnish*=.38;
+      // Offset course joints are aligned to the scanned paving. A surface with
+      // more sky exposure stays wet, while areas by the shopfronts dry first.
+      vec2 tiles=coord*1.288;
+      vec3 stone=texture2D(paverNormal,tiles).rgb;
+      vec2 slab=tiles*vec2(3.,6.);
+      slab.x+=.5*mod(floor(slab.y),2.);
+      vec2 gap=abs(fract(slab)-.5);
+      vec2 joint=smoothstep(vec2(.488,.477),vec2(.499),gap);
+      float grout=max(joint.x,joint.y)*(1.-smoothstep(8.,22.,d));
+      float exposure=clamp(.14+L.a*1.01+field*.78-.23*stone.b,.11,1.);
+      float slabTint=hash2(floor(slab)).y;
+      base=texture2D(paving,tiles).rgb*(.86+.24*slabTint)*(1.-.48*grout);
+      vec2 perturbed=(stone.rg-.5);
+      n=(perturbed*.148+bumps*.035+grain*.012)*(.63+.52*stone.b);
+      base*=vec3(.67,.72,.76)*(.54+1.03*mottling)*clamp(1.+1.2*perturbed.x-.73*perturbed.y,.26,1.68);
+      rough=.002+.018*stone.b;
+      poolMask*=.54*exposure;
+      varnish*=(.36+.32*exposure)*(1.-grout*.78);
+      sh*=1.-.11*grout;
     }else if(kind==2.){
       base=vec3(.063,.12,.074)*(.46+2.8*field+1.8*mottling);
       varnish=.016;
@@ -208,18 +232,28 @@ const deckFS=common+`
     }
     if(closeUp>.0&&wet>.53&&kind!=2.)n+=.0048*wet*closeUp*drops(p*1.9)*poolMask;
     if(mirrorPass<.5&&kind!=2.)reflected=reflection(wp,n*vec2(.58,1.42),rough);
-    float spec=varnish*(.101+grazing*.82+.48*poolMask);
+    float spec=varnish*(.097+grazing*.89+.45*poolMask);
+    if(kind==0.)spec*=1.16-.45*filmRough;
     vec3 diffuse=base*(.39+.54*mottling)*light*(1.-.44*poolMask*wet);
     // Between streetlights the soaked stone reads darker than dry paving.
     if(kind==0.)diffuse*=vec3(.49,.54,.59);
     vec3 c=(diffuse+.005*L.rgb*wet)*sh+reflected*spec*(.28+sh*.72);
-    c+=headlights(wp)*(.006+.007*wet);
+    c+=carLight*(.006+.007*wet);
+    if(kind<1.1&&wet>.12&&d<43.){
+      vec2 breakup=n*vec2(5.2,24.);
+      vec3 glints=wetLamps(p,head,lightPower.x,breakup,filmRough);
+      for(int i=0;i<3;i++){
+        if(i==carCount)break;
+        glints+=wetLamps(p,traffic[i],lightPower[i+1],breakup,filmRough);
+      }
+      c+=glints*wet*(.24+poolMask*.59+.13*ard.r)*(1.-day*.71)*sh;
+    }
     gl_FragColor=vec4(atmosphere(c,d),1.);
     #include <colorspace_fragment>
   }`;
 export function makeSurfaces(textures,mirror,shadeMap){
   const uniforms={};
-  for(const [k,value] of Object.entries({...textures,mirror:mirror.texture,shadeMap,wet:1,day:0,hour:0,clock:0,
+  for(const [k,value] of Object.entries({...carUniforms(),...textures,mirror:mirror.texture,shadeMap,wet:1,day:0,hour:0,clock:0,
     streetProbe:null,probeOrigin:new T.Vector3(),shadowStrength:0,mirrorPass:0,lightVP:new T.Matrix4(),mirrorVP:new T.Matrix4(),head:new T.Vector4(),
     blueLight:new T.Vector4(),haze:new T.Color('#16293a')}))uniforms[k]={value};
   const facade=new T.ShaderMaterial({uniforms,vertexShader:blockVS,fragmentShader:blockFS,side:T.DoubleSide});

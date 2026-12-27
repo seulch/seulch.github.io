@@ -1,14 +1,22 @@
-// Last Deposit — character rigs, clothing and in-place locomotion. Units are metres.
+// Last Deposit — character rigs, clothing and grounded locomotion. Units are metres.
 import * as THREE from 'three';
+import { characterDetail } from './actors/details.js';
+import { moveBody, measureLeg } from './actors/locomotion.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 
-const { PI, sin, cos, min, max, acos, atan2, hypot, abs } = Math;
-const TAU = 2 * PI;
-const { lerp, clamp, smoothstep } = THREE.MathUtils;
+const { PI, sin, max, abs } = Math;
+const { clamp } = THREE.MathUtils;
 const models = ['joon', 'mina', 'tae', 'patrol', 'elder', 'student'];
 const assets = new Map(), wardrobes = new Map(), rigs = new WeakMap();
-let preload, patches, twill;
+let preload, patches, twill, faces, haircuts, profiles, bomber;
+const castClock={value:0};
+// Orthographic pigment projections share the six original head silhouettes.
+// Column, row (bottom up), pupil height and interpupillary half-width in metres.
+const portraits={
+  joon:[0,1,1.6467,.032],mina:[1,1,1.639,.034],tae:[2,1,1.64,.0323],
+  patrol:[0,0,1.625,.0335],student:[1,0,1.65,.032],elder:[2,0,1.647,.0343]
+};
 
 // All variants share geometry, textures, and shader programs. Only the joint transforms
 // and animation clocks are per-instance. All imports are relative to this module.
@@ -19,7 +27,14 @@ export async function loadActors() {
       twill=map;
       twill.anisotropy=4;
     });
-    preload = Promise.all([fabricMap,...models.map(async name => {
+    const portraitMap = async asset => {
+      const map=await new THREE.TextureLoader().loadAsync(new URL('./actors/'+asset+'.webp',import.meta.url).href);
+      map.colorSpace=THREE.SRGBColorSpace;
+      map.anisotropy=4;
+      return map;
+    };
+    preload = Promise.all([fabricMap,portraitMap('bomber').then(m=>bomber=m),portraitMap('faces').then(m=>faces=m),
+      portraitMap('hair').then(m=>haircuts=m),portraitMap('profiles').then(m=>profiles=m),...models.map(async name => {
       const src = new URL('./actors/' + name + '.glb?v=2', import.meta.url).href;
       const { scene } = await loader.loadAsync(src);
       const body = scene.getObjectByName('Character');
@@ -86,10 +101,13 @@ function clothing(model, role, index) {
     Object.assign(shader.uniforms, {
       jacket: {value:new THREE.Color(pair[0])}, denim: {value:new THREE.Color(pair[1])},
       fabric: {value:new THREE.Vector4(...garment)}, insignia:{value:patch},
-      patchMap:{value:patchAtlas()}, twillMap:{value:twill}
+      patchMap:{value:patchAtlas()}, twillMap:{value:twill},castClock,
+      portrait:{value:new THREE.Vector4(...portraits[model])},
+      portraitMap:{value:faces},haircutMap:{value:haircuts},profileMap:{value:profiles},outfitMap:{value:bomber}
     });
     shader.vertexShader = `
       varying vec3 restPoint;
+      varying vec3 restNormal;
       attribute vec2 _cloth;
       attribute float _cavity;
       varying float cavity;
@@ -97,14 +115,18 @@ function clothing(model, role, index) {
     ` + shader.vertexShader.replace('#include <begin_vertex>',`
       #include <begin_vertex>
       restPoint = position;
+      restNormal = normal;
       clothZone = _cloth;
       cavity = _cavity;
     `);
     shader.fragmentShader = `
       varying vec3 restPoint;
+      varying vec3 restNormal;
       varying vec2 clothZone;
       uniform vec3 jacket, denim;
-      uniform vec4 fabric;
+      uniform vec4 fabric, portrait;
+      uniform float castClock;
+      uniform sampler2D portraitMap, haircutMap, profileMap, outfitMap;
       uniform sampler2D patchMap, twillMap;
       varying float cavity;
       uniform float insignia;
@@ -213,12 +235,64 @@ function clothing(model, role, index) {
       float strength=insignia>.5&&insignia<1.5?.93:.67;
       diffuseColor.rgb*=mix(1.,detail*detail*.62+detail*.38,cloth*strength);
       diffuseColor.rgb=mix(diffuseColor.rgb,base*vec3(.94,.78,.70),faceSkin*.42);
+      if(sleeve>.5&&y<fabric.z&&faceSkin>.1) {
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.65,.389,.276),faceSkin*.79);
+      }
       float skinValue=dot(diffuseColor.rgb,vec3(.299,.587,.114));
       diffuseColor.rgb*=1.+faceSkin*.19*(skinValue-.42);
-      // A dark root and cooler sheen distinguish hair from adjacent skin.
-      float strand=p.x*1310.+sin(p.y*21.+p.z*12.)*14.+p.z*317.;
-      float strands=sin(strand)*sin(strand*.53)*(1.-smoothstep(1.,4.,fwidth(strand)));
-      diffuseColor.rgb*=mix(vec3(1.),vec3(.64,.65,.68)*(1.+strands*.18),hair);
+      float eyeMask=0.;
+      float surfaceDetail=0.;
+      float strands=0.;
+      if(y>1.476) {
+        float back=1.-step(-.024,p.z);
+        vec2 panelXY=vec2(p.x*(1.-2.*back),y-1.638);
+        vec2 sheetUV=panelXY/.312+.5;
+        vec3 facePigment;
+        // Aperiodic, asymmetric blink. Compress the upper lid towards the
+        // lower lid in the rest pose so that the eye remains fixed in profile.
+        if(back<.5) {
+          float dx=abs(p.x)-portrait.w;
+          float dy=y-portrait.z;
+          vec2 orbital=vec2(dx/.019,dy/.0085);
+          float lidMask=1.-smoothstep(.56,1.17,length(orbital));
+          float tick=castClock+dot(portrait.xy,vec2(.95,1.67))+fabric.z;
+          float shut=abs(fract(tick*.268+.071*sin(tick*.79))-.5);
+          float closeEye=(1.-smoothstep(.003,.022,shut))*lidMask;
+          sheetUV.y+=closeEye*(.031-.35*dy);
+          facePigment=texture2D(portraitMap,(sheetUV+portrait.xy)/vec2(3.,2.)).rgb;
+          eyeMask=lidMask*(1.-closeEye)*smoothstep(.01,.049,p.z);
+          float lid=1.-smoothstep(.0003,.0014,abs(dy+.003-.19*dx*dx/.015));
+          facePigment*=1.-.59*closeEye*lid;
+        } else {
+          facePigment=texture2D(haircutMap,(sheetUV+portrait.xy)/vec2(3.,2.)).rgb;
+        }
+        float sideArea=smoothstep(.024,.06,abs(p.x))*(1.-smoothstep(.018,.08,abs(p.z+.022)));
+        vec2 profileUV=(vec2(p.z,y-1.638)/.312+.5+portrait.xy)/vec2(3.,2.);
+        vec3 profilePigment=texture2D(profileMap,profileUV).rgb;
+        facePigment=mix(facePigment,profilePigment,sideArea);
+        float surfaceY=smoothstep(1.492,1.537,y);
+        float side=smoothstep(.004,.042,abs(p.z+.024));
+        float facing=smoothstep(.09,.52,abs(restNormal.z));
+        float surfaceMask=surfaceY*max(side*mix(.45,1.,facing),sideArea);
+        // Avoid projecting the neutral background over ears and temple seams.
+        float ch=facePigment.r-facePigment.b;
+        float grey=(1.-smoothstep(.006,.024,abs(ch)))*smoothstep(.108,.18,facePigment.r)*(1.-smoothstep(.14,.22,abs(facePigment.r-.216)));
+        if(portrait.y>0.||portrait.x<1.5)surfaceMask*=1.-grey*smoothstep(.048,.072,abs(p.x));
+        else if(y<1.672)surfaceMask*=1.-grey;
+        float luminance=dot(facePigment,vec3(.25,.64,.11));
+        float newHair=(1.-smoothstep(.041,.114,luminance))*(1.-eyeMask);
+        float headSkin=smoothstep(.019,.087,ch);
+        float tone=1.0-.35*skin*(1.-surfaceMask);
+        diffuseColor.rgb*=mix(1.,tone,surfaceY);
+        diffuseColor.rgb=mix(diffuseColor.rgb,facePigment*vec3(.993,.93,.90),surfaceMask);
+        faceSkin=mix(faceSkin,headSkin,surfaceMask);
+        hair=mix(hair,newHair,surfaceMask);
+        // Fine comb marks on the sidewalls where the two projections meet.
+        float strand=p.x*1310.+sin(p.y*21.+p.z*12.)*14.+p.z*317.;
+        strands=sin(strand)*sin(strand*.53)*(1.-smoothstep(1.,4.,fwidth(strand)));
+        diffuseColor.rgb*=1.+strands*.29*hair*(1.-surfaceMask);
+        surfaceDetail=surfaceMask*(sqrt(luminance)*(.25*faceSkin+hair*.91)+.017*strands);
+      }
       if(insignia>1.5&&p.z<-.04&&sleeve<.5) {
         vec2 uvp=vec2(.5-p.x/.254,.5+(y-1.30)/.122);
         if(min(uvp.x,uvp.y)>0.&&max(uvp.x,uvp.y)<1.) {
@@ -226,14 +300,48 @@ function clothing(model, role, index) {
           diffuseColor.rgb=mix(diffuseColor.rgb,printInk.rgb*(.58+.31*textile),printInk.a);
         }
       }
+      if(insignia==1.&&p.z<-.03&&y>1.414&&y<1.55) {
+        float collar=(1.-smoothstep(.072,.139,abs(p.x)))*(1.-smoothstep(.006,.042,base.r-base.b));
+        diffuseColor.rgb=mix(diffuseColor.rgb,jacket*.75*(.92+.115*sin(p.x*991.)),collar);
+      }
+      // Orthographic panels on Joon's worn leather, selvedge jeans and
+      // trainers. Blend by bind normal so the weave follows elbow flexion.
+      float worn=0.;
+      if(insignia==1.&&y<1.546) {
+        float rear=1.-step(-.034,p.z);
+        float v=.5+(y-.886)/2.235;
+        vec2 fb=vec2((.5+rear)/3.+(1.-2.*rear)*p.x/2.235,v);
+        vec2 profile=vec2(5./6.+p.z/2.235,v);
+        vec3 swatch=texture2D(outfitMap,fb).rgb;
+        vec3 flank=texture2D(outfitMap,profile).rgb;
+        float sideMix=smoothstep(.45,.85,abs(restNormal.x));
+        float waist=1.-smoothstep(.063,.116,abs(y-.792));
+        sideMix*=1.-waist*(1.-sleeve);
+        vec3 rgb=mix(swatch,flank,sideMix);
+        float grey=1.-smoothstep(.008,.046,length(rgb-vec3(.215)));
+        float shoe=1.-smoothstep(.099,.144,y);
+        float upper=smoothstep(.862,.886,y);
+        float chestSkin=smoothstep(1.415,1.49,y)*skin;
+        float mark=(1.-sleeve*(1.-smoothstep(.851,.872,y)))*(1.-chestSkin);
+        float shirtPrint=step(.29,rgb.g)*upper;
+        vec3 coatTint=jacket/vec3(.02956,.02843,.02732);
+        vec3 jeansTint=denim/vec3(.030,.051,.092);
+        vec3 tinted=rgb*mix(mix(vec3(.84),jeansTint,1.-shoe),mix(coatTint,vec3(1.),shirtPrint),upper);
+        float useMap=(1.-grey)*mark;
+        diffuseColor.rgb=mix(diffuseColor.rgb,tinted,useMap*.945);
+        worn=sqrt(dot(rgb,vec3(.2126,.7152,.0722)))*useMap;
+      }
       float occlusion=clamp(cavity,.0,1.);
       float heightAO=smoothstep(.015,.45,y);
-      float fibreHeight=relief*cloth + lightness*faceSkin*.07;
+      float fibreHeight=relief*cloth*(1.-smoothstep(1.412,1.523,y))*(insignia==1.?.32:1.)
+        +.69*worn + lightness*faceSkin*.07+surfaceDetail;
     `).replace('#include <roughnessmap_fragment>',`
       #include <roughnessmap_fragment>
       roughnessFactor=mix(.79, .66+.18*(.5-relief),cloth);
+      if(insignia==1.)roughnessFactor=mix(roughnessFactor,.62-.29*clamp(worn,0.,.83),jacketArea);
       roughnessFactor=mix(roughnessFactor,.52,faceSkin);
-      roughnessFactor=mix(roughnessFactor,.74+.055*strands,hair);
+      roughnessFactor=mix(roughnessFactor,.67+.074*strands,hair);
+      roughnessFactor=mix(roughnessFactor,.25,eyeMask);
     `).replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
       // Derivatives in view space give folds a changing response to passing lights.
@@ -244,7 +352,7 @@ function clothing(model, role, index) {
       normal=normalize(max(1.e-10,abs(determinantUV))*normal-grad*.0035);
     `).replace('#include <opaque_fragment>',`
       // Soft red transport on the skin, cavity shading in garment and hair folds.
-      outgoingLight*=1.-.23*hair;
+      outgoingLight*=1.-.19*hair;
       vec3 skinBounce=diffuseColor.rgb*vec3(.029,.012,.008)*faceSkin*(1.-abs(dot(normal,normalize(vViewPosition))));
       outgoingLight=(outgoingLight+skinBounce)*mix(.28,1.02,pow(occlusion,1.34))*mix(.53,1.,heightAO);
       #include <opaque_fragment>
@@ -278,16 +386,15 @@ export function makeActor(role = 'player', variant = 0) {
   const sides = ['L','R'].map((s,i) => {
     const arm=bones['Arm'+s], elbow=bones['Forearm'+s], hand=bones['Hand'+s];
     const thigh=bones['Thigh'+s], calf=bones['Calf'+s], foot=bones['Foot'+s];
-    const a=calf.position, b=foot.position;
-    return {
+    const leg = {
       arm, elbow, hand, thigh, calf, foot, sign:i ? -1 : 1,
       armDir:elbow.position.clone().normalize(), foreDir:hand.position.clone().normalize(),
       armLen:elbow.position.length(), foreLen:hand.position.length(),
-      upper:hypot(a.y,a.z), lower:hypot(b.y,b.z), first:atan2(a.z,-a.y), second:atan2(b.z,-b.y),
-      drop:-a.y-b.y, offset:a.z+b.z
     };
+    measureLeg(leg,model,bones.Pelvis);
+    return leg;
   });
-  const rig = {role, model, body, bones, sides, y:bones.Pelvis.position.y, z:bones.Pelvis.position.z,
+  const rig = {role, model, scale:h, body, bones, sides, y:bones.Pelvis.position.y, z:bones.Pelvis.position.z,
     cycle:(v*.381966)%1, time:v*1.711, speed:0, pose:null};
   group.userData.weapon = 'pistol';
   rigs.set(group,rig);
@@ -296,99 +403,37 @@ export function makeActor(role = 'player', variant = 0) {
   return group;
 }
 
-// A contact phase moves the foot backwards at ground speed. A shorter contact and
-// higher heel recovery turn the walk into a jog without swapping animation clips.
-function stride(leg, phase, amount, running, reach, stance, bob) {
-  const {upper:a,lower:b,sign} = leg;
-  const contact = phase < stance;
-  const t = contact ? phase/stance : (phase-stance)/(1-stance);
-  const arc = sin(PI*t);
-  const swing = contact ? 0 : arc;
-  const toe = contact
-    ? -.15 * (1-smoothstep(t,0,.22)) + (.49+.28*running)*smoothstep(t,.62,1)
-    : (.49+.28*running)*(1-smoothstep(t,.10,.86)) - .15*smoothstep(t,.72,1);
-  const rise = (contact ? 0 : (.076+.245*running)*swing*(1.35-.72*t))
-    + .208*max(0,sin(toe)) + .049*max(0,-sin(toe));
-  const z = leg.offset + reach*(contact ? 1-2*t : -cos(PI*t)) - .11*running*swing;
-  const y = leg.drop + bob - rise;
-  const dist = clamp(hypot(y,z),abs(a-b)+.001,a+b-.0001);
-  const knee = acos(clamp((dist*dist-a*a-b*b)/(2*a*b),-1,1));
-  const up = atan2(z,y)+atan2(b*sin(knee),a+b*cos(knee));
-  const thighX = (leg.first-up)*amount;
-  const calfX = (leg.second-leg.first+knee)*amount;
-  leg.thigh.rotation.set(thighX,sign*amount*.03,-sign*amount*(.068+.045*running));
-  leg.calf.rotation.set(calfX,0,0);
-  leg.foot.rotation.set(toe*amount-thighX-calfX,-sign*amount*.155,sign*amount*.055);
+export function trackFootContacts(contacts,group) {
+  return contacts.register(group,rigs.get(group).sides);
 }
 
 export function animateActor(group, dt, speed, pose = 'walk') {
   const r = rigs.get(group);
   if (!r) return;
-  const {Pelvis:hips,Spine:spine,Chest:chest,Neck:neck,Head:head} = r.bones;
-  const seated = pose === 'sit', aiming = pose === 'aim', down = pose === 'down';
-  const target = seated || down ? 0 : abs(speed || 0);
-  const step = clamp(dt||0,0,.1);
-  r.speed = r.pose !== pose || !step ? target : lerp(r.speed, target, 1-Math.exp(-step*15));
-  if (pose !== r.pose) r.jab = 0;
-  r.pose = pose;
-  r.time += step;
-  const amount = smoothstep(r.speed,.01,1.02);
-  const running = smoothstep(r.speed,1.55,3.75);
-  const hz = lerp(.81+.22*min(r.speed,1.9),1.34+.1*min(r.speed,6),running);
-  const stance = lerp(.598,.35,running);
-  const reach = min(.36+.04*running,r.speed*stance/(2*hz));
-  r.cycle = (r.cycle+step*hz*min(1,r.speed*2))%1;
-  const wave = TAU*r.cycle, lead = cos(wave)*amount, cross = sin(wave)*amount;
-  const breath = sin(r.time*2.86), still = 1-amount;
-  const bob = lerp(-.021-.031*cos(wave*2-.48),-.034-.047*sin(wave*2),running)*amount
-    -.001*still;
-  hips.position.set(.028*cross + .007*still*sin(r.time*1.12), r.y+bob,r.z);
-  hips.rotation.set(0,-.083*lead,.034*cross);
-  spine.rotation.set(.055+.155*running+.008*breath,.087*lead,-.047*cross);
-  chest.rotation.set(-.023+.011*breath,.112*lead,.015*cross);
-  neck.rotation.set(-.03-.08*running,-.062*lead,0);
-  head.rotation.set(.014*sin(r.time*1.78)-.071*running,-.045*lead+.085*still*sin(r.time*.8),0);
-  if (seated) {
-    hips.position.set(0,.493,r.z);
-    hips.rotation.set(-.075,0,0);
-    spine.rotation.x = .131; chest.rotation.x = -.082;
-  } else if (down) {
-    hips.position.set(0,.171,-.01);
-    hips.rotation.set(-PI*.5,.04,.015);
-    spine.rotation.set(.035,0,.047); chest.rotation.set(.035,0,0);
-    neck.rotation.set(0,.15,0); head.rotation.set(-.045,.5,0);
-  }
-  for (const leg of r.sides) {
-    const {arm,elbow,hand,thigh,calf,foot,sign:d} = leg;
-    hand.scale.y = 1;
-    stride(leg,(r.cycle+(d===1 ? 0 : .5))%1,amount,running,reach,stance,bob);
-    arm.rotation.set(.055+.21*running + d*(.392+.357*running)*lead,
-      -d*(.075+.11*running), d*((r.model==='patrol'?-.12:.013)+.042*amount),'XYZ');
-    elbow.rotation.set(-.087-.29*amount-.865*running-.09*d*lead,0,-d*.036);
-    hand.rotation.set(.033+.065*amount,d*.035,0);
-    if (seated) {
-      thigh.rotation.set(-1.46,-d*.047,d*.08);
-      calf.rotation.set(1.32,0,0); foot.rotation.set(.202,0,0);
-      arm.rotation.set(-.855,-d*.13,d*.033,'YXZ');
-      elbow.rotation.set(-.806,0,-d*.094); hand.rotation.x = .23;
-    } else if (aiming) {
-      head.rotation.x = .045;
-    } else if (down) {
-      thigh.rotation.set(-.055+d*.041,.04,d*.12);
-      calf.rotation.set(.08,0,0); foot.rotation.set(.28,d*.36,0);
-      arm.rotation.set(-.018,0,d*(d===1?.54:.87),'XYZ');
-      elbow.rotation.set(-.135,0,d*.12); hand.rotation.set(.07,.12,0);
+  const step=clamp(dt||0,0,.1);
+  const target=pose==='sit'||pose==='down'?0:abs(speed||0);
+  if (pose!==r.pose) r.jab=0;
+  r.pose=pose;
+  group.userData.fallen=pose==='down';
+  castClock.value=performance.now()*.001;
+  r.time+=step;
+  moveBody(group,r,step,target,pose);
+  if(r.aim>.008&&pose!=='sit'&&pose!=='down') {
+    // Keep the normal arm swing as the other end of the draw/holster blend.
+    for(const s of r.sides) {
+      s.armRest[0].copy(s.arm.quaternion);
+      s.armRest[1].copy(s.elbow.quaternion);
+      s.armRest[2].copy(s.hand.quaternion);
     }
-  }
-  r.crouch=lerp(r.crouch||0,group.userData.crouching?1:0,1-Math.exp(-step*14));
-  if(r.crouch>.002){
-    const k=r.crouch;
-    hips.position.y-=.266*k;hips.position.z-=.095*k;spine.rotation.x+=.31*k;neck.rotation.x-=.24*k;
-    for(const leg of r.sides){
-      leg.thigh.rotation.x-=.91*k;leg.calf.rotation.x+=1.65*k;leg.foot.rotation.x-=.74*k;
+    carry(group,r,pose,step);
+    const blend=1-THREE.MathUtils.smoothstep(r.aim,.018,.81);
+    for(const s of r.sides) {
+      s.arm.quaternion.slerp(s.armRest[0],blend);
+      s.elbow.quaternion.slerp(s.armRest[1],blend);
+      s.hand.quaternion.slerp(s.armRest[2],blend);
     }
-  }
-  carry(group,r,pose,step);
+  } else if(r.item)r.item.visible=false;
+  characterDetail(r,group.userData.lowDetail||(step===0&&r.role==='civilian'&&!r.details));
 }
 
 // Props share a vertex-coloured mesh per silhouette. They track the upper body and
@@ -474,7 +519,7 @@ const lowerQ = new THREE.Quaternion(), palmQ = new THREE.Quaternion();
 const order = new THREE.Euler();
 // Two-bone reach solved in the upper body's coordinates. The elbow pole is slightly
 // out to the side, so differently proportioned sleeves still meet at one grip.
-function reachHand(side,x,y,z,pitch=-.85) {
+function reachHand(side,x,y,z,pitch=-1.36,rotation=null) {
   const {arm,elbow,hand,sign,armDir,foreDir,armLen:a,foreLen:b} = side;
   towards.set(x,y,z).sub(arm.position);
   const len = clamp(towards.length(),abs(a-b)+.001,a+b-.002);
@@ -487,9 +532,16 @@ function reachHand(side,x,y,z,pitch=-.85) {
   arm.quaternion.setFromUnitVectors(armDir,bend.normalize());
   lowerQ.setFromUnitVectors(foreDir,below.normalize());
   elbow.quaternion.copy(arm.quaternion).invert().multiply(lowerQ);
-  palmQ.setFromEuler(order.set(pitch,-sign*.19,-sign*.28,'YXZ'));
+  palmQ.setFromEuler(order.set(pitch,-sign*.072,-sign*.165,'YXZ'));
+  if(rotation)palmQ.premultiply(rotation);
   hand.quaternion.copy(lowerQ).invert().multiply(palmQ);
-  hand.scale.y = .65;
+  hand.scale.y = .94;
+}
+
+const chestInverse=new THREE.Quaternion(),aimQ=new THREE.Quaternion();
+function gripAt(side,item,x,y,z,pitch=-1.38) {
+  towards.set(x,y,z).applyQuaternion(item.quaternion).add(item.position);
+  reachHand(side,towards.x,towards.y,towards.z,pitch,item.quaternion);
 }
 
 function carry(group,rig,pose,dt) {
@@ -497,20 +549,23 @@ function carry(group,rig,pose,dt) {
   const requested = group.userData.weapon || 'pistol';
   const kind = ['bat','smg','shotgun','rifle','heavy'].includes(requested) ? requested : 'pistol';
   const bat = kind==='bat';
-  const holstered = !engaged || (punch&&!bat) || requested==='fists';
-  if (rig.item) rig.item.visible = !holstered;
-  if (!engaged) return;
+  const holstered = (punch&&!bat) || requested==='fists'||(!engaged&&!rig.item);
+  if(!engaged&&holstered) {
+    if(rig.item)rig.item.visible=false;
+    return;
+  }
   if (!holstered && rig.item?.name!==kind) {
     if (rig.item) rig.item.removeFromParent();
     rig.item = equipment(kind);
     rig.bones.Chest.add(rig.item);
   }
   const item = rig.item;
+  if(item)item.visible=!holstered&&rig.aim>=.38;
   if (punch || requested==='fists') {
     rig.jab += dt;
     const hit = punch ? sin(PI*clamp(rig.jab/.266,0,1)) : 0;
     const arm = -1;
-    rig.bones.Chest.rotation.y = -.25*hit;
+    rig.bones.Chest.rotation.y = .25*hit;
     rig.bones.Spine.rotation.x += hit*.09;
     if (!bat) {
       for (const a of rig.sides) {
@@ -529,12 +584,34 @@ function carry(group,rig,pose,dt) {
       towards.set(0,hand,0).applyQuaternion(item.quaternion).add(item.position);
       reachHand(side,towards.x+side.sign*.04,towards.y+.022,towards.z-.039);
     }
-  } else if (kind==='pistol' || kind==='heavy') {
-    item.position.set(0,.142,.51);
-    for (const side of rig.sides) reachHand(side,side.sign*.039,.163,.454);
   } else {
-    item.position.set(-.057,.151,.297);
-    reachHand(rig.sides[1],-.084,.166,.245);
-    reachHand(rig.sides[0],-.025,.144,.489,-1.25);
+    // Hold the sights on the camera elevation, independent of running lean
+    // and upper-body sway. Recoil is an impulse keyed to confirmed shots.
+    const {Pelvis,Spine,Chest}=rig.bones;
+    chestInverse.copy(Pelvis.quaternion).multiply(Spine.quaternion).multiply(Chest.quaternion).invert();
+    const serial=group.userData.shot||0;
+    if(serial!==rig.shot) {
+      rig.sinceShot=serial>0?0:1;
+      rig.shot=serial;
+    }
+    rig.sinceShot=(rig.sinceShot??1)+dt;
+    const t=rig.sinceShot;
+    const kick=t<.24?Math.exp(-16*t)*sin(PI*clamp(t/.119,0,1)):0;
+    const sidearm=kind==='pistol'||kind==='heavy';
+    const drop=1-THREE.MathUtils.smoothstep(rig.aim,.08,.92);
+    const angle=-rig.pitch+drop*.98-kick*(sidearm?.38:.21);
+    aimQ.setFromEuler(order.set(angle,0,0));
+    item.quaternion.copy(chestInverse).multiply(aimQ);
+    item.position.set(sidearm?-.015:-.055,sidearm?.034:.026,
+      (sidearm?.498:.308)-kick*.056-.16*drop).applyQuaternion(aimQ);
+    item.position.y+=.144;
+    item.position.applyQuaternion(chestInverse);
+    if(sidearm) {
+      gripAt(rig.sides[1],item,-.033,-.012,-.083);
+      gripAt(rig.sides[0],item,.036,-.034,-.061);
+    } else {
+      gripAt(rig.sides[1],item,-.03,-.018,-.071);
+      gripAt(rig.sides[0],item,.035,-.024,.152,-1.52);
+    }
   }
 }

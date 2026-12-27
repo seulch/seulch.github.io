@@ -7,9 +7,11 @@ export function makeFoliage(tree,{day,clock,lightField,haze,wet}){
     side:T.DoubleSide,uniforms:{tree:{value:tree},day,clock,lightField,haze,wet},
     vertexShader:`
       uniform float clock;
+      attribute float present;
       varying vec2 st;
       varying vec3 wp;
       void main(){
+        if(present<.5){gl_Position=vec4(3.,0.,0.,1.);return;}
         wp=position;
         float strength=smoothstep(.26,.92,uv.y);
         wp.x+=strength*(.049*sin(wp.z*.42+clock*1.45)+.018*sin(wp.x*1.11+clock*3.36));

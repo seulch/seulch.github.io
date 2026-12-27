@@ -1,6 +1,7 @@
 // Original, metre-scale bodywork for Last Deposit. Local +Z is the nose.
 // Static panels and details share a single indexed mesh. Four wheels are instanced.
 import * as THREE from 'three';
+import {cabinLayout, instruments, trimCabin, steeringMesh, populate, steerCabin} from './vehicles/cabin.js';
 
 const { sin, cos, PI, sqrt, abs, max, min } = Math;
 const lerp = THREE.MathUtils.lerp;
@@ -21,6 +22,9 @@ const finishes = (color, roughness = .46, metal = .2, paint = 0, light = 0) =>
 
 const paint = finishes(0xffffff, .205, .64, 1);
 const glass = finishes(0x071522, .132, .31, -1);
+const windscreen = finishes(0x0b1921,.083,.15,-2);
+const doorGlass = finishes(0x081820,.108,.23,-3);
+const privacy = finishes(0x07151f,.124,.27,-4);
 const black = finishes(0x0a0e13, .47, .19, .1);
 const rubber = finishes(0x121419, .735, .02, .3);
 const gap = finishes(0x090a0c, .8, 0);
@@ -31,6 +35,11 @@ const plate = finishes(0xf7f7f2, .55, .02);
 const cobalt = finishes(0x0d54ad, .27, .27);
 const ochre = finishes(0xffb61d, .24, .33);
 const cyan = finishes(0x0c89a3, .25, .57, 0, 7);
+const projector=finishes(0x92c4e7,.076,.37,.21,16);
+const mirrorGlass=finishes(0x263544,.047,.89,.237);
+const optic=finishes(0x2d4556,.103,.65,.19);
+const prism=finishes(0x98d1f2,.12,.55,.21,17);
+const lensCap=finishes(0x182e42,.085,.24,-5);
 const led = finishes(0xc9e1ff, .19, .23, 0, 1);
 const lamp = finishes(0xff0911, .17, .27, 0, 2);
 const stop = finishes(0x92000a, .17, .19, 0, 3);
@@ -51,7 +60,7 @@ const forged = finishes(0x63707c, .243, .84, .2);
 
 const cube = new THREE.BoxGeometry(1, 1, 1);
 const bar = new THREE.BoxGeometry(1, 1, 1, 8, 1, 1);
-const mirrorCase = new THREE.SphereGeometry(1, 12, 6);
+const lensBulb = new THREE.SphereGeometry(1, 16, 8);
 const rod = new THREE.CylinderGeometry(1, 1, 1, 5, 1, true);
 const up = new V(0, 1, 0);
 const transform = new THREE.Matrix4();
@@ -107,7 +116,9 @@ class Shell {
       const dir = to.clone().sub(from), len = dir.length();
       if (len < .0001) continue;
       rotation.setFromUnitVectors(up, dir.normalize());
-      this.primitive(rod, from.lerp(to,.5), new V(r,len,r), mat, rotation);
+      // Overlap LED segments at bends to keep a continuous light guide.
+      const length=mat===led||mat===lamp?len+r*.9:len;
+      this.primitive(rod, from.lerp(to,.5), new V(r,length,r), mat, rotation);
     }
   }
 
@@ -144,6 +155,14 @@ class Shell {
     if (spec) {
       const n = g.attributes.normal;
       for (let i=0;i<n.count;i++) {
+        if(this.parts[i*4+2]===mirrorGlass.data[2]){
+          const side=Math.sign(this.pos[i*3]);
+          const x=this.pos[i*3]-side*(spec.W+.047);
+          const y=this.pos[i*3+1]-spec.top(spec.van?1.46:.814)-.076;
+          point.set(side*.195+x*.39,y*.84,-1).normalize();
+          n.setXYZ(i,point.x,point.y,point.z);
+          continue;
+        }
         if (this.pos[i*3]!==0 || !this.parts[i*4+2] || n.getY(i)<.55) continue;
         const a=Math.atan2(n.getZ(i),n.getY(i));
         n.setXYZ(i,0,cos(a),sin(a));
@@ -242,35 +261,65 @@ function carAtlas() {
   });
   label(policeRect,'경 찰   POLICE','#fff','#0d54ad',72);
   label(taxiRect,'TAXI','#152030','#ffe7a4',84);
+  instruments(ctx);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
 }
 
-function carMaterial(uniforms,sport) {
+function carMaterial(uniforms,sport,glazing=false) {
   const finish = {map:atlas,vertexColors:true,metalness:1,roughness:1,envMapIntensity:.78};
-  const m = sport ? new THREE.MeshPhysicalMaterial({...finish,clearcoat:.7,clearcoatRoughness:.092}) :
+  const m = sport&&!glazing ? new THREE.MeshPhysicalMaterial({...finish,clearcoat:.7,clearcoatRoughness:.092}) :
     new THREE.MeshStandardMaterial(finish);
+  if(glazing) {
+    m.transparent=true;
+    m.side=THREE.DoubleSide;
+    m.depthWrite=false;
+    m.name='Laminated solar glass';
+  }
   // Share the standard PBR lighting and fog code. Per-vertex channels select
   // paint, surface finish, or a lamp circuit without adding material groups.
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms,{streetCube,streetStrength,rainFilm,waterMap:{value:waterMap}});
-    const panel = 'varying vec4 vPart; varying vec3 vPanel; varying float vWheelAO;\n';
-    shader.vertexShader = panel + 'attribute vec4 part;\n' +
+    const panel = 'varying vec4 vPart; varying vec3 vPanel; varying vec3 localSurface; varying float vWheelAO;\n';
+    shader.vertexShader = panel + 'attribute vec4 part; uniform vec4 bladePitch; uniform vec2 sweep;\n' +
       shader.vertexShader.replace('#include <begin_vertex>', `
         #include <begin_vertex>
+        localSurface=normal;
+        // Both sprung arms pivot in the raked plane of the windscreen. Keep
+        // their mounting bushes fixed and wrap the blade tips around the glass.
+        if(part.w<-.5) {
+          float pivot=part.w> -1.5?.638:-.036;
+          float dx=position.x-pivot;
+          float uphill=(bladePitch.z-position.z)/bladePitch.x;
+          float lift=uphill*(sweep.x-1.)-dx*sweep.y;
+          transformed.x=pivot+dx*sweep.x+uphill*sweep.y;
+          transformed.z-=lift*bladePitch.x;
+          transformed.y+=lift*bladePitch.y+
+            bladePitch.w*(position.x*position.x-transformed.x*transformed.x);
+        }
         vPart=part;
-        vPanel=position;
+        vPanel=transformed;
         vWheelAO=1.;
         #ifdef USE_INSTANCING
           float h=(instanceMatrix*vec4(position,1.)).y;
+          // A slight bulge below the rim and a flat contact patch.
+          if(h<.076){
+            vec3 vertical=vec3(instanceMatrix[0].y,instanceMatrix[1].y,instanceMatrix[2].y);
+            transformed+=vertical*(max(.003,h-.008*(1.-smoothstep(.023,.076,h)))-h);
+            transformed.x*=1.+.047*(1.-smoothstep(.015,.076,h));
+          }
           vWheelAO=(.38+.62*smoothstep(.008,.125,h))*(1.-.65*smoothstep(.455,.676,h));
         #endif
       `);
     shader.fragmentShader = panel + `
       uniform vec3 bodyColor;
       uniform vec4 signals;
+      uniform vec4 interior;
+      uniform float driveLights;
+      uniform vec4 bladePitch;
+      uniform vec2 sweep;
       uniform float streetStrength, rainFilm;
       uniform samplerCube streetCube;
       uniform sampler2D waterMap;
@@ -283,19 +332,45 @@ function carMaterial(uniforms,sport) {
           float coating=float(body||windowPane);
           float up=smoothstep(.14,.98,vPanel.y);
           if(body) diffuseColor.rgb *= bodyColor * mix(.32,1.02,up);
-          // A continuous oblique projection avoids UV joins around curved panels.
+          // Project the clear coat in body space so the rain stays on each moving panel.
           vec2 rainUV = vec2(vPanel.x+.52*vPanel.z,vPanel.y-.81*sqrt(vPanel.z*vPanel.z+.012));
+          if(windowPane) {
+            // Project side panes in their own plane to preserve round droplets.
+            rainUV=vPart.z< -2.5 ? vec2(vPanel.z,vPanel.y) :
+              vec2(vPanel.x,vPanel.y*.63-abs(vPanel.z)*.775);
+          }
           vec4 film=texture2D(waterMap,rainUV*1.44);
+          if(body){
+            vec3 weights=pow(abs(localSurface),vec3(5.));
+            weights/=max(.001,dot(weights,vec3(1.)));
+            film=texture2D(waterMap,vPanel.zy*1.55)*weights.x+
+                 texture2D(waterMap,vPanel.xz*1.55)*weights.y+
+                 texture2D(waterMap,vPanel.xy*1.55)*weights.z;
+          }
           float wet=rainFilm*coating;
-          if(windowPane && vPanel.z>.25 && abs(vPanel.x)<.81){
-            // The two front wiper arcs leave narrow, wet edges on the windshield.
-            vec2 blade=vec2(vPanel.x,(vPanel.y-.87)*1.55);
-            float sweep=min(length(blade-vec2(.34,.01)),length(blade+vec2(.315,.0)));
-            wet*=mix(.16,1.,smoothstep(.655,.72,sweep));
+          if(abs(vPart.z+2.)<.1){
+            float uphill=(bladePitch.z-vPanel.z)/bladePitch.x;
+            vec2 armA=vec2(.638-vPanel.x,uphill);
+            vec2 armB=vec2(-.036-vPanel.x,uphill);
+            vec2 bladeAxis=vec2(sweep.x,sweep.y);
+            float edgeA=dot(armA,vec2(.967,.255));
+            float edgeB=dot(armB,vec2(.967,.255));
+            float sweepRadius=min(length(armA),length(armB));
+            float wiped=max(smoothstep(.034,.07,edgeA)*step(length(armA),.692),
+                            smoothstep(.034,.07,edgeB)*step(length(armB),.692));
+            float beadOnBlade=min(distance(armA,clamp(dot(armA,bladeAxis),.08,.681)*bladeAxis),
+                                  distance(armB,clamp(dot(armB,bladeAxis),.08,.681)*bladeAxis));
+            float wipedEdge=smoothstep(.625,.7,sweepRadius);
+            wet*=mix(1.,.13+.69*wipedEdge+.5*(1.-smoothstep(.018,.07,beadOnBlade)),wiped*interior.x);
           }
           vec2 slope=(film.rg-vec2(.502))*wet*.83;
           float flake=(film.a-.5);
           if(body)diffuseColor.rgb*=1.+flake*.49;
+          if(abs(vPart.z-.037)<.004) {
+            vec2 panelUV=vec2(vPanel.x,vPanel.y-vPanel.z*.49)*197.;
+            float hole=1.-smoothstep(.09,.21,length(fract(panelUV)-.5));
+            diffuseColor.rgb*=(.94+.31*flake-.6*hole*(1.-smoothstep(.23,.84,fwidth(panelUV.y))));
+          }
           if(tyre>.5) {
             float r=length(vPanel.yz);
             float angle=atan(vPanel.z,vPanel.y);
@@ -341,16 +416,41 @@ function carMaterial(uniforms,sport) {
           float id = vPart.w;
           float e = 0.0;
           if(id>0.5) {
-            if(id<1.5) e=4.45;
-            else if(id<2.5) e=.935+signals.x*1.2;
+            if(id<1.5) e=.15+1.95*driveLights;
+            else if(id<2.5) e=.39+.545*driveLights+signals.x*1.2;
             else if(id<3.5) e=.043+signals.x*9.0;
             else if(id<4.5) e=signals.y*9.0;
             else if(id<5.5) e=signals.z*10.0;
             else if(id<6.5) e=0.68;
             else if(id<7.5) e=.095;
             else if(id<8.5) e=signals.w*12.;
-            else if(id<9.5) e=1.88+signals.x*2.4;
-            else e=.16+.08*cos(vPanel.x*365.)*cos(vPanel.y*345.);
+            else if(id<9.5) e=.62+1.26*driveLights+signals.x*2.4;
+            else if(id<10.5) e=.16+.08*cos(vPanel.x*365.)*cos(vPanel.y*345.);
+            else if(id<11.5) e=interior.x*.43;
+            else if(id>15.5){
+              float facing=max(0.,dot(normal,normalize(vViewPosition)));
+              e=driveLights*(id<16.5?3.4+16.*pow(facing,6.):.24+.72*pow(facing,3.));
+            }
+            else if(id>12.5) {
+              float buckled=id<13.5?interior.x:id<14.5?interior.z:interior.w;
+              if(buckled<.5) discard;
+            }
+            else {
+              e=interior.x*2.3;
+              diffuseColor.rgb*=mix(.036,1.,interior.x);
+              #ifdef USE_MAP
+                vec2 pos=vMapUv*vec2(1024.,-512.)+vec2(0.,512.);
+                if(pos.y<94.) {
+                  float dial=step(917.,pos.x);
+                  vec2 delta=pos-vec2(mix(865.,973.,dial),51.);
+                  float sweep=mix(interior.y*.058,mod(interior.y,9.5)*.29+.65,dial);
+                  float angle=2.36+sweep;
+                  vec2 axis=vec2(cos(angle),sin(angle));
+                  float needle=length(delta-axis*clamp(dot(delta,axis),0.,31.));
+                  diffuseColor.rgb+=vec3(1.,.11,.025)*(1.-smoothstep(.7,1.72,needle))*interior.x;
+                }
+              #endif
+            }
           }
           totalEmissiveRadiance += diffuseColor.rgb * e;
         `)
@@ -386,6 +486,12 @@ function carMaterial(uniforms,sport) {
             vec3 metalTint=mix(vec3(1.),diffuseColor.rgb*.57+.43,vPart.y);
             float intensity=body?(.18+.19*wet+.53*fresnel)*mix(.53,1.,up):
               windowPane?.29+.38*fresnel:vPart.y*.22+.1*fresnel;
+            if(abs(vPart.z-.237)<.002) {
+              // A convex wing mirror reflects the local street, including shop lettering.
+              outgoingLight*=.17;
+              intensity=.96;
+              metalTint=vec3(.78,.91,1.);
+            }
             outgoingLight += reflected*intensity*metalTint;
           }
           if(coating>.5) {
@@ -402,6 +508,54 @@ function carMaterial(uniforms,sport) {
           } else if(id<.5 && vPart.z>.065 && vPart.z<.5) {
             float peak=max(max(outgoingLight.r,outgoingLight.g),outgoingLight.b);
             outgoingLight/=1.+max(0.,peak-.185)*1.72;
+          }
+          if(windowPane) {
+            float clearPane=1.-step(.14,abs(vPart.z+2.));
+            float sidePane=1.-step(.14,abs(vPart.z+3.));
+            float tint=.66-.25*clearPane-.155*sidePane;
+            float edge=smoothstep(.43,.97,1.-incidence);
+            // Keep transmission readable at normal incidence while protecting the
+            // highlights on raked glass. The inside pane carries only a subtle dye.
+            if(gl_FrontFacing) {
+              diffuseColor.a=clamp(tint+.23*edge+.22*wet*film.b,.24,.93);
+              outgoingLight=outgoingLight*1.61+vec3(.0008,.002,.003);
+              float shade=clearPane*smoothstep(1.211,1.382,vPanel.y);
+              if(vPart.z< -4.5)diffuseColor.a=.105+.23*edge+.08*film.b*wet;
+              diffuseColor.a+=shade*(1.-diffuseColor.a)*.61;
+              outgoingLight*=1.-shade*.21;
+              if(clearPane>.5){
+                // Ceramic frit shields the bonded edge and the sensor behind the mirror.
+                float rise=bladePitch.z+.025-vPanel.z;
+                float halfWidth=bladePitch.x<.72?.829-.117*rise:.793-.171*rise;
+                float sideEdge=halfWidth-abs(vPanel.x);
+                float margin=min(rise,sideEdge);
+                vec2 dots=vec2(vPanel.x,rise)*165.;
+                float pitch=length(fract(dots)-.5);
+                float screenDoor=(1.-smoothstep(.14,.34,pitch))*(1.-smoothstep(.28,.84,fwidth(dots.x)));
+                float frit=(1.-smoothstep(.014,.048,margin))*screenDoor;
+                frit=max(frit,1.-smoothstep(.007,.017,margin));
+                diffuseColor.a=mix(diffuseColor.a,.945,frit);
+                outgoingLight*=1.-.65*frit;
+              }
+              // At distance the darkened cabin masks the transition to simple traffic.
+              float distanceFade=smoothstep(11.5,16.6,length(vViewPosition));
+              diffuseColor.a=mix(diffuseColor.a,.94,distanceFade);
+            } else {
+              diffuseColor.a=.20+.08*edge;
+              outgoingLight=vec3(.003,.009,.013);
+            }
+          }
+          if(body) {
+            // A little of the tail-lamp energy reflects off the adjacent lacquer.
+            // Restrict the spill to its local surround rather than the entire body.
+            vec2 diff=vec2(max(0.,abs(abs(vPanel.x)-.548)-.194),vPanel.y-.707);
+            float spill=exp(-dot(diff,diff)*136.)*smoothstep(1.99,2.282,-vPanel.z);
+            outgoingLight+=vec3(.185,.005,.002)*spill*(.053+.093*driveLights+.65*signals.x);
+          }
+          if(vPart.z>0. && vPart.z<.045 && id<.5) {
+            // Roof overhang and the lower door cards occlude direct street light.
+            outgoingLight*=mix(.14,.49,smoothstep(.42,1.23,vPanel.y));
+            outgoingLight+=interior.x*vec3(.001,.003,.004)*smoothstep(.47,1.03,vPanel.y);
           }
           #ifdef USE_INSTANCING
             // The wheel well shadows the upper part of each wheel.
@@ -454,6 +608,8 @@ function lowerBody(b, spec) {
     stations.push(z-arch-.012,z+arch+.012);
     for(let i=0;i<=18;i++) stations.push(z+arch*cos(PI*i/18));
   }
+  const deck=van?-2.35:-1.55, cowl=van?1.89:1.06;
+  stations.push(deck,cowl);
   const zs = [...new Set(stations)].sort((a,c)=>a-c);
   const edge = z => {
     const dz = abs(abs(z)-axle);
@@ -466,7 +622,7 @@ function lowerBody(b, spec) {
       const side = max(t-.14,low+.012);
       const flare = max(0,1-abs(abs(z)-axle)/.51);
       return [
-        [0,t,z],[s*w*.36,t-.004,z],[s*w*.714,t-.014,z],
+        [0,t,z],[s*w*.36,t-.004,z],[s*w*.804,t-.02,z],
         [s*w*.867,t-.023,z],[s*w*.94,t-.039,z],[s*w*.97,t-.052,z],[s*w*.984,t-.073,z],
         [s*w,t-.1,z],[s*w,t-.114,z],[s*(w-.008),side,z],
         [s*(w-.014+.012*flare),lerp(side,low,.19),z],
@@ -478,7 +634,18 @@ function lowerBody(b, spec) {
         [s*(w-.041+.034*flare),low,z]
       ];
     });
-    b.grid(rows,paint,s<0);
+    // Open the beltline between the parcel shelf and cowl. Keeping the full
+    // bonnet panel here would slice through the occupants at shoulder level.
+    b.grid(rows.map(r=>r.slice(2)),paint,s<0);
+    for(const section of [rows.slice(0,zs.indexOf(deck)+1),rows.slice(zs.indexOf(cowl))]){
+      b.grid(section.map(r=>r.slice(0,3)),paint,s<0);
+    }
+    const lining=rows.slice(zs.indexOf(deck),zs.indexOf(cowl)+1).map(r=>{
+      const [x,y,z]=r[2];
+      return [[x,y,z],[x*.962,y-.031,z],[x*.94,.347,z]];
+    });
+    b.grid(lining,black,s<0);
+    b.grid(lining,black,s>0);
     const wheelWells = rows.map(row => {
       const [x,y,z] = row.at(-1);
       return [[x,y,z],[s*(W-.34),y-.014,z],[s*(W-.35),sill,z]];
@@ -539,7 +706,7 @@ function lowerBody(b, spec) {
   }
 }
 
-function greenhouse(b,spec) {
+function greenhouse(b,spec,panes) {
   const { type,van,sport,L,W,roof:h,width,top } = spec;
   const start = van ? -L+.032 : sport ? -1.842 : -1.757;
   const end = van ? 2.04 : sport ? 1.207 : 1.192;
@@ -573,8 +740,14 @@ function greenhouse(b,spec) {
         return [[0,t,z],[s*w*.39,t-.004,z],[s*w*.72,t-.015,z],
           [s*(w-pillarThickness),lerp(t,y,.48),z],[s*(w-.021),lerp(t,y,.69),z],[s*w,y,z]];
       });
-      b.grid(strips.map(r=>r.slice(0,4)),mat,s<0);
+      const centre=strips.map(r=>r.slice(0,4));
+      if(mat===glass)panes.grid(centre,a===front?windscreen:glass,s<0);
+      else {
+        b.grid(centre,mat,s<0);
+        b.grid(centre.map(r=>r.map(([x,y,z])=>[x,y-.028,z])),black,s>0);
+      }
       b.grid(strips.map(r=>r.slice(3)),paint,s<0);
+      b.grid(strips.map(r=>r.slice(3)),black,s>0);
       if (mat === glass) {
         b.line(strips.map(r=>r[3]),.013,black);
         b.line(strips.map(r=>[r[3][0]-s*.013,r[3][1]+.002,r[3][2]]),.0055,smoked);
@@ -601,9 +774,12 @@ function greenhouse(b,spec) {
         const xcurv=.025*sin(t*PI);
         return mirror(sideAt(z,t,xcurv));
       }));
-      if (k===1 || k===zcuts.length-1) b.grid(pane,paint,s>0);
+      if (k===1 || k===zcuts.length-1) {
+        b.grid(pane,paint,s>0); b.grid(pane,black,s<0);
+      }
       else {
-        b.grid(pane.map(r=>r.slice(1,4)),k%2===0?glass:smoked,s>0);
+        if(k%2===0) panes.grid(pane.map(r=>r.slice(1,4)),k===zcuts.length-2?doorGlass:privacy,s>0);
+        else { b.grid(pane,black,s<0); b.grid(pane.map(r=>r.slice(1,4)),smoked,s>0); }
         b.grid(pane.map(r=>r.slice(0,2)),black,s>0);
         b.grid(pane.map(r=>r.slice(3)),black,s>0);
         b.line(pane.map(r=>r[0]),.011,sport?satin:chrome);
@@ -613,10 +789,38 @@ function greenhouse(b,spec) {
     // Side mirrors with supports, indicator strips and rear-facing glass.
     const z = van ? 1.46 : .814, y = baseY(z)+.104, x = W+.047;
     b.line([[s*(W-.119),y-.071,z+.03],[s*x,y,z]],.029,black);
-    rotation.setFromEuler(new THREE.Euler(0,s*.18,0));
-    b.primitive(mirrorCase,new V(s*x,y,z),new V(.124,.061,.085),sport?black:paint,rotation);
-    b.primitive(mirrorCase,new V(s*x,y,z-.051),new V(.105,.047,.023),alloy,rotation);
-    b.line([[s*(x-.03),y,z+.081],[s*(x+.061),y,z+.066],[s*(x+.104),y,z+.026]],.007,chrome);
+    // Tapered body-colour shell, black gasket, curved glass and LED repeater.
+    const pod=(a,radius,d)=>{
+      const curve=t=>Math.sign(t)*abs(t)**.72;
+      const u=curve(cos(a)),v=curve(sin(a));
+      return [s*(x+.131*u*radius),y+(.063*v+.009*u)*radius,z+.027*u*radius+d];
+    };
+    const band=(scale,d)=>Array.from({length:21},(_,i)=>pod(PI*i/10,scale,d));
+    const profile=[band(0,.106),band(.42,.098),band(.75,.079),band(.93,.049),
+      band(1,.017),band(1,-.023),band(.94,-.054),band(.83,-.055),band(.78,-.047),band(.01,-.049)];
+    b.grid(profile.slice(0,5),sport?graphite:paint,s<0);
+    b.grid(profile.slice(4,9),black,s<0);
+    b.grid([profile[8],band(.493,-.051),band(.017,-.056)],mirrorGlass,s<0);
+    b.line([pod(-.11,.354,.102),pod(-.12,.73,.082),pod(-.13,.938,.052),
+      pod(-.147,1,.019),pod(-.153,1,-.021)],.005,brushed);
+  }
+  // Sprung wiper arms and silicone blades. Follow the double curvature
+  // of the windscreen rather than bridging the glass with a straight bar.
+  const onScreen=(x,z,clearance)=>{
+    const half=roofEdge(z)[0];
+    return [x,height(z)-.039*(x/half)**2+clearance,z];
+  };
+  for(const s of [-1,1]) {
+    const pivot=s>0?.638:-.036;
+    const z=end-(s>0?.117:.104);
+    const arm=finishes(0x13191e,.57,.11,.1,s>0?-1:-2);
+    const blade=finishes(0x070b0d,.64,.07,.1,s>0?-1:-2);
+    const joint=finishes(0x252f39,.38,.53,.2,s>0?-1:-2);
+    const line=(t,above)=>onScreen(pivot-.378+t*.296,z+t*.023-t*t*.013,above);
+    b.line([-1,-.69,-.33,0,.33,.69,1].map(t=>line(t,.012)),.007,blade);
+    b.line([-.83,-.49,-.24,0,.26,.57,.83].map(t=>line(t,.021)),.0053,arm);
+    b.line([onScreen(pivot,end-.025,.02),line(.405,.022),line(0,.025)],.009,arm);
+    b.line([line(-.074,.024),line(.071,.024)],.012,joint);
   }
   // Roof antenna and the low strip inside the rear glass.
   if (!van) {
@@ -632,9 +836,10 @@ function greenhouse(b,spec) {
   }
 }
 
-function details(b,spec) {
+function details(b,spec,panes) {
   const { type,van,sport,L,W,sill,width,top,roof } = spec;
   const hero = type==='hero', tuned = type==='tuner';
+  const outlineBack=()=>[[.321,.623],[.748,.64],[.825,.768],[.298,.747]];
   // A sign of +1 is the front bumper, -1 is the rear.
   function decal(sign,x,y,z,w,h,mat,region) {
     const row = v => [[x-sign*w/2,v,z],[x+sign*w/2,v,z]];
@@ -675,16 +880,33 @@ function details(b,spec) {
     const guide=(points,r,material,depth,end=-1)=>
       b.line(points.map(([x,y])=>[s*x,y,end*(L+depth)]),r,material);
     const day = [[.346,h-.023],[.539,h-.034],[.697,h-.039],[.727,h-.03],[.765,h+.024]];
-    guide(day,.013,led,.031,1);
+    guide(day,.017,graphite,.031,1);
+    guide(day,.0095,led,.043,1);
+    // Three recessed, concentric projector bowls. Thin glass over the entire
+    // aperture catches long building highlights without washing out the dark gaps.
     for(let i=0;i<3;i++){
-      const x=s*(.468+i*.087);
-      b.box(x,h+.007,L+.029,.073,.039,.016,graphite);
-      b.box(x,h+.008,L+.04,.052,.026,.011,led);
-      b.box(x,h+.023,L+.041,.063,.005,.008,chrome);
+      const x=s*(.459+i*.101),y=h+.009-.001*i;
+      const ring=(w,r,d)=>Array.from({length:15},(_,k)=>{
+        const a=k*PI/7;
+        return [x+w*cos(a),y+r*sin(a),L+d];
+      });
+      b.grid([ring(.049,.033,.026),ring(.042,.031,.04),ring(.039,.027,.043)],brushed,true);
+      b.grid([ring(.039,.027,.043),ring(.034,.022,.029),ring(.018,.014,.031)],optic,true);
+      b.grid([ring(.032,.022,.041),ring(.028,.019,.044)],prism,true);
+      b.primitive(lensBulb,new V(x,y,L+.039),new V(.023,.014,.016),projector,rotation.identity());
+      b.box(x,y+.03,L+.039,.066,.003,.008,chrome);
+    }
+    for(const rear of [false,true]){
+      const corners=orient(rear?outlineBack():front);
+      const row=(q,r)=>Array.from({length:9},(_,k)=>{
+        const t=k/8;
+        return [lerp(q[0],r[0],t),lerp(q[1],r[1],t),(rear?-1:1)*(L+(rear?.069:.059)+.004*sin(PI*t))];
+      });
+      panes.grid([row(corners[0],corners[1]),row(corners[3],corners[2])],lensCap,!rear);
     }
     // A smoked housing with a curved inner reflector and individual
     // light pipes. Their stepped profile remains readable from the chase camera.
-    const outline=[[.321,.623],[.748,.64],[.825,.768],[.298,.747]];
+    const outline=outlineBack();
     fascia(-1,orient(outline),.025,smoked);
     fascia(-1,orient([[.341,.64],[.739,.651],[.797,.752],[.312,.737]]),.032,darkRed);
     const upper=[[.304,.72],[.418,.724],[.54,.734],[.683,.744],[.776,.743],[.799,.735]];
@@ -717,7 +939,7 @@ function details(b,spec) {
         const z=end*(L-d);
         return [s*(width(z)-.008),y+i*.008,z];
       });
-      outer.unshift(end<0?[s*.795,.737,-L-.049]:[s*.757,h+.018,L+.024]);
+      outer.unshift(end<0?[s*.784,.726,-L-.047]:[s*.75,h+.015,L+.037]);
       b.line(outer,.024,end<0?darkRed:black);
       b.line(outer.map(([x,v,z])=>[x+s*.015,v+.009,z+end*.006]),.009,end<0?lamp:led);
     }
@@ -743,7 +965,7 @@ function details(b,spec) {
     // Flush bumper sonar discs and polished trim below the bumper crease.
     for(const x of [.412,.68]) {
       rotation.identity();
-      b.primitive(mirrorCase,new V(s*x,.412,-L-.004),new V(.014,.014,.003),graphite,rotation);
+      b.primitive(lensBulb,new V(s*x,.412,-L-.004),new V(.014,.014,.003),graphite,rotation);
     }
     b.line([[s*.337,.398,-L-.007],[s*.52,.392,-L-.012],[s*.759,.387,-L-.011]],.0045,satin);
     if (sport) {
@@ -823,7 +1045,13 @@ function details(b,spec) {
     b.box(0,roof-.043,-L+.113,1.504,.066,.122,black);
     b.box(0,roof-.059,-L+.043,.574,.02,.02,stop);
     b.box(0,.881,-L-.009,.009,.194,.009,black);
-    b.line([[0,1.082,-L+.034],[.483,1.129,-L+.038]],.014,black);
+    b.primitive(lensBulb,new V(.021,1.046,-L+.027),new V(.038,.034,.022),graphite,rotation.identity());
+    b.line([[.021,1.046,-L+.017],[.143,1.082,-L+.013],[.312,1.102,-L+.029]],.013,black);
+    b.line([[.073,1.091,-L+.028],[.329,1.099,-L+.031],[.593,1.128,-L+.041]],.009,black);
+    for(let k=0;k<9;k++){
+      const height=1.15+.073*k,depth=-L+.035+(height-.939)*.162;
+      b.line([[-.659,height,depth+.037],[0,height,depth],[.659,height,depth+.037]],.0016,satin);
+    }
   }
 }
 
@@ -946,20 +1174,21 @@ function lensGlow({L,van}) {
   return g;
 }
 
-function glowMaterial(signals) {
+function glowMaterial(signals,driveLights) {
   return new THREE.ShaderMaterial({
-    uniforms:{signals},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    uniforms:{signals,driveLights},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
     vertexShader:`
       varying vec2 lens;
       varying vec4 tint;
       uniform vec4 signals;
+      uniform float driveLights;
       void main() {
         vec4 p = modelViewMatrix * vec4(position,1.);
         vec3 normalView = normalMatrix * vec3(0.,0.,sign(position.z));
         float facing = smoothstep(.13,.85,dot(normalView,normalize(-p.xyz)));
         lens = uv;
         tint = position.z>0. ? vec4(.63,.83,1.,.30) : vec4(1.,.044,.017,.29+.45*signals.x);
-        tint.a *= facing;
+        tint.a *= facing*(.09+.91*driveLights);
         gl_Position = projectionMatrix*p;
       }
     `,
@@ -968,7 +1197,8 @@ function glowMaterial(signals) {
       varying vec4 tint;
       void main() {
         vec2 d = lens * lens;
-        float scatter = .56*exp(-4.9*(d.x+d.y))+.44*exp(-4.9*d.x-28.*d.y);
+        float scatter = .39*exp(-5.3*(d.x+d.y))+.31*exp(-5.1*d.x-38.*d.y);
+        scatter+=.26*exp(-3.2*d.x-338.*d.y);
         gl_FragColor = vec4(tint.rgb,tint.a*scatter);
       }
     `
@@ -1049,14 +1279,16 @@ function model(type) {
   if (!cache.has(type)) {
     atlas ||= carAtlas();
     waterMap ||= rainTexture();
-    const spec = blueprint(type), b = new Shell();
+    const spec = blueprint(type), b = new Shell(), panes=new Shell(), steering=new Shell();
     lowerBody(b,spec);
-    greenhouse(b,spec);
-    details(b,spec);
+    greenhouse(b,spec,panes);
+    trimCabin(b,spec);
+    steeringMesh(steering);
+    details(b,spec,panes);
     service(b,spec);
     const shadow = new THREE.PlaneGeometry(spec.W*3.38,spec.L*2.72).rotateX(-PI/2);
     cache.set(type,{spec,body:b.bake(spec),wheels:wheel(spec),glow:lensGlow(spec),
-      shadow,shadowMaterial:contactPatch(spec),far:distant(spec)});
+      shadow,shadowMaterial:contactPatch(spec),far:distant(spec),windows:panes.bake(spec),steering:steering.bake()});
   }
   return cache.get(type);
 }
@@ -1069,21 +1301,37 @@ const colors = {hero:0x34404d,van:0xbabcc2,taxi:0xff9d1f,police:0xfafafa,tuner:0
 
 export function makeCar(type='sedan',color=0x415477) {
   if (!carNames.includes(type)) type='sedan';
-  const {spec,body,wheels,glow,shadow,shadowMaterial,far} = model(type);
+  const {spec,body,wheels,glow,shadow,shadowMaterial,far,windows,steering:rim} = model(type);
   const group = new THREE.Group();
   group.name = type;
   const uniforms = {
     bodyColor: { value:new THREE.Color(arguments[1] ?? colors[type] ?? color) },
-    signals: { value:new THREE.Vector4() }
+    signals: { value:new THREE.Vector4() },
+    interior: { value:new THREE.Vector4() },
+    driveLights: { value:1 },
+    sweep: {value:new THREE.Vector2(1,0)},
+    bladePitch: {value:spec.van?new THREE.Vector4(.687,.727,2.015,.052):
+      spec.sport?new THREE.Vector4(.874,.486,1.182,.062):new THREE.Vector4(.815,.579,1.167,.065)}
   };
   const material = carMaterial(uniforms,spec.sport);
   const skin = new THREE.Mesh(body,material);
   skin.name='Coachwork';
   skin.castShadow=true;
   skin.receiveShadow=true;
-  const halo = new THREE.Mesh(glow,glowMaterial(uniforms.signals));
+  const halo = new THREE.Mesh(glow,glowMaterial(uniforms.signals,uniforms.driveLights));
   halo.name='Lens glow';
-  skin.add(halo);
+  const panes=new THREE.Mesh(windows,carMaterial(uniforms,false,true));
+  panes.name='Tinted safety glass';
+  panes.renderOrder=3;
+  const cabin=cabinLayout(spec),steering=new THREE.Mesh(rim,material);
+  steering.rotation.order='XYZ';
+  steering.rotation.x=.302;
+  steering.position.set(cabin.track,cabin.wheelY,cabin.wheelZ);
+  steering.name='Steering wheel';
+  const seated=new THREE.Group(), passengerLOD=new THREE.LOD();
+  seated.name='Occupants';
+  passengerLOD.addLevel(seated,0).addLevel(new THREE.Group(),17,.16);
+  skin.add(halo,panes,steering,passengerLOD);
   const tires = new THREE.InstancedMesh(wheels,material,4);
   tires.name='Wheels';
   tires.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1094,13 +1342,47 @@ export function makeCar(type='sedan',color=0x415477) {
   near.add(skin,tires,patch);
   lod.addLevel(near,0).addLevel(new THREE.Mesh(far,material),34,.12);
   group.add(lod);
-  motion.set(group, {spec,uniforms,tires,skin,near,roll:0,time:0,angle:NaN,lastSpeed:0});
+  motion.set(group, {spec,uniforms,tires,skin,near,roll:0,time:0,angle:NaN,lastSpeed:0,
+    occupants:[],cabin,seated,steering,lastTurn:0,variant:group.id%8,wipeTime:1.25+(group.id%8)*.113,pitchRate:0,heaveRate:0,leanRate:0,travel:0,accel:0});
   updateCar(group,0,0,0,false);
   return group;
 }
 
 export function setCarColor(group,hex) {
   motion.get(group).uniforms.bodyColor.value.set(hex);
+}
+
+// Tyres and their shadows remain on the road as the sprung chassis rolls.
+// Convert the gameplay roll into a target lean so steering never lifts a wheel.
+// Integrate each degree of freedom in small steps even on a dropped frame.
+function suspend(group,state,dt,speed,acceleration){
+  const {spec,skin,near}=state;
+  if(dt<=0){
+    state.pitchRate=state.leanRate=state.heaveRate=state.accel=0;
+    near.rotation.z=skin.rotation.x=skin.rotation.z=skin.position.y=0;
+    return;
+  }
+  near.rotation.z=-group.rotation.z;
+  state.travel+=speed*dt;
+  const stiffness=spec.sport?15.4:spec.van?10.2:12.7;
+  const load=spec.sport?.00116:spec.van?.00183:.00147;
+  const phase=state.travel+state.variant*8;
+  const energy=min(abs(speed)*.096,1);
+  const bridge=sin(phase*1.12)+.48*sin(phase*3.65+.162);
+  const bounce=energy*(.0051*bridge+.0016*sin(phase*.41));
+  const roll=trim(group.rotation.z*(spec.sport?.91:1.14),-.029,.029);
+  const span=max(1,Math.ceil(dt*100)),h=dt/span,k=stiffness*stiffness,c=1.24*stiffness;
+  for(let n=0;n<span;n++){
+    state.accel+=min(1,26*h)*(trim(acceleration,-27,16)-state.accel);
+    const pitch=trim(-state.accel*load,-.014,.019)+.0018*energy*sin(phase*1.37);
+    const lean=roll*(1-.45*abs(pitch)/.022);
+    state.pitchRate+=h*((pitch-skin.rotation.x)*k-state.pitchRate*c);
+    state.leanRate+=h*((lean-skin.rotation.z)*k-state.leanRate*c);
+    state.heaveRate+=h*((bounce-skin.position.y)*k*1.28-state.heaveRate*c);
+    skin.rotation.x+=h*state.pitchRate;
+    skin.rotation.z+=h*state.leanRate;
+    skin.position.y+=h*state.heaveRate;
+  }
 }
 
 const wheelEuler = new THREE.Euler(0,0,0,'YXZ');
@@ -1115,12 +1397,20 @@ export function updateCar(group,dt,speed,steer,braking,siren=false) {
   const acceleration = dt>0 ? (speed-state.lastSpeed)/dt : 0;
   state.lastSpeed=speed;
   if (dt>0 && !state.near.visible) return;
-  const pitch = trim(-acceleration*.0015,-.016,.027);
-  state.skin.rotation.x=dt>0?lerp(state.skin.rotation.x,pitch,1-Math.exp(-8.2*dt)):0;
+  // An intermittent wipe at low rain intensity, continuous in a downpour.
+  if(state.role && (rainFilm.value>.41 || state.wipeTime<1.21)) {
+    state.wipeTime+=dt;
+    if(state.wipeTime>1.34+(1.-rainFilm.value)*4.2)state.wipeTime=0;
+    const f=state.wipeTime;
+    const a=f<1.21?.552*(1.-cos(f*2*PI/1.21)):0;
+    uniforms.sweep.value.set(cos(a),sin(a));
+  } else uniforms.sweep.value.set(1,0);
+  suspend(group,state,dt,speed,acceleration);
   // Match the car's turn-rate curve. The inner wheel follows the tighter arc.
   const base=2*spec.axle, track=spec.W-(spec.sport?.118:.115);
   const rate=max(.68,1.92-abs(speed)*.022);
   const angle=trim(steer,-1,1)*min(.495,Math.atan2(base*rate,max(5,abs(speed))));
+  steerCabin(state,angle,speed);
   if (angle===state.angle && abs(speed)<.001) return;
   state.angle=angle;
   state.roll=(state.roll+speed*dt/spec.radius)%(PI*2);
@@ -1133,4 +1423,13 @@ export function updateCar(group,dt,speed,steer,braking,siren=false) {
     tires.setMatrixAt(i,transform);
   }
   tires.instanceMatrix.needsUpdate=true;
+}
+
+// Called by StreetLife for player, traffic, patrol and unoccupied parked cars.
+export function setCarOccupants(group,role,coat=0,mina=false,tae=false) {
+  const state=motion.get(group);
+  if(!state)return;
+  state.uniforms.driveLights.value=role?1:0;
+  if(!role)state.uniforms.sweep.value.set(1,0);
+  populate(state,role,coat,mina,tae);
 }

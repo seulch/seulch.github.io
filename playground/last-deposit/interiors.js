@@ -342,7 +342,7 @@ function buildRoom(id,resources){
   const {r,materials}=resources, rnd=rng(2417+Object.keys(theme).indexOf(id)*501);
   const root=new T.Group(), entrance=new T.Group();
   root.name=places[id].name;root.add(entrance);
-  const solids=[], batches=[], roomHeight=id==='garage'||id==='hotel'||id==='club'?4.65: id==='home'?3.03:3.72;
+  const furnishings=[],solids=[], batches=[], roomHeight=id==='garage'||id==='hotel'||id==='club'?4.65: id==='home'?3.03:3.72;
   const H=roomHeight, W=id==='home'?4.34:id==='garage'||id==='club'?6.04:5.34, D=5.8;
   const club=id==='club'||id==='karaoke', commercial=['garage','shop','print','clinic'].includes(id);
   const rich=id==='hotel'||id==='tower'||id==='bank';
@@ -391,12 +391,10 @@ function buildRoom(id,resources){
     for(const u of [-1,1]) for(const v of [-1,1])box(x+u*(w*.5-.105),0,z+v*(d*.5-.105),.077,h-.075,.077,frame);
     box(x,h-.163,z,w-.2,.103,d-.18,frame);
   }
-  function chair(x,z,yaw=0,seat=accent) {
-    const c=cos(yaw),s=sin(yaw);
-    block(x,z,.54,.54,.95);
-    const part=(u,y,v,w,h,d,tint)=>box(x+c*u+s*v,y,z-s*u+c*v,w,h,d,tint,'white',0,yaw);
-    part(0,.42,0,.49,.10,.47,seat);part(0,.54,-.215,.47,.38,.065,seat);
-    for(const u of [-.189,.189])for(const v of [-.18,.18])part(u,.004,v,.038,v<0?.91:.433,.037,ink);
+  function chair(x,z,yaw=0){
+    const lounge=id==='bank'||id==='tower'||id==='print'||id==='news';
+    block(x,z,lounge?.66:.49,lounge?.76:.55,.99);
+    furnishings.push([lounge?'modern_arm_chair_01':'dining_chair_02',x,.005,z,yaw+.026*sin(z*5.72),lounge?.798:1.016]);
   }
   function sofa(x,z,len,yaw,tint){
     const c=cos(yaw),s=sin(yaw),parts=Math.max(2,round(len/.71));
@@ -416,16 +414,8 @@ function buildRoom(id,resources){
     }
   }
   function plant(x,z,size=1,base=0){
-    const w=.238*size;
-    if(!base)block(x,z,w*2.13,w*2.13,1);
-    tube(x,base,z,w,size*.423,id==='home'?0x9e5331:clad,pot);
-    tube(x,base+.417*size,z,w*.91,.015,0x302219);
-    for(let k=0;k<12;k++){
-      const theta=k*2.399,rr=(.11+rnd()*.245)*size, rise=(.35+rnd()*.66)*size;
-      const a=x+sin(theta)*rr,b=z+cos(theta)*rr,y=base+.416*size+rise;
-      rod([x,base+.412*size,z],[a,y,b],.009*size,0x394b28);
-      draw(ball,a,y,b,size*.082,size*(.175+rnd()*.12),size*.032,[0x425b3e,0x35634b,0x658359,0x29483a][k%4],'white',0,theta,.61+rnd()*.69,rnd()*.44);
-    }
+    if(!base)block(x,z,.518*size,.518*size,1.13*size);
+    furnishings.push([base?'potted_plant_04':'potted_plant_02',x,base+.002,z,1.76*x+z,base?size*4.012:size*1.267]);
   }
   function folder(x,y,z,yaw=.04){
     box(x,y,z,.412,.028,.31,0x805233,'white',0,yaw);
@@ -555,7 +545,7 @@ function buildRoom(id,resources){
   };
   const setLight=()=>{
     lightAt(.30,min(2.98,H-.62),-2.77,key,club?21:commercial?27:15,8.1);
-    lightAt(-W*.57,min(H-.66,2.92),2.3,id==='home'?0xffc18a:fill,club?25:commercial?17:11,8.8);
+    lightAt(-W*.57,min(H-.66,2.92),2.3,id==='home'||id==='garage'?0xffb469:fill,club?25:id==='garage'?29:commercial?17:11,8.8);
     lightAt(W*.56,min(H-.32,3.26),2.42,club?key:fill,club?19:commercial?17:11,8.4);
   };
   setLight();
@@ -603,19 +593,19 @@ function buildRoom(id,resources){
       box(x,.12,-5.524+sin(k*1.74)*.063,.154,2.682,.095,[0x806f5e,0x9c8d7b,0xbaa991][k%3],'carpet');
     }
     sofa(.06,-4.85,3.08,0,0x586e62);
-    for(const d of [-1,1])draw(cube,d*1.051,.726,-4.70,.48,.419,.219,d<0?0xc78853:0xddd2b1,'carpet',0,0,-.12,d*.168);
+    furnishings.push(['throw_pillows_01',-.711,.503,-4.769,.19,.921]);
     flat(0,.003,-3.424,4.192,2.91,0x947561,'carpet');
     for(const d of [-1,1])flat(0,.005,-3.424+d*1.286,4.082,.068,0xd0af8b);
-    table(0,-3.27,1.678,.787,.414,0x996333,0x70401f);folder(-.17,.414,-3.211,.055);
+    block(0,-3.27,1.292,.676,.415);folder(-.17,.415,-3.211,.055);
+    furnishings.push(['modern_coffee_table_01',0,.005,-3.27,PI/2,1.048]);
     mug(.461,.414,-3.154,0x617786);box(.462,.415,-3.523,.313,.031,.155,0x2b3438);
-    tube(-1.42,.306,-3.344,.216,.085,0x3d789b);block(-1.42,-3.344,.411,.411,.393);
-    for(let j=0;j<4;j++)rod([-1.42+sin(j*PI/2)*.185,.008,-3.344+cos(j*PI/2)*.185],[-1.42+sin(j*PI/2)*.129,.335,-3.344+cos(j*PI/2)*.129],.021,0x3d789b);
+    block(-1.376,-3.425,.421,.421,.41);
     table(-3.433,-3.8,1.442,.631,.84,0xb39777);
     tube(-3.43,.856,-3.77,.183,.267,0xb9b7ab);oval(-3.43,1.12,-3.77,.182,.058,.182,0x392e33);
     sign(-3.43,1,-3.584,.156,.074,'control');mug(-3.036,.84,-3.686);
     painting(-W+.067,1.86,-3.12,1.219,1.208,'art',PI/2);
     block(-3.694,-.292,.96,2.274,.59);
-    box(-3.694,.06,-.292,.96,.499,2.274,oak,'oak');
+    furnishings.push(['modern_wooden_cabinet',-3.714,0,-.292,PI/2,.902]);
     box(-3.592,.612,-.292,.349,.052,.744,ink);
     box(-3.598,1.034,-.292,.083,1.07,1.872,ink);
     sign(-3.548,1.562,-.292,1.808,1.006,'television',PI/2,0x4d5260);
@@ -624,19 +614,24 @@ function buildRoom(id,resources){
       box(-3.49,.616,z,.396,.037,.136,black);
     }
     for(const d of [-1,1]){
-      box(-3.574,.553,-.292+d*.921,.289,.322,.129,0x222126);
+      box(-3.574,.61,-.292+d*.921,.289,.322,.129,0x222126);
       for(let k=0;k<2;k++)draw(post,-3.426,.636+k*.144,-.292+d*.921,.051,.018,.051,k?iron:black,'white',0,0,0,PI/2);
     }
-    plant(-3.451,-2.167,1.174);plant(3.551,-4.437,1.168);
+    block(-3.503,-2.104,.63,.63,1.25);block(3.55,-4.22,.56,.56,1.32);
+    block(-2.023,3.515,.58,.67,.46);block(-3.631,1.663,.81,.81,1.5);block(2.51,-.148,.67,.76,.48);
     for(let i=0;i<6;i++) {
       const x=2.401+(i%2)*.779,z=-2.369+Math.floor(i/2)*.707;
-      carton(x,z);
-      if(i%3!==1)carton(x,z,.519);
+      if(i===0||i===3)carton(x,z);
+      else {
+        block(x,z,.725,.555,.519);
+        furnishings.push(['cardboard_box_01',x,.005,z,PI/2+.036*cos(i*32),1.414]);
+      }
+      if(i%3!==1)carton(x,z,i===0||i===3?.519:.491);
     }
     for(const x of [-3.101,-2.312])carton(x,2.772,.0,.76);
     carton(-3.101,2.772,.587,.76);
     table(2.788,2.346,1.537,.935,.787);chair(2.651,1.483,0);chair(2.717,3.133,PI);
-    mug(2.678,.788,2.597);plant(3.135,2.238,.376,.786);
+    mug(2.678,.788,2.597);
     // A pendant, radial pool of light, and a line of open cabinetry.
     pendant(.095,-3.144,.789,.306);
     for(let i=0;i<3;i++){
@@ -647,6 +642,15 @@ function buildRoom(id,resources){
   }
   if(id==='garage'){
     signAt(3.46,4.04);
+    // Ribbed clerestory in the alley wall.
+    for(let i=0;i<6;i++){
+      const z=.64+(i-2.5)*.74;
+      box(-W+.149,2.943,z,.086,1.129,.741,0x192028);
+      for(let row=0;row<2;row++){
+        box(-W+.192,2.988+row*.535,z,.025,.483,.689,shade(0xffb367,2.74),'white',1);
+        for(let rib=0;rib<10;rib++)box(-W+.208,2.988+row*.535,z+(rib-4.5)*.067,.012,.481,.011,0xf6b871);
+      }
+    }
     // The rear wall combines a deep tool board, spare-part bins and conduit.
     box(0,.21,-5.643,10.31,2.49,.147,0x202931);
     // Shopfront sits at street level. Use a secondary loading shutter instead
@@ -692,13 +696,13 @@ function buildRoom(id,resources){
     for(let j=0;j<3;j++)
       draw(ring,-W+.203,2.74+j*.021,.901,.367+j*.056,.367+j*.056,.369,0x201f1f,'white',0,PI/2);
     table(0,centerZ,3.46,1.077,1.003,0x778188);
-    box(0,1.003,centerZ,.774,.226,.482,0x8d2d23);
-    box(0,1.208,centerZ,.784,.021,.494,0x232830);
-    for(const d of [-1,1])box(d*.231,1.119,centerZ+.245,.077,.085,.024,brass);
-    box(0,1.072,centerZ+.281,.245,.037,.034,ink);
+    block(-2.315,-2.31,1.02,.91,1.72);block(-3.32,.75,1.345,1.482,1.17);
+    block(-5.53,-4.36,.81,.72,2.45);block(-3.647,-4.969,1.04,.72,2.2);
+    block(2.095,1.882,.39,.43,.75);block(4.848,4.241,.85,.84,1.44);
+    block(-3.006,3.48,.62,.86,.47);block(-3.841,-2.573,.8,.39,.72);
     monitor(-1.135,1.003,centerZ,.659);mug(1.29,1.003,centerZ);
     // Raised tuner and a two-post lift. The car shares assets with the street.
-    const car=makeCar('tuner',0xcc4936);
+    const car=makeCar('tuner',0xcc4936);car.name='Service lift vehicle';
     car.position.set(3.675,.674,-.44);car.rotation.y=-.078;root.add(car);
     block(3.66,-.411,2.863,5.412,2.32);
     for(const d of [-1,1]){
@@ -713,7 +717,6 @@ function buildRoom(id,resources){
     box(3.675,3.318,-.51,2.437,.033,.241,0xcaf1ff,'white',1);
     for(let n=0;n<3;n++){
       const x=-4.90+n*.87;
-      for(let k=0;k<3+n%2;k++)draw(wheel,x,.105+.201*k,-3.285,.258,.258,.319,0x1d2023,'white',0,0,PI/2);
       block(x,-3.285,.744,.744,.841);
     }
     for(let j=0;j<2;j++){
@@ -724,11 +727,11 @@ function buildRoom(id,resources){
         box(x+.641,.163+i*.178,z,.069,.163,1.47,0xb2372b);
         box(x+.687,.28+i*.178,z,.028,.031,1.245,0xacaeac);
       }
-      for(let k=0;k<6;k++){
-        const X=x+.123+sin(k*2.63)*.087,Z=z-.619+k*.211,h=.189+.101*rnd();
-        tube(X,1.358,Z,.069,h,[accent,0x919597,iron][k%3]);
-        tube(X,1.358+h,Z,.057,.023,black);
-        tube(X,1.388,Z,.07,h*.41,k%2?0xc9b388:0x9e9f98);
+      for(const k of [-1,1]){
+        const X=x+.267,Z=z+k*.638;
+        tube(X,1.358,Z,.067,.28,k===1?0x813621:0x2d4557);
+        tube(X,1.638,Z,.057,.025,black);
+        tube(X,1.398,Z,.069,.14,0xc9b388);
       }
       // Wall-mounted tray with opaque end caps and visible bracket returns.
       const ledge=-W+.26;
@@ -982,7 +985,11 @@ function buildRoom(id,resources){
       box(x,2.703,-5.32,.237,.062,.033,key,'white',1);
       box(x+d*1.079,1.224,-5.618,.123,.325,.115,brass);
       monitor(d*1.743,y,-3.722,.641,'monitor',true);
-      sofa(d*4.261,.493,3.036,-d*PI/2,hotel?0x724438:0x273642);
+      for(const row of [-1,1]){
+        const x=d*4.261,z=.493+row*.77;
+        furnishings.push([hotel?'mid_century_lounge_chair':'modern_arm_chair_01',x,.008,z,-d*(PI/2+.183*row),1.077]);
+        block(x,z,1.218,1.213,1.2);
+      }
       tube(d*2.937,.467,.613,.59,.072,0xac8a61);tube(d*2.937,.025,.613,.206,.455,iron);block(d*2.937,.613,1.169,1.169,.547);
       plant(d*2.936,.613,.39,.54);
       for(const z of [-2.387,3.115]){
@@ -995,6 +1002,8 @@ function buildRoom(id,resources){
     }
     folder(.027,y,-3.459,.05);
     if(hotel) {
+      furnishings.push(['vintage_suitcase',-3.425,.009,-2.274,.25,.891]);
+      block(-3.425,-2.274,1.41,.62,.62);
       for(let i=0;i<3;i++) {
         const rad=1.343-i*.325,cy=H-.796-i*.323;
         draw(ring,0,cy,.396,rad,rad,.549,brass,'white',0,0,PI/2);
@@ -1110,16 +1119,17 @@ function buildRoom(id,resources){
   sign(0,2.733,D-.141,1.154,.287,'exit',PI);
   for(const d of [-1,1])painting(d*3.047,1.738,D-.113,1.187,1.382,d>0?'notice':'art',PI);
   flush();
-  return {root,entrance,solids,W,D,H,batches,guest:guest||[0,.006,-4.64]};
+  return {root,entrance,solids,W,D,H,batches,furnishings,guest:guest||[0,.006,-4.64]};
 }
 
 export async function createInteriors(scene,city) {
+  const {dressRoom}=await import('./props.js');
   const loader=new T.TextureLoader();
   const bakes=new Map();
   const baked={value:0};
   function fetchBake(id){
     if(!bakes.has(id)){
-      const texture=loader.load(new URL('./interiors/'+id+'-light.webp',import.meta.url).href);
+      const texture=loader.load(new URL('./interiors/'+id+'-light.webp?v=3',import.meta.url).href);
       texture.flipY=false;
       texture.generateMipmaps=false;
       texture.minFilter=T.LinearFilter;
@@ -1139,11 +1149,35 @@ export async function createInteriors(scene,city) {
     new T.MeshBasicMaterial({...shared,transparent:true,opacity:.64,depthWrite:false}),
     new T.MeshBasicMaterial({...shared,transparent:true,opacity:.19,blending:T.AdditiveBlending,depthWrite:false})
   ];
+  // Eye-dependent parallax on the actual block capture. Only the side
+  // window rectangles read it. TVs, office windows and home keep their view.
+  const outside={value:null},hasView={value:0};
+  materials[1].onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,{acrossStreet:outside,nearStreet:hasView});
+    shader.vertexShader='varying vec3 windowPoint;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\n windowPoint=position;');
+    shader.fragmentShader='uniform sampler2D acrossStreet;uniform float nearStreet;varying vec3 windowPoint;\n'+
+      shader.fragmentShader.replace('#include <map_fragment>',`
+        #include <map_fragment>
+        if(nearStreet>.5&&abs(windowPoint.x)>4.7&&vMapUv.x<.5&&vMapUv.y>.5&&vMapUv.y<.75){
+          float orientation=sign(windowPoint.x);
+          vec3 ray=normalize(windowPoint-cameraPosition);
+          vec2 sceneUV=vec2(.5+.226*orientation,.455);
+          sceneUV+=vec2(ray.z*orientation*.227,ray.y*.628);
+          sceneUV+=vec2(.021*orientation*windowPoint.z,.041*(windowPoint.y-1.86));
+          vec3 block=textureLod(acrossStreet,clamp(sceneUV,.005,.995),1.39).rgb;
+          float edge=pow(1.-abs(ray.x),3.);
+          float streak=.5+.5*sin(windowPoint.z*186.3+sin(windowPoint.z*241.5));
+          float dust=.009+.006*streak+.012*edge;
+          vec3 room=vec3(.054,.041,.026)*(.47+edge);
+          diffuseColor.rgb=block*vec3(.496,.592,.69)*(1.-.69*edge)+room+vec3(.59,.72,.96)*dust;
+        }`);
+  };
   // R encodes hemispherical accessibility. G and B store visibility and
   // attenuation of the warm fixtures and cooler window/overhead fill.
   const bounds=new T.Vector3(), spill=new T.Color(), cast=new T.Color();
   materials[0].onBeforeCompile=shader=>{
-    Object.assign(shader.uniforms,{
+    Object.assign(shader.uniforms,city.roomLight.uniforms,{
       roomBounds:{value:bounds},warmPool:{value:spill},coolPool:{value:cast},
       surfaceAtlas:{value:detail},radianceMap:exposure,bakeAvailable:baked
     });
@@ -1161,13 +1195,38 @@ export async function createInteriors(scene,city) {
       varying vec3 roomPoint,roomFace,bakeUV;
       uniform vec3 roomBounds,warmPool,coolPool;
       uniform sampler2D surfaceAtlas,radianceMap;
-      uniform float bakeAvailable;
+      uniform float bakeAvailable,roomPass,roomDetail,workshop;
+      uniform sampler2D floorImage,roomShadow;
+      uniform mat4 floorVP,roomVP;
+      float movingShadow(vec3 p){
+        vec4 q=roomVP*vec4(p,1.);
+        vec3 uv=q.xyz/q.w*.5+.5;
+        if(q.w<=.0||max(abs(uv.x-.5),abs(uv.y-.5))>.494||uv.z>1.)return 1.;
+        float shade=0.;
+        for(int i=0;i<9;i++){
+          vec2 offset=vec2(float(i%3)-1.,float(i/3)-1.)*.00118;
+          shade+=step(texture2D(roomShadow,uv.xy+offset).r+.0012,uv.z);
+        }
+        return 1.-shade*.052;
+      }
+      vec3 floorReflection(vec3 p,vec2 warp,float roughness){
+        vec4 q=floorVP*vec4(p,1.);
+        vec2 uv=q.xy/q.w*.5+.5;
+        vec2 vignette=smoothstep(vec2(.0),vec2(.055),min(uv,1.-uv));
+        vec2 v=vec2(.39,1.)*roughness;
+        uv+=warp;
+        vec3 c=texture2D(floorImage,uv).rgb*.28;
+        c+=(texture2D(floorImage,uv+v).rgb+texture2D(floorImage,uv-v).rgb)*.22;
+        c+=(texture2D(floorImage,uv+v*2.58).rgb+texture2D(floorImage,uv-v*2.58).rgb)*.14;
+        return min(c,vec3(3.8))*vignette.x*vignette.y;
+      }
       vec2 panelUV(vec2 p,vec2 tile){
         return (tile+.004+.992*(1.-abs(mod(p,2.)-1.)))*.5;
       }
     `+shader.fragmentShader.replace('#include <map_fragment>',`
       #include <map_fragment>
       vec3 p=roomPoint;
+      if(roomPass<.0&&p.y<.027)discard;
       vec3 axes=abs(roomFace);
       vec2 surface=axes.y>max(axes.x,axes.z)?p.xz:axes.x>axes.z?p.zy:p.xy;
       float finishID=bakeUV.z;
@@ -1217,18 +1276,28 @@ export async function createInteriors(scene,city) {
       vec3 roomRadiance=warmPool*bounce.g+coolPool*bounce.b;
       float shade=mix(.82,.43+.71*light,haveLight)*mix(.135,1.,ao);
       vec3 reflected=roomRadiance*diffuseColor.rgb*.70*ao*haveLight;
+      if(roomDetail>.0&&p.y<2.68)shade*=movingShadow(p);
       if(p.y<.027){
         shade*=.61+.39*smoothstep(.0,.95,margin);
         vec2 spot=vec2(abs(p.x)-roomBounds.x*.46, mod(p.z+1.69,3.38)-1.69);
         vec3 lamp=mix(coolPool,warmPool,step(p.z,0.));
         reflected+=lamp*.052*exp(-dot(spot,spot)*1.95)*ao;
+        if(roomPass>.0&&roomDetail>.0&&!textile){
+          float wetSpot=garageFloor?smoothstep(.35,.87,1.-value+.17*sin(p.z*2.3+1.5*cos(p.x*2.8))):0.;
+          vec2 offset=vec2(dot(normal,vec3(viewMatrix[0])),dot(normal,vec3(viewMatrix[2])));
+          float fresnel=pow(1.-abs(normalize(cameraPosition-p).y),3.);
+          float shine=garageFloor?.082+.42*wetSpot:wood?.054:stone?.29:.09;
+          float width=garageFloor?mix(.012,.0009,wetSpot):wood?.008:.003;
+          reflected+=floorReflection(p,offset*width*vec2(.35,1.91),width)*ao*(shine+fresnel*.26);
+          shade*=1.-.46*wetSpot;
+        }
         // Broad reflected luminaires on the polished workshop slab.
         if(garageFloor){
           vec3 ray=reflect(normalize(p-cameraPosition),vec3(0.,1.,0.));
           vec2 hit=p.xz+ray.xz*(roomBounds.y-.25)/max(.075,ray.y);
           vec2 bulb=vec2(abs(hit.x)-roomBounds.x*.44,max(abs(mod(hit.y+1.69,3.38)-1.69)-.95,0.));
           float shininess=.55+value;
-          reflected+=vec3(.085,.108,.126)*exp(-1.2*dot(bulb,bulb))*shininess*ao;
+          reflected+=vec3(.032,.039,.047)*exp(-1.2*dot(bulb,bulb))*shininess*ao;
         }
       }
       if(margin<.14){
@@ -1238,6 +1307,15 @@ export async function createInteriors(scene,city) {
       }
       // Suppress harsh highlights above downward-facing fixtures.
       if(p.y>roomBounds.y-.03)shade*=.24;
+      if(workshop>.5){
+        // Sodium light filtering through the left clerestory.
+        vec2 aperture=vec2(p.z+(p.x+5.95)*.29,p.y+(p.x+5.95)*.502);
+        float top=1.-smoothstep(.47,.62,abs(aperture.y-3.5));
+        float window=top*(1.-smoothstep(2.15,2.38,abs(aperture.x-.64)));
+        float bar=smoothstep(.025,.096,abs(fract((aperture.x-.64)/.74)-.5));
+        float rail=smoothstep(.019,.087,abs(aperture.y-3.5));
+        reflected+=window*bar*rail*vec3(1.,.42,.12)*ao*diffuseColor.rgb*1.56;
+      }
       outgoingLight=outgoingLight*shade+reflected;
       #include <opaque_fragment>
     `);
@@ -1250,8 +1328,9 @@ export async function createInteriors(scene,city) {
   scene.add(contact);
   const resources={r,materials};
   let current=null;
-  function enter(id){
+  function enter(id,warmup=false){
     if(!Object.hasOwn(theme,id))throw new Error('No indoor address for '+id);
+    outside.value=warmup?null:city.streetView(places[id]);hasView.value=outside.value?1:0;
     if(current?.id!==id){
       if(current) {
         current.root.removeFromParent();
@@ -1260,16 +1339,19 @@ export async function createInteriors(scene,city) {
       }
       current=buildRoom(id,resources);current.id=id;scene.add(current.root);
     }
+    if(!warmup&&!current.loading)current.loading=dressRoom(current);
     exposure.value=fetchBake(id);
     baked.value=exposure.value.image?1:0;
     bounds.set(current.W,current.H,current.D);
     spill.set(theme[id][4]);cast.set(theme[id][5]);
+    city?.setRoom?.(current);
     current.root.visible=true;
     contact.visible=true;
     if(city?.world) city.world.visible=false;
   }
   function exit(){
     if(current)current.root.visible=false;
+    city?.setRoom?.(null);
     contact.visible=false;
     if(city?.world)city.world.visible=true;
   }
@@ -1321,5 +1403,5 @@ export async function createInteriors(scene,city) {
     }
     if(fraction<1){v.x=p.x+dx*fraction;v.z=p.z+dz*fraction}
   }
-  return {enter,exit,move,camera,get guest(){return current?.guest||[0,0,0]},goal:{x:0,z:-3.4},door:{x:0,z:5}};
+  return {enter,exit,move,camera,get current(){return current},get guest(){return current?.guest||[0,0,0]},goal:{x:0,z:-3.4},door:{x:0,z:5}};
 }

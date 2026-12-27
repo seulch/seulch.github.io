@@ -129,7 +129,7 @@ function startNew(free){
   else start();
 }
 function credits(){
-  panel('An original game by Matt An','Last Deposit','<p>Set along the Gangnam–COEX corridor in Seoul. The streets follow real geography. The buildings are adapted for play, and the people, businesses and events are fictional.</p><p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · ODbL 1.0.</p><p>Built with Three.js. Base characters by Mint. Road and paving materials by Poly Haven. Original artwork and soundtrack created using OpenAI image and sound tools.</p><p><a href="https://github.com/seulch/seulch.github.io/tree/main/playground/last-deposit" target="_blank" rel="noopener">Source, licenses and full credits</a></p>',[],menu);
+  panel('An original game by Matt An','Last Deposit','<p>Set along the Gangnam–COEX corridor in Seoul. The streets follow real geography. The buildings are adapted for play, and the people, businesses and events are fictional.</p><p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · ODbL 1.0.</p><p>Built with Three.js. Base characters by Mint. Street and interior props, tree geometry and pavement materials by Poly Haven (CC0). Mesh compression by meshoptimizer. Original artwork and soundtrack created using OpenAI image and sound tools.</p><p><a href="https://github.com/seulch/seulch.github.io/tree/main/playground/last-deposit" target="_blank" rel="noopener">Source, licenses and full credits</a></p>',[],menu);
 }
 const commands={story:()=>saveData?launch(saveData):startNew(false),roam:()=>startNew(true),new:()=>startNew(false),
   fullscreen,settings:()=>settings(menu),help:()=>help(menu),credits};

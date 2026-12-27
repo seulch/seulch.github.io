@@ -36,6 +36,7 @@ const grade=`
   uniform vec2 pixel,invProj;
   uniform float cameraNear,cameraFar,exposure,ao,grain,indoor,sun,atmosphere;
   uniform vec4 airLights[6];
+  uniform float workshop;
   uniform mat4 eye;
   // Intersect each view ray with a soft ellipsoid under a real streetlamp.
   // Integrate only the chord in front of the depth buffer, including the
@@ -67,6 +68,24 @@ const grade=`
   }
   vec3 viewPosition(vec2 uv) {return vec3((2.*uv-1.)*invProj,-1.)*linearZ(uv);}
   float hash(vec2 v){return fract(52.982*fract(dot(v,vec2(.06711056,.00583715))));}
+  // Integrate the narrow bands of light from the garage clerestory.
+  // The bounds in projected space correspond to the physical window frame.
+  vec3 workshopAir(vec3 p){
+    vec3 end=mat3(eye)*p;
+    float lengthM=min(22.,length(end));
+    vec3 stepRay=normalize(end)*(lengthM/18.);
+    vec3 q=eye[3].xyz+stepRay*hash(gl_FragCoord.xy);
+    float scatter=0.;
+    for(int j=0;j<18;j++){
+      vec2 win=vec2(q.z+.29*(q.x+5.95)-.64,q.y+.502*(q.x+5.95)-3.5);
+      float lit=(1.-smoothstep(.47,.62,abs(win.y)))*(1.-smoothstep(2.15,2.36,abs(win.x)));
+      float bar=smoothstep(.018,.094,abs(fract(win.x/.74)-.5));
+      float rail=smoothstep(.022,.088,abs(win.y));
+      scatter+=lit*bar*rail*(1.-smoothstep(-5.92,3.25,q.x));
+      q+=stepRay;
+    }
+    return vec3(1.,.498,.21)*scatter*lengthM*(.061/18.);
+  }
   // Camera-space horizon samples. Drop samples beyond the local radius to
   // avoid projecting the outline of a nearby car onto a distant facade.
   float occlusion(vec3 p,vec3 n){
@@ -101,6 +120,7 @@ const grade=`
     vec3 bloom=texture2D(nearGlow,tex).rgb*.118+texture2D(farGlow,tex).rgb*.162;
     if(ao>.0&&p.z> -56.)color*=mix(1.,occlusion(p,n),ao*(1.-smoothstep(26.,56.,-p.z)));
     if(atmosphere>.0001)color+=inScatter(p);
+    if(workshop>.0)color+=workshopAir(p);
     // Local adaptation and restrained halation around overexposed emitters.
     float avg=dot(texture2D(farGlow,tex).rgb,vec3(.22,.66,.12));
     color=(color+bloom)*(exposure/(1.+.2*min(avg,1.7)));
@@ -131,13 +151,13 @@ export function makeLens(renderer){
   const gaussian=pass(blur,{src:null,stepSize:new T.Vector2()});
   const finish=pass(grade,{src:beauty.texture,nearGlow:levels[0].texture,farGlow:levels[1].texture,depthImage:beauty.depthTexture,
     pixel:new T.Vector2(),invProj:new T.Vector2(),cameraNear:.06,cameraFar:600,exposure:1,ao:1,grain:.011,indoor:0,sun:0,
-    eye:new T.Matrix4(),airLights:Array.from({length:6},()=>new T.Vector4()),atmosphere:0});
+    eye:new T.Matrix4(),airLights:Array.from({length:6},()=>new T.Vector4()),atmosphere:0,workshop:0});
   const draw=(material,output)=>{
     plane.material=material;renderer.setRenderTarget(output);renderer.render(scene,cam);
   };
   const size=new T.Vector2();
   let tier=-1;
-  return function present(world,camera,quality,indoor,sun,lights,wet=0){
+  return function present(world,camera,quality,indoor,sun,lights,wet=0,workshop=false){
     renderer.getDrawingBufferSize(size);
     const {x:w,y:h}=size;
     if(w!==beauty.width||h!==beauty.height||tier!==quality){
@@ -161,6 +181,7 @@ export function makeLens(renderer){
     u.invProj.value.set(1/proj[0],1/proj[5]);u.cameraNear.value=camera.near;u.cameraFar.value=camera.far;
     u.eye.value.copy(camera.matrixWorld);
     if(lights)u.airLights.value=lights;
+    u.workshop.value=workshop&&quality>0?1:0;
     u.atmosphere.value=indoor||quality===0?0:(1-sun)*(.004+wet*.018);
     u.ao.value=quality===0?0:.98;u.indoor.value=indoor?1:0;u.sun.value=sun;
     u.exposure.value=indoor?1.05:1.13-sun*.15;u.pixel.value.set(1/w,1/h);

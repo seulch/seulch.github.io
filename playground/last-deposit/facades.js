@@ -1,9 +1,24 @@
 import * as T from 'three';
-import {places,rng,road} from './map.js';
+import {places,rng,road,inside} from './map.js';
 
 // One atlas for the city's opaque geometry. Batch uses 2048² design pixels.
-// Its untextured white swatch (3,1028) and the southeast pavement stay fixed.
-const WINDOW = i => [2+(i%2)*416, 2+(i>>1)*416, 412,412];
+// The white swatch is at (3,1028). The southeast quarter holds the retail
+// fit-out. Keep these bounds in sync with the material ranges in surfaces.js.
+const WINDOW = i => [2+(i%2)*416, 2+(i>>1)*208, 412,204];
+const STOCK = i => [1027+(i%2)*512,1027+(i>>1)*256,506,250];
+const STICKER = i => [17+i*83,1028,80,25];
+const NOTICE = i => [770+i*63,1962,60,76];
+// Six non-enterable landmarks use the separate streets atlas. Their
+// unused door-plaque cells carry neighborhood business signs.
+const TENANT = i => PLAQUE([3,8,10,14,15,18][i]);
+const BUSINESSES=[
+  ['우림내과','내과   ·   건강검진','#e4e4dc','#12677a'],
+  ['라온헤어','RAON HAIR','#1a2225','#f0c698'],
+  ['지음음악학원','피아노  ·  기타','#272031','#efd9e6'],
+  ['한길치과','치과의원','#e3f0ed','#24446b'],
+  ['서진독서실','24시간  ·  자율학습','#15354d','#b3ddee'],
+  ['골목사진관','FILM & PRINT','#672f29','#ffe0bc']
+];
 const BAY = i => [834+(i%4)*304, 2+Math.floor(i/4)*170, 300,166];
 const MASONRY = brick => [brick?2:418,834,412,188];
 const BLADE = i => [2+(i%12)*85,1058+Math.floor(i/12)*224,81,220];
@@ -88,9 +103,37 @@ function drawSigns(c){
       letter(['1F','2F','B1','1층'][i%4],w*.5,h-19,14,50,fg);
     });
   });
+  // Actual printed labels at eye height. They stay in front of the stock
+  // behind the windows instead of sliding across it as the camera moves.
+  ['행사상품  1+1','24시간 영업','밀어주세요','처방전 접수','건강 상담','접수 · 수납','오늘의 커피','복사 · 제본','포장 됩니다','대형 출력','중고서적','꽃다발 예약'].forEach((name,i)=>{
+    const [x,y,w,h]=STICKER(i);
+    fill(x-1,y-1,w+2,h+2,['#a62217','#dc6219','#183148','#295d53','#2a5675','#30383d','#6c482b','#681c19','#ad542c','#463b2c','#64492f','#2a6452'][i]);
+    letter(name,x+w/2,y+13,i===2?13:15,w-6,'#faf4e9',800);
+  });
+  const flyer=(i,bg,fg,small,big)=>{
+    const [x,y,w,h]=NOTICE(i);
+    fill(x-1,y-1,w+2,h+2,bg);
+    c.strokeStyle=fg;c.lineWidth=1.1;c.strokeRect(x+3,y+3,w-6,h-6);
+    letter(small,x+w/2,y+15,12,w-9,fg);
+    letter(big,x+w/2,y+45,38,w-8,fg,900);
+  };
+  flyer(0,'#ad1a12','#fff2da','행사상품','1+1');
+  flyer(1,'#e2e7e1','#af1812','처방 조제','약');
+  flyer(2,'#213335','#eedfc9','오늘의 메뉴','점심');
+  flyer(3,'#e7dfcc','#283032','테이크아웃','커피');
   Object.values(places).forEach((p,i)=>{
     const rect=p.rect=PLAQUE(i);
-    const [,bg,fg,accent]=SITES[p.id]||[0,'#123345','#fdf4db',COOL];
+    if(!SITES[p.id]){
+      const [title,desc,bg,fg]=BUSINESSES[[3,8,10,14,15,18].indexOf(i)]||BUSINESSES[0];
+      enamel(rect,bg,fg,i,(w,h)=>{
+        letter(title,w*.357,37,36,145,fg,850);
+        fill(170,13,1,51,fg);
+        letter('2 F',211,26,20,52,fg,650);
+        letter(desc,211,49,12,70,fg,600);
+      });
+      return;
+    }
+    const [,bg,fg,accent]=SITES[p.id];
     enamel(rect,bg,fg,i,(w,h)=>{
       if(p.id==='garage'){
         // This face is wide on the actual building. Condense its artwork
@@ -177,7 +220,7 @@ function drawDetails(c) {
   }
 }
 
-const surfaceSheets=typeof Image==='undefined'?[]:['workshop','utility'].map(name=>{
+const surfaceSheets=typeof Image==='undefined'?[]:['workshop','utility','retail','floors'].map(name=>{
   const image=new Image();
   image.src=new URL(`./art/facade-${name}.webp`,import.meta.url).href;
   return image;
@@ -191,6 +234,10 @@ function detailSurfaces(c,image,kind){
   if(kind===0){
     sample(.004,.006,.992,.488,BAY(3));
     sample(.004,.506,.992,.488,BAY(6));
+  }else if(kind===2){
+    for(let i=0;i<8;i++)sample(i%2*.5+.002,(i>>1)*.25+.002,.496,.246,STOCK(i));
+  }else if(kind===3){
+    for(let i=0;i<4;i++)sample(i%2*.5+.002,(i>>1)*.5+.002,.496,.496,WINDOW(4+i));
   }else{
     sample(.006,.084,.487,.405,MASONRY(false));
     sample(.507,.114,.487,.373,MASONRY(true));
@@ -205,7 +252,10 @@ export function makeAtlas(windows,shops,paving){
   const canvas=document.createElement('canvas');canvas.width=canvas.height=2048*scale;
   const c=canvas.getContext('2d',{alpha:false});c.imageSmoothingQuality='high';c.scale(scale,scale);
   c.fillStyle='#fff';c.fillRect(0,0,2048,2048);
-  c.drawImage(windows,0,0,832,832);c.drawImage(paving,1024,1024,1024,1024);
+  c.drawImage(windows,0,0,832,416);
+  // Base sheets provide an immediate fallback while enhanced maps decode.
+  c.drawImage(windows,0,416,832,416);
+  c.drawImage(shops,1024,1024,1024,1024);
   const paint=(image,first)=>{
     const sw=image.width/2, sh=image.height/4;
     for(let i=0;i<8;i++){
@@ -234,13 +284,25 @@ export function makeAtlas(windows,shops,paving){
 
 // Local coordinates of a wall. u runs left to right when viewed from the
 // street, v points out into it. No additional meshes, lights or materials.
-function wall(batch,x,z,nx,nz) {
+function wall(batch,x,z,nx,nz,glassBatch,width,depth) {
   const ax=nz,az=-nx, X=(u,v)=>x+u*ax+v*nx, Z=(u,v)=>z+u*az+v*nz;
   const face=(u,v,y,w,h,col,tex)=>batch.face(X(u,v),Z(u,v),y,w,h,ax,az,col,tex);
   const jamb=(u,v,y,d,h,col,tex)=>batch.face(X(u,v),Z(u,v),y,d,h,nx,nz,col,tex);
   const ledge=(u,v,y,w,d,col,tex)=>batch.flat(X(u,v),Z(u,v),y,nx?d:w,nx?w:d,col,tex);
   const box=(u,v,y,w,d,h,col,top)=>batch.box(X(u,v),y,Z(u,v),nx?d:w,h,nx?w:d,col,top);
-  return {face,jamb,ledge,box};
+  // This transparent batch has no normals attribute. Store the exact world
+  // normal in R/B to keep thin glazing stable a kilometre from world zero.
+  const glass=(u,v,y,w,h,col)=>{
+    if(!glassBatch)return;
+    const c=batch.c??1,s=batch.s??0;
+    const direction=new T.Color(nx*c+nz*s,col==='#869fac'?1:0,nz*c-nx*s);
+    glassBatch.face(X(u,v),Z(u,v),y,w,h,ax,az,direction);
+  };
+  const diagonal=(u1,v1,u2,v2,y,h,col,tex)=>{
+    const dx=X(u2,v2)-X(u1,v1),dz=Z(u2,v2)-Z(u1,v1),len=Math.hypot(dx,dz);
+    batch.face(X((u1+u2)/2,(v1+v2)/2),Z((u1+u2)/2,(v1+v2)/2),y,len,h,dx/len,dz/len,col,tex);
+  };
+  return {face,jamb,ledge,box,glass,diagonal,width,depth};
 }
 
 // The split is measured in the source image, so photographed trim stays
@@ -472,8 +534,260 @@ function streetSide(batch,lot,nx,nz,width){
   const dx=nx*c+nz*s,dz=nz*c-nx*s;
   const x=batch.x??lot.x,z=batch.z??lot.z,r=(nx?lot.w:lot.l)/2;
   const check=(d,a)=>road({x:x+dx*(r+d)+a*dz,z:z+dz*(r+d)-a*dx});
-  return check(3.25,0)||check(6.4,0)||check(10,0)||
+  const beyondCorner=()=>width>8&&check(13.5,0)&&
+    !inside(x+dx*(r+4),z+dz*(r+4),.43)&&!inside(x+dx*(r+8),z+dz*(r+8),.43);
+  return check(3.25,0)||check(6.4,0)||check(10,0)||beyondCorner()||
     (width>17&&(check(5.3,width*.31)||check(5.3,-width*.31)));
+}
+
+// Interior shelves and light fittings live behind the exterior plane.
+// Atlas indices select refrigerators, dry goods, dispensary, electronics,
+// a late-night grill, café, bookstore and florist respectively.
+const STOCK_FOR={0:0,1:3,2:4,4:2,5:5,12:7,13:4,14:6,16:2,17:6};
+function glazedShop(a,x,w,H,tile,hero=false){
+  const {face,jamb,ledge,glass,diagonal}=a;
+  const profile=STOCK_FOR[tile],warm=profile>=4&&tile!==17,bar=profile===4||profile===5;
+  const clinic=tile===16,press=tile===17,pharmacy=profile===2,market=profile===0;
+  const color=warm?'#f5ddc4':pharmacy?'#d7e7ec':'#dce9ee';
+  const paint=warm?'#4a3024':'#42505b',top=warm?'#946241':'#93a1a3';
+  const trim=warm?'#95725c':'#7b8789';
+  const light=warm?'#ffcf84':'#dffbff';
+  const eye=market?'#c95620':pharmacy?'#207064':press?'#36546b':paint;
+  const depth=Math.max(.55,Math.min(hero?3.92:2.64,w*.47,a.depth*.466));
+  const left=x-w/2,right=x+w/2;
+  const doorW=Math.min(hero?1.86:1.48,.292*w);
+  const door=x+(hero?0:tile===1||tile===5?-.072:.045)*w;
+  const dl=door-doorW/2,dr=door+doorW/2,recess=hero?.246:.139;
+  const side=(u,s)=>Math.min(depth,Math.max(0,depth-(a.width/2-u*s)))+.094;
+  // Pair of 45-degree party walls at corner shops. The two interiors of a
+  // corner building never occupy the same space or cut across each other.
+  const a0=left+side(left,-1),a1=right-side(right,1);
+  const rear=(a1+a0)/2,rw=a1-a0;
+  const tone=warm?'#ecc9a7':pharmacy?'#bebfbd':'#b5c6cd';
+  const image=STOCK(profile),fill=STOCK(market?1:profile);
+  const stockLeft=bar?crop(image,.017,.007,.283,.931):market?crop(STOCK(0),.217,0,.769,1):fill;
+  const stockRight=bar?crop(image,.672,.005,.314,.943):profile===3?crop(image,.37,0,.629,1):fill;
+  // The clinic is a reception lobby. Use the same wood, privacy screens
+  // and check-in counter as the waiting room instead of a second drugstore.
+  if(clinic){
+    const timber=crop(BAY(16),.548,.349,.089,.23),wallHeight=H-.26;
+    face(rear,-depth,.073,rw,H-.059,'#b4aba4',timber);
+    face(rear,-depth+.025,1.578,2.19,.644,'#e6f4e5',places.clinic.rect);
+    const u=rear+.261,v=-depth+.836;
+    a.box(u,v,.074,Math.min(rw-.159,4.93),.721,.984,'#6e8681','#d7d5c3');
+    face(u,v+.374,.182,Math.min(rw-.325,4.584),.656,'#dde2db',crop(BAY(16),.398,.703,.222,.143));
+    face(u,v+.386,.947,Math.min(rw-.174,4.921),.033,'#ffe7b7');
+    for(const n of [-1,1]){
+      const pos=u+n*.918;
+      a.box(pos,v,1.05,.075,.159,.27,'#273139');
+      a.box(pos,v,1.25,.517,.063,.313,'#253136','#52616a');
+      face(pos,v+.036,1.272,.453,.243,'#26353d');
+      face(pos,v-.13,wallHeight-.45,.015,.728,DARK);
+      face(pos,v-.13,wallHeight-.491,.529,.118,'#f2dab3');
+    }
+  }else face(rear,-depth,.073,rw,H-.059,tone,image);
+  diagonal(left,.008,a0,-depth,.07,H-.054,bar?'#aa8871':tone,clinic?crop(BAY(16),.046,.207,.079,.363):stockLeft);
+  diagonal(a1,-depth,right,.008,.07,H-.054,bar?'#b0987c':tone,clinic?crop(BAY(16),.895,.184,.049,.386):stockRight);
+  ledge(x,-depth/2+.036,.077,w,depth+.141,warm?'#8f7b68':'#c8ced3',MASONRY(false));
+  if(hero){
+    // A recessed shadow line and a narrow exposed duct behind the lintel.
+    for(const s of [-1,1]){
+      const u=x+s*w*.328;
+      for(const h of [H-.181,H-.118])face(u,-.14,h,.042,.091,trim);
+      ledge(u,-depth*.365,H-.193,.069,depth*.673,trim);
+    }
+  }
+  ledge(x,-depth/2,H-.007,w,depth,warm?'#534237':'#7a8586');
+  // Aisle lighting and separate shelf lips under the rear display.
+  for(const s of [-1,1]){
+    const u=x+w*.206*s;
+    ledge(u,-depth*.52,H-.063,.183,depth*.68,light);
+    face(u,-depth*.18,H-.066,.185,.046,light);
+  }
+  if(rw>1.65){
+    const t=bar?.19:market?.117:.105;
+    ledge(rear,-depth+.12,H*t+.077,rw-.094,.238,top);
+    face(rear,-depth+.237,.07,rw-.096,t*H,'#46484b');
+    if(market)for(let i=1;i<5;i++)face(a0+rw*i/5,-depth+.018,.078,.034,H-.20,'#6e8386');
+  }
+  // Cabinets are freestanding. Their ends cannot intersect the angled walls.
+  const fixture=(u,width,v,h,d,tex,tint,deck)=>{
+    face(u,v,.081,width,h,tint,tex);
+    for(const n of [-1,1])jamb(u+n*width*.5,v-d/2,.083,d,h,paint);
+    ledge(u,v-d*.5,h+.079,width+.036,d+.038,deck);
+    face(u,v+.019,h+.042,width+.04,.043,trim);
+    face(u,v+.007,.087,width,.078,'#232d32');
+  };
+  const wing=(s,v)=>{
+    const end=s<0?dl:dr,outer=s<0?left:right;
+    const loss=Math.max(0,side(outer,s)*(-v+.42)/depth)+.109;
+    const width=Math.abs(end-outer)-loss-.063;
+    return [end+s*(width*.5+.027),width];
+  };
+  const [shelf,width]=wing(-1,-.71),[cashier,cw]=wing(1,-.91);
+  if(press){
+    // The Sori print counter has a copier, an actual paper tray, color
+    // proofs and a wide-format plotter. Leave a direct view down the aisle.
+    const u=shelf-.079,v=-.691,unit=Math.min(width*.573,1.136);
+    fixture(u,unit,v,1.453,.842,crop(BAY(17),.121,.532,.167,.367),'#cfd4db','#6f7880');
+    a.box(u+.079,v-.424,1.498,unit*.92,.762,.089,'#676f75','#acb6b8');
+    a.box(u-.161,v-.47,1.574,unit*.594,.581,.094,'#8d9397','#c6cccc');
+    for(const y of [.205,.421,.68])face(u,v+.018,y,unit-.027,.012,'#33424b');
+    a.box(u+.167,v+.086,1.144,.692,.161,.053,'#41474e','#e0dccc');
+    const swatches=['#037b9a','#ad316e','#d7ad36','#1a2731'];
+    for(let i=0;i<swatches.length;i++){
+      const pos=u+unit*.547+i*.093;
+      a.box(pos,v-.214,.092,.083,.132,1.238-i*.073,swatches[i],'#b7b7af');
+    }
+    const pw=Math.min(cw*.787,1.867),x2=cashier-.117,z2=-.839;
+    for(const s of [-1,1]){
+      const pos=x2+s*pw*.435;
+      a.box(pos,z2,.08,.076,.13,1.242,'#2b333a');
+      a.box(pos,z2,.085,.171,.714,.097,'#38404a','#51575d');
+    }
+    a.box(x2,z2,1.032,pw,.428,.374,'#36424d','#617580');
+    face(x2,z2+.22,1.069,pw-.027,.299,'#d6dcea',crop(BAY(17),.61,.537,.24,.139));
+    face(x2,z2+.167,.561,pw*.708,.508,'#d1d5e6',crop(BAY(17),.681,.685,.142,.108));
+    ledge(x2,z2+.216,.558,pw*.727,.108,'#edebe1');
+    for(let i=0;i<3;i++)a.box(x2+pw*.518+i*.095,z2,.085,.087,.118,1.164+i*.137,'#b9b4a8','#cfcfc7');
+    const workW=Math.min(rw*.578,4.56);
+    a.box(rear,-depth+.03,.114,workW,.081,H-.127,'#cabaa3');
+    const bench=-depth+.633;
+    face(rear,-depth+.127,2.778,workW-.44,.032,'#ffe4b1');
+    a.box(rear,bench,.887,workW-.059,.871,.079,'#665142','#9b8266');
+    for(const n of [-1,1]){
+      const pos=rear+n*workW*.237;
+      a.box(rear+n*(workW*.5-.131),bench,.077,.078,.74,.824,'#32404a');
+      a.box(pos,bench,.964,.723,.536,.137,'#dad8c7','#f8f5e7');
+      for(const y of [.994,1.053])face(pos,bench+.273,y,.721,.008,'#a7a194');
+      a.box(pos,-depth+.122,1.645,1.28,.074,.944,'#2c333b');
+      face(pos,-depth+.171,1.691,1.194,.846,'#f5eeee',n<0?crop(BAY(17),.108,.244,.064,.215):crop(BAY(17),.752,.242,.112,.24));
+    }
+  }else if(clinic){
+    // Seats are visible above a band of frosted privacy film.
+    for(const u of [shelf,cashier])for(const n of [-1,1]){
+      const pos=u+n*.351;
+      a.box(pos,-.681,.499,.613,.547,.107,'#27363d','#576e76');
+      a.box(pos,-.957,.581,.613,.102,.502,'#485b66','#74828d');
+      for(const s of [-1,1])a.box(pos+s*.26,-.672,.086,.034,.072,.42,'#666c72');
+    }
+  }else if(width>.47){
+    if(bar){
+      // Counter glazing and a suspended brass pendant over the seating.
+      const topY=.836;
+      fixture(shelf,width,-.61,topY,.479,crop(STOCK(4),.018,.932,.934,.066),'#c9aa91','#956b4f');
+      for(const n of [-1,1]){
+        const u=shelf+n*width*.244;
+        face(u,-.815,H-.672,.018,.681,'#202028');
+        face(u,-.815,H-.768,.216,.121,'#846241');
+        ledge(u,-.815,H-.771,.233,.187,light);
+        face(u,-.795,H-.817,.081,.064,light);
+      }
+      if(hero||w>6.42){
+        for(const s of [-1,1]){
+          const u=shelf+s*width*.255;
+          face(u,-.366,.076,.043,.583,'#59504a');
+          ledge(u,-.366,.644,.328,.312,'#956a52');
+          face(u,-.215,.578,.329,.068,'#543b2d');
+          ledge(u,-.362,.089,.274,.243,'#312b2d');
+          if(hero){
+            jamb(u,-.37,.076,.047,.564,'#493f37');
+            face(u,-.327,.097,.239,.015,'#726a62');
+          }
+        }
+      }
+    }else{
+      const h=pharmacy?1.08:profile===6?1.805:1.352;
+      const t=market?fill:profile===3?crop(image,.021,.038,.603,.736):crop(fill,.017,.303,.637,.691);
+      fixture(shelf,width,-.684,h,.406,t,color,top);
+      if(!pharmacy&&profile!==7){
+        const num=market?4:3;
+        for(let k=1;k<num;k++){
+          const y=.074+h*k/num;
+          face(shelf,-.656,y,width+.013,.028,trim);
+          ledge(shelf,-.669,y+.024,width+.013,.065,top);
+        }
+      }
+    }
+  }
+  if(cw>.57&&!clinic&&!press){
+    const v=bar?-1.133:-.876;
+    const tex=pharmacy?crop(image,.071,.842,.676,.146):
+      market?crop(fill,.203,.017,.625,.936):
+      bar?crop(STOCK(5),.195,.855,.772,.143):crop(image,.42,.357,.562,.625);
+    fixture(cashier,cw,v,.877,.58,bar?crop(STOCK(4),.048,.934,.898,.062):tex,bar?'#797064':'#a6b8bf',top);
+    if(bar){
+      for(let i=0;i<=7;i++)face(cashier+cw*(i/7-.5),v+.027,.126,.021,.764,'#583726');
+      face(cashier,v+.036,.89,cw+.067,.054,'#8e7253');
+    }
+    // Checkout display on its own foot, with an angled customer display.
+    if(cw>1.05&&profile!==7){
+      const u=cashier-cw*.181;
+      face(u,v-.141,.93,.054,.288,'#273039');
+      ledge(u,v-.142,.975,.291,.203,'#273039');
+      face(u,v-.112,1.134,.433,.286,'#142128');
+      face(u,v-.103,1.151,.383,.242,'#9cc4df',crop(STOCK(3),.026,.08,.154,.211));
+      jamb(u+.216,v-.151,1.134,.081,.29,trim);
+    }
+    if(market||pharmacy||profile===6){
+      const topY=H-.464,across=Math.min(cw*.90,1.56);
+      face(cashier,v-.213,topY,across,.29,paint);
+      face(cashier,v-.202,topY+.029,across-.05,.23,'#f5f7ed',STICKER(pharmacy?3:market?1:10));
+      for(const n of [-1,1])face(cashier+n*across*.33,v-.213,topY+.287,.018,.19,DARK);
+    }
+  }
+  // Separate glass leaves, threshold, stiles, steel lock rails and handles.
+  const transom=H-.087;
+  for(const n of [-1,1]){
+    const outer=n<0?left:right,inner=n<0?dl:dr;
+    const width=Math.abs(inner-outer),u=(inner+outer)*.5;
+    glass(u,-.021,.116,width-.035,transom-.116,warm?'#869fac':'#89adb3');
+    face(outer-.046*n,.024,.055,.108,H-.046,paint);
+    face(inner+.032*n,.023,.064,.082,transom,trim);
+    jamb(inner,-recess*.5,.078,recess,transom-.039,paint);
+    face(u,.035,.069,width,.125,paint);
+    ledge(u,.018,.194,width,.133,trim);
+    if(width>1.64)face(u,.014,.183,.038,transom-.179,paint);
+    if(clinic){
+      face(u,-.037,.217,width-.112,.927,'#bdc8c6',crop(BAY(16),n<0?.043:.71,.666,.254,.253));
+      face(u,-.043,1.216,width-.111,.815,'#cad1ca',crop(BAY(16),.049,.352,.069,.191));
+      const logo=u-n*width*.214;
+      face(logo,.014,1.553,.41,.141,eye);
+      face(logo,.015,1.417,.139,.41,eye);
+      face(u,.023,1.126,width-.084,.045,eye);
+      face(u,.022,2.034,width-.087,.018,'#d8efed');
+      face(u+n*width*.21,.036,1.492,.743,.237,'#f3f8ee',STICKER(n<0?5:4));
+    }else if(press){
+      face(u,.027,1.11,width-.094,.045,'#c4cbc6');
+      face(u-.471,.032,1.31,1.064,.296,'#e2e9e6',STICKER(n<0?7:9));
+      for(let i=0;i<4;i++)face(u+.304+.084*i,.035,1.431,.081,.082,['#047792','#a63c75','#dbb94c','#192730'][i]);
+    }else if(market||pharmacy){
+      face(u,.019,1.011,width-.079,market?.109:.068,eye);
+      face(u,.023,1.004,width-.079,.016,'#f9efd2');
+      if(pharmacy){
+        face(u,.027,1.38,.501,.627,'#e2e8e6',NOTICE(1));
+        face(u,.031,.541,.77,.252,'#e6eae9',STICKER(n<0?3:4));
+      }else if(n<0){
+        face(u-.405,.044,1.238,.384,.486,'#fce4cc',NOTICE(0));
+      }
+    }else if((hero||profile===4)&&n<0){
+      face(u,.026,1.152,Math.min(width*.66,.81),.218,'#c8beac',STICKER(profile===5?6:8));
+    }else if(bar&&n>0){
+      face(u+.088,.026,1.112,.342,.441,'#cec6b6',NOTICE(profile===5?3:2));
+    }
+    const center=door+n*doorW/4;
+    glass(center,-recess,.116,doorW/2-.019,transom-.114,'#788a94');
+    face(center,-recess+.01,.079,doorW/2,.096,trim);
+    face(center,-recess+.013,1.008,doorW/2-.013,.071,eye);
+    face(door+n*.098,-recess+.087,.815,.029,.693,'#a2afae');
+    if(hero)for(const y of [.888,1.441])jamb(door+n*.098,-recess+.041,y,.081,.023,trim);
+  }
+  face(door,-recess+.013,.083,.034,transom-.071,trim);
+  face(door+.251,-recess+.022,1.323,.211,.089,'#eee6da',STICKER(2));
+  ledge(door,.049-recess*.5,.097,doorW+.094,recess+.25,'#b3b6b1',MASONRY(false));
+  face(x,.033,transom,w,.086,paint);
+  face(x,.036,transom+.031,w,.013,trim);
+  ledge(x,.093,.068,w,.271,'#454441');
 }
 
 function entrance(a,id,width,H) {
@@ -484,20 +798,48 @@ function entrance(a,id,width,H) {
   const tex=BAY(tile), doorW=width*span/(2*half), sideW=(width-doorW)/2, doorH=H*ratio;
   const inset=home?.39:.28;
   const trim=home?'#877662':id==='hotel'?'#957555':'#424750';
-  for(const n of [-1,1]){
-    const u=n*(doorW+sideW)/2;
-    face(u,0,0,sideW,H,'#fff',crop(tex,n<0?start:mid+span/2,0,half-span/2,1));
-    jamb(n*doorW*.5,-inset/2,0,inset,doorH,n<0?trim:'#272e38');
-    box(n*(doorW*.5+.027),.018,0,.053,.074,doorH,trim);
-  }
-  face(0,-inset,0,doorW,doorH,'#fffbf4',crop(tex,mid-span/2,1-ratio,span,ratio));
-  face(0,0,doorH,doorW,H-doorH,'#fff',crop(tex,mid-span/2,0,span,1-ratio));
-  ledge(0,-inset/2,doorH,doorW,inset,DARK);
-  ledge(0,.12-inset/2,.035,doorW+.045,inset+.27,'#99948b');
-  ledge(0,-.025,.043,doorW,.045,fg);
-  if(home||id==='vault'||id==='club'){
-    face(doorW/2+.19,.049,1.17,.148,.265,'#fff',DETAIL(3));
-    if(home) face(-doorW/2-.29,.048,1.53,.37,.3,'#fff',DETAIL(2));
+  if(STOCK_FOR[tile]!==undefined){
+    const head=Math.max(H*.748,doorH+.02);
+    glazedShop(a,0,width,head,tile,true);
+    face(0,0,head,width,H-head,'#393e44');
+    ledge(0,.553,head,width,1.135,'#322f2c');
+  }else{
+    for(const n of [-1,1]){
+      const u=n*(doorW+sideW)/2;
+      face(u,0,0,sideW,H,'#fff',crop(tex,n<0?start:mid+span/2,0,half-span/2,1));
+      jamb(n*doorW*.5,-inset/2,0,inset,doorH,n<0?trim:'#272e38');
+      box(n*(doorW*.5+.027),.018,0,.053,.074,doorH,trim);
+    }
+    face(0,-inset,0,doorW,doorH,'#fffbf4',crop(tex,mid-span/2,1-ratio,span,ratio));
+    if(id!=='vault'&&id!=='club'){
+      // The panes reflect the same passing headlights as the shops next door.
+      a.glass(0,-inset+.028,.09,doorW-.063,doorH-.143,'#788a94');
+      face(0,-inset+.044,.085,.034,doorH-.124,'#333b3d');
+      for(const n of [-1,1]){
+        const u=n*(home?.073:.135);
+        const h=home?.554:.772;
+        if(home)face(n*.064,-inset+.057,.785,.103,.782,'#645042');
+        box(u,-inset+.128,.825,.028,.032,h,'#a7987c','#d9b986');
+        for(const y of [.867,.779+h])jamb(u,-inset+.093,y,.079,.031,'#baa371');
+      }
+      if(home){
+        // Project the mailboxes, faceplate and over-door lamp beyond the brick.
+        const u=width*.352;
+        box(u,.042,.999,1.062,.137,.763,'#4a3930','#886b4c');
+        face(u,.116,1.015,1.05,.732,'#f8e6bd',crop(tex,.789,.447,.162,.229));
+        for(const n of [-1,1])face(u+n*.175,.122,1.021,.012,.704,'#392e25');
+        box(u,.054,2.213,.17,.136,.451,'#6f5849','#7e6758');
+        face(u,.126,2.267,.097,.32,'#ffdfa0');
+      }
+    }
+    face(0,0,doorH,doorW,H-doorH,'#fff',crop(tex,mid-span/2,0,span,1-ratio));
+    ledge(0,-inset/2,doorH,doorW,inset,DARK);
+    ledge(0,.12-inset/2,.035,doorW+.045,inset+.27,'#99948b');
+    ledge(0,-.025,.043,doorW,.045,fg);
+    if(home||id==='vault'||id==='club'){
+      face(doorW/2+.19,.049,1.17,.148,.265,'#fff',DETAIL(3));
+      if(home) face(-doorW/2-.29,.048,1.53,.37,.3,'#fff',DETAIL(2));
+    }
   }
   // Deep marquee with lit soffit. A short residential canopy leaves the
   // granite and lamp visible, and the shop name replaces the image's fascia.
@@ -554,7 +896,200 @@ function service(a,u,width,H,brick,rand,allowDoor) {
   }
 }
 
-function upper(a,width,base,h,style,tint,rand,brick,front,tower) {
+// Vary the silhouette as well as the surface. A midrise may have one
+// recessed cap or a split mechanical crown, a tower a stepped top floor.
+// Keep everything above the actual OSM footprint and outside headroom.
+// Street corners visible on the first block have deliberately different
+// tenancies. Coordinates are measured along/out from Mina's front door.
+// A room may be reused elsewhere, but two pharmacies do not face each other.
+const FIRST_BLOCK=[
+  // across, out, upper façade, storefronts by side, high sign
+  [-2,24,4, {0:[14,4,1],1:[12,5]},1],
+  [-44,-9,5, {0:[1,13],1:[2,14]},0],
+  [-40,18,7, {3:[5,12]},4],
+  [-40,34,2, {1:[15]},-1],
+  [-48,-28,3, {0:[12,1]},3],
+  [-60,18,6, {0:[10,15]},-1],
+  [44,-9,4, {0:[0],3:[14,1,13]},2],
+  [45,31,5, {0:[2,12,5,1],1:[5,14,13]},3]
+];
+function openingBlock(batch){
+  const o=places.garage,dx=batch.x-o.x,dz=batch.z-o.z;
+  if(Math.abs(dx)>77||Math.abs(dz)>77)return null;
+  const co=Math.cos(o.yaw),sn=Math.sin(o.yaw);
+  const u=dx*co-dz*sn,v=dx*sn+dz*co;
+  return FIRST_BLOCK.find(([x,z])=>Math.abs(u-x)<1.26&&Math.abs(z-v)<1.26);
+}
+
+// A second-floor tenant plate and its frame. These are separate from the
+// sign over the shop below, as on the mixed-use streets around Yeoksam.
+function upperSign(a,base,index,side){
+  const width=Math.min(4.46,a.width*.41),h=Math.min(.857,width*.237);
+  const u=side*(a.width/2-width*.5-.536),y=base+.612;
+  a.box(u,.215,y-.037,width+.101,.379,h+.074,'#222c31','#657179');
+  a.face(u,.411,y,width,h,'#e0e2dd',TENANT(index));
+  a.ledge(u,.279,y-.044,width+.031,.285,'#344249');
+  for(const x of [u-width*.309,u+width*.309]){
+    a.face(x,.121,y+h,.052,.212,'#596160');
+    a.jamb(x,.088,y+h,.146,.224,'#4b5962');
+  }
+}
+
+function architecture(seed,lot,near,corner){
+  const r=rng(seed^0x371bef51);
+  const {w,l,h,id}=lot;
+  const tower=h>34,apartment=lot.use==='residential';
+  const family=corner?corner[2]:id==='garage'||id==='home'?6:apartment?
+    (r()<.34?7:r()<.67?6:2):tower?
+    [0,3,4,4,5,1][Math.floor(r()*6)]:
+    [0,1,2,3,4,5,5,6][Math.floor(r()*8)];
+  const drop=h>=15&&Math.min(w,l)>7&&(near||r()<.6)?
+    Math.min(h*.28,(tower?1+Math.floor(r()*2):1)*(tower?3.71:3.14)):0;
+  const setback=drop?Math.min(Math.min(w,l)*.153,.98+r()*1.83):0;
+  return {family,drop,setback,pattern:r(),skin:r(),near};
+}
+
+function roofLevel(b,w,l,h,design,tint){
+  const {drop,setback,family,pattern}=design;
+  if(!drop)return;
+  const base=h-drop;
+  const xset=setback,zset=setback*(.58+.44*pattern);
+  const W=w-2*xset,L=l-2*zset;
+  b.box(0,base-.135,0,w+.17,.236,l+.17,'#252f3a','#424e55');
+  const floors=Math.max(1,Math.round(drop/3.6)),rows=family===0?5:4;
+  for(let side=0;side<4;side++){
+    const nx=[0,1,0,-1][side],nz=[1,0,-1,0][side];
+    const half=nx?W/2:L/2,width=nx?L:W;
+    const a=wall(b,nx*half,nz*half,nx,nz);
+    const count=Math.max(1,Math.round(width/14));
+    for(let j=0;j<count;j++){
+      const u=width*((j+.5)/count-.5);
+      const cut=family===2?.5:1;
+      a.face(u,0,base+.086,width/count,drop-.061,tint,
+        crop(WINDOW(family),cut===1?0:.5,.001,cut,(floors-.002)/rows));
+    }
+    a.face(0,.041,base+.093,width,.147,'#222c36');
+    a.ledge(0,.107,h-.26,width+.28,.234,'#313e46');
+    a.face(0,.222,h-.291,width+.32,.064,pattern>.65?'#727574':'#243544');
+  }
+}
+
+// Window glass stays behind a projecting outer skin. Fins and concrete
+// slab edges are sized from the actual number of floors in each block.
+function articulation(a,width,base,H,design,floors,cols,front,tower,brick){
+  const {family,pattern,skin,near}=design;
+  if(!front||H<2.3)return;
+  const pitch=H/floors;
+  const {face,jamb,ledge}=a;
+  const bronze=family===4&&pattern>.46;
+  const frame=bronze?'#806956':family===7?'#52545b':family===5?'#666c75':'#33424f';
+  const edge=bronze?'#c1a488':family===5?'#a19c92':'#778994';
+  const band=(u,v,y,w,h,d)=>{
+    face(u,v,y,w,h,frame);
+    for(const n of [-1,1])jamb(u+n*w/2,v/2,y,v,h,n<0?'#222d3a':edge);
+    if(d)ledge(u,v/2,y,w,v,'#313944');
+  };
+  const lip=(y,d,thick,color)=>{
+    ledge(0,d*.5,y,width,d,'#28343f');
+    face(0,d,y,width,thick,color);
+  };
+  if(family===7){
+    // Deep exposed concrete balcony slabs and dark handrails.
+    const reach=.55+skin*.316;
+    for(let j=0;j<floors;j++){
+      const y=base+j*pitch+.076;
+      lip(y,reach,.158,'#848891');
+      ledge(0,reach*.5,y+.158,width,reach,'#46525c');
+      face(0,reach-.051,y+1.04,width,.043,'#777979');
+      if(near)for(let k=1;k<cols*5;k++)face(width*(k/(cols*5)-.5),reach-.051,y+.148,.028,.921,'#454a50');
+    }
+    for(let i=0;i<=cols;i++)band((width-.21)*(i/cols-.5),reach,base,.194,H,true);
+  }else if(family===4||family===3||family===0||tower){
+    const fin=family===3?.218:.122;
+    const depth=family===4?.236:family===3?.33:.117+skin*.24;
+    const n=Math.max(2,Math.min(9,Math.round(width/(family===3?4.6:5.6))));
+    if(pattern<.8||near)for(let i=1;i<n;i++){
+      const u=width*(i/n-.5);
+      band(u,depth,base,fin,H);
+      face(u-fin*.38,depth+.006,base,.018,H,edge);
+    }
+    if(near||pattern>.59)for(let j=1;j<floors;j+=(tower?3:2)){
+      lip(base+j*pitch+.019,.142,.115,frame);
+    }
+    if(near&&H>8.45){
+      const y=base+pitch*2;
+      lip(y-.197,.56,.219,'#44535f');
+      face(0,.567,y-.187,width,.029,bronze?'#e1ab7f':'#79999e');
+    }
+  }else if(family===5||family===6||brick){
+    const ledgeDepth=family===5?.217:.136;
+    for(let j=0;j<floors;j++){
+      const y=base+(j+.036)*pitch;
+      lip(y,ledgeDepth,.092,family===5?'#7d8080':'#545157');
+    }
+    const left=-width/2+.133;
+    band(left,.143,base,.107,H);
+    if(near){
+      // Clamped downpipe and a braced exterior cooling unit.
+      for(let j=0;j<floors;j++)face(left,.151,base+j*pitch+.87,.179,.055,'#898c89');
+      for(let k=0;k<Math.min(3,cols);k++){
+        const u=width*((k+.729)/cols-.5),y=base+pitch*(k%2===0?.035:1.013);
+        if(y+.656>base+H)continue;
+        const w=.855;
+        face(u,.392,y,w,.606,'#c3c5c4',crop(DETAIL(5),.081,.635,.34,.27));
+        for(const s of [-1,1]){
+          jamb(u+s*w*.5,.196,y,.39,.602,'#59626a');
+          jamb(u+s*.289,.183,y-.091,.366,.091,'#434e58');
+        }
+        ledge(u,.196,y+.603,w,.393,'#7b8891');
+        ledge(u,.196,y,w,.391,'#353b41');
+      }
+    }
+  }
+}
+
+// Window returns follow the measured openings in each upper-floor sheet.
+// A sill, two side reveals and a lintel project from the photographed wall
+// by 13–18 cm. Use the actual off-axis UV crop on all four edge pieces.
+function windowReveal(a,u,base,w,height,style,tint,tex,band,count,flip){
+  const rows=style===6?[[.059,.218],[.305,.462],[.548,.699],[.788,.938]]:
+    style===5?[[.074,.229],[.311,.463],[.549,.704],[.789,.936]]:
+    [[.066,.244],[.31,.478],[.542,.7],[.779,.945]];
+  const openings=style===6?[[.061,.329],[.38,.646],[.695,.95]]:
+    style===5?[[.055,.332],[.365,.633],[.667,.946]]:
+    [[.043,.348],[.367,.645],[.663,.959]];
+  const {face,jamb,ledge,glass}=a,deep=style===4?.109:.165;
+  const reveal=style===6?'#352b2a':style===4?'#283342':'#3d4244';
+  for(let k=0;k<Math.min(count,2);k++){
+    const [top,bottom]=rows[band+count-1-k];
+    const y=base+height*((band+count)-bottom*4),H=height*4*(bottom-top);
+    for(const [l,r] of openings){
+      const x=u+w*((l+r)*.5-.5)*(flip?-1:1),W=w*(r-l);
+      // Outside edge of the sill projects furthest, with a dark underside.
+      ledge(x,deep*.5,y,W+.074,deep+.018,reveal);
+      ledge(x,deep*.5,y+H,W+.079,deep+.018,reveal);
+      face(x,deep+.011,y-.057,W+.139,.058,'#796c61');
+      for(const n of [-1,1]){
+        jamb(x+n*W/2,deep*.5,y,deep,H,reveal);
+        face(x+n*(W/2+.025),deep,y,.055,H,'#354049');
+      }
+      glass(x,.01,y+.008,W-.033,H-.012,'#6893b0');
+    }
+    // Restore the projecting masonry around the openings with aligned UVs.
+    const panes=[0,...openings.flat(),1];
+    for(let j=0;j<panes.length-1;j+=2){
+      const l=panes[j],r=panes[j+1],x=u+w*((l+r)*.5-.5)*(flip?-1:1);
+      const panel=crop(tex,flip?r:l,top,(r-l)*(flip?-1:1),bottom-top);
+      face(x,deep-.006,y,w*(r-l),H,tint,panel);
+    }
+    const span=(v0,v1)=>face(u,deep-.006,base+height*(band+count-v1*4),w,(v1-v0)*4*height,tint,
+      crop(tex,flip?1:0,v0,flip?-1:1,v1-v0));
+    const from=(band+count-1-k)*.25;
+    span(Math.min(from,top-.005),top);span(bottom,from+.25);
+  }
+}
+
+function upper(a,width,base,h,style,tint,rand,brick,front,tower,design) {
   const H=h-base;
   if(H<1.9){
     a.face(0,0,base,width,H,'#adb7c1',MASONRY(brick));
@@ -564,8 +1099,8 @@ function upper(a,width,base,h,style,tint,rand,brick,front,tower) {
   const height=H/floors;
   const simpleBrick=style===2&&(brick||width<=11);
   const tex=simpleBrick?crop(WINDOW(2),brick?.51:.007,0,.478,1):WINDOW(style);
-  const cols=Math.max(1,Math.round(width/(simpleBrick?8:tower?18:15)));
-  const rows=(style===1||style===2||style===3)?4:5;
+  const cols=Math.max(1,Math.round(width/(simpleBrick?8:style>=4?11.6:tower?18:15)));
+  const rows=style===0?5:4;
   const W=width/cols;
   for(let i=0;i<cols;i++){
     const u=(i+.5-cols*.5)*W;
@@ -576,6 +1111,8 @@ function upper(a,width,base,h,style,tint,rand,brick,front,tower) {
       const t=crop(tex,flip?1:0,band/rows,flip?-1:1,count/rows);
       const shade=new T.Color(tint).multiplyScalar((.84+.18*rand())*(.92+.08*j/floors));
       a.face(u,0,base+j*height,W,count*height,shade,t);
+      if(j===0&&front&&design.near&&style>=4&&style<=6)
+        windowReveal(a,u,base,W,height,style,shade,tex,band,count,flip);
     }
     if(front&&i&&(!tower||rand()<.7)){
       a.face(u-W*.5,.045,base,tower?.23:.1,H,tower?'#4a5c70':'#394450');
@@ -587,15 +1124,8 @@ function upper(a,width,base,h,style,tint,rand,brick,front,tower) {
       a.box(n*(width/2-.28),.11,base,.36,.26,H,style===3?'#445365':'#1b3041',EDGE);
       a.face(n*(width/2-.28),.246,base,.045,H,style===3?'#9caeaf':'#507da1');
     }
-  } else if(front&&brick&&H>2.7) {
-    // Shallow projecting stone sills and slim rainwater pipe.
-    for(let j=0;j<floors;j++){
-      const y=base+(j+.034)*height;
-      a.ledge(0,.084,y,width,.17,'#6a6c6f');
-      a.face(0,.17,y-.085,width,.089,'#393c43');
-    }
-    a.box(-width/2+.18,.055,base,.095,.119,H,'#535660');
   }
+  articulation(a,width,base,H,design,floors,cols,front,tower,brick);
 }
 
 const TINTS=['#becbd8','#a7bac8','#b1c1d3','#b4b3bc','#acc1c4','#ccc4bb'];
@@ -613,12 +1143,13 @@ const retailCuts={
 function retail(a,u,length,H,rand,tower,last,street=true){
   if(length<.01)return last;
   const {face,jamb,ledge}=a;
-  const n=Math.max(1,Math.round(length/(tower?9:7.5))),w=length/n;
+  const n=a.merchants?.length??Math.max(1,Math.round(length/(tower?9:7.5))),w=length/n;
   for(let i=0;i<n;i++){
     const x=u+(i+.5-n/2)*w;
     let tile=RETAIL[Math.floor(rand()*RETAIL.length)];
     if(tile===last)tile=RETAIL[(RETAIL.indexOf(tile)+3)%RETAIL.length];
     if(tower&&rand()<.54)tile=rand()<.5?10:22;
+    if(a.merchants)tile=a.merchants[i];
     const warm=[2,5,12,13,14,22].includes(tile);
     const tint=tile===7?'#b1b1b8':warm?'#fff5e9':'#e6f2f6',tex=BAY(tile);
     const edge=x-w/2,frame=warm?'#554237':'#414f59';
@@ -629,19 +1160,23 @@ function retail(a,u,length,H,rand,tower,last,street=true){
     }else{
       const door=edge+(lo+hi)*w/2,doorW=w*(hi-lo),depth=tile===7?.108:tower?.47:.16+rand()*.23;
       const reach=tile===7?.19:.22+rand()*.34;
-      // Glass, jamb returns and a deep recessed door sit behind the sign box.
-      face(edge+lo*w/2,0,0,w*lo,ht,tint,crop(tex,0,1-frac,lo,frac));
-      face(edge+(1+hi)*w/2,0,0,w*(1-hi),ht,tint,crop(tex,hi,1-frac,1-hi,frac));
-      face(door,-depth,.035,doorW,ht-.035,tint,crop(tex,lo,1-frac,hi-lo,frac));
-      jamb(edge+lo*w,-depth/2,.032,depth,ht-.032,frame);
-      jamb(edge+hi*w,-depth/2,.032,depth,ht-.032,DARK);
-      ledge(door,.07-depth/2,.067,doorW+.04,depth+.19,'#71716c',MASONRY(false));
+      const showroom=STOCK_FOR[tile]!==undefined&&a.depth>3.45&&w>4.48;
+      if(showroom)glazedShop(a,x,w,ht,tile);
+      else {
+        // Doors on office lobbies and shuttered businesses sit behind the sign box.
+        face(edge+lo*w/2,0,0,w*lo,ht,tint,crop(tex,0,1-frac,lo,frac));
+        face(edge+(1+hi)*w/2,0,0,w*(1-hi),ht,tint,crop(tex,hi,1-frac,1-hi,frac));
+        face(door,-depth,.035,doorW,ht-.035,tint,crop(tex,lo,1-frac,hi-lo,frac));
+        jamb(edge+lo*w,-depth/2,.032,depth,ht-.032,frame);
+        jamb(edge+hi*w,-depth/2,.032,depth,ht-.032,DARK);
+        ledge(door,.07-depth/2,.067,doorW+.04,depth+.19,'#71716c',MASONRY(false));
+      }
       face(x,reach,ht-.015,w-.04,H-ht+.015,'#fff9f0',crop(tex,0,0,1,1-frac));
       for(const s of [-1,1]){
         jamb(x+s*(w/2-.02),reach/2,ht-.016,reach,H-ht+.016,frame);
-        face(door+s*(doorW/2+.025),.028,.052,.064,ht-.045,s===1?frame:'#253039');
+        if(!showroom)face(door+s*(doorW/2+.025),.028,.052,.064,ht-.045,s===1?frame:'#253039');
       }
-      if(tile!==7){
+      if(!showroom&&tile!==7){
         // Threshold kick plates sit slightly proud of the glazed panels.
         face(door,-depth+.01,.078,doorW,.06,frame);
         face(door,-depth+.015,.135,doorW,.012,warm?'#887766':'#9ca8af');
@@ -691,29 +1226,92 @@ function crown(b,x,z,w,l,h,rand,tower,style) {
   }
 }
 
-export function facade(batch,lot){
+// A second, thin layer over the shop fit-out. A local cubemap supplies the
+// street opposite the windows. No read from the probe while it is rendered.
+export function makeShopGlass(uniforms){
+  return new T.ShaderMaterial({
+    uniforms,transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
+    vertexShader:`
+      attribute vec3 color;
+      varying vec3 at,tint;
+      void main(){
+        at=(modelMatrix*vec4(position,1.)).xyz;
+        tint=color;
+        gl_Position=projectionMatrix*viewMatrix*vec4(at,1.);
+      }`,
+    fragmentShader:`
+      uniform samplerCube streetProbe;
+      uniform vec3 probeOrigin,haze;
+      uniform float mirrorPass,day,wet;
+      varying vec3 at,tint;
+      float hashGlass(vec2 p){
+        vec3 a=fract(p.xyx*vec3(.1177,.1371,.1249));
+        a+=dot(a,a.zyx+33.33);
+        return fract((a.x+a.y)*a.z);
+      }
+      void main(){
+        if(mirrorPass>.5)discard;
+        vec3 diff=cameraPosition-at;
+        float d=length(diff);
+        if(d>66.)discard;
+        vec3 N=normalize(vec3(tint.r,0.,tint.b)),V=diff/d;
+        if(dot(N,V)<0.)N=-N;
+        vec3 tintGlass=mix(vec3(.224,.417,.439),vec3(.192,.327,.394),tint.g);
+        float fresnel=pow(clamp(1.-abs(dot(N,V)),0.,1.),3.5);
+        float angle=dot(at.xz,vec2(N.z,-N.x));
+        vec2 grid=vec2(angle,at.y);
+        vec2 dirt=vec2(0.);
+        float mist=0.;
+        if(d<14.){
+          vec2 q=grid*vec2(107.,75.);
+          float n=hashGlass(floor(q));
+          vec2 v=fract(q)-.5;
+          float bead=(1.-smoothstep(.025,.18,dot(v,v)))*step(.848,n);
+          float closeUp=1.-smoothstep(3.,14.,d);
+          float mark=hashGlass(vec2(floor(angle*23.),0.));
+          dirt=closeUp*wet*(bead*v*.09+vec2(.0011*mark,0.));
+          mist=closeUp*(.13*bead*wet+.015*mark);
+        }
+        vec3 ray=reflect(-V,N);
+        vec3 projected=at-probeOrigin+ray*(15./max(.51,abs(dot(ray,N))));
+        projected.xz+=dirt*length(projected);
+        vec3 reflected=textureLod(streetProbe,projected,.53+mist*2.2).rgb;
+        reflected/=1.+.93*reflected;
+        vec3 light=reflected*(1.34+.39*fresnel)+tintGlass*(.078+.15*day+mist);
+        float alpha=(.246+.46*fresnel+mist)*(1.-smoothstep(33.,66.,d));
+        gl_FragColor=vec4(mix(light,haze,smoothstep(18.,64.,d)*.36),alpha);
+        #include <colorspace_fragment>
+      }`
+  });
+}
+
+export function facade(batch,lot,glassBatch){
   const {x,z,w,l,h,s,e,id}=lot;
   // Per-building randomness stays stable across chunk loads and map edits.
   const seed=Math.imul(Math.round((batch.x??x)*17+w*991),73856093)^Math.imul(Math.round((batch.z??z)*17+l*563),19349663)^Math.round(h*113);
   const rand=rng(seed), pick=list=>list[Math.floor(rand()*list.length)];
   const poi=!!SITES[id]&&!!places[id], home=id==='home';
-  const style=home||id==='garage'?2:(lot.style??(h>36?0:1))&3;
+  const near=(batch.x-places.garage.x)**2+(batch.z-places.garage.z)**2<68**2||poi;
+  const block=near&&!poi?openingBlock(batch):null;
+  const design=architecture(seed,lot,near,block),style=design.family;
   const housing=home||(!poi&&(lot.use==='residential'||(!lot.use&&style===2&&rand()<.71)));
   const tower=h>=34||['hotel','tower','news'].includes(id);
-  const brick=style===2&&(home||rand()<.79);
+  const brick=style===6||style===2&&(home||rand()<.79);
   const tint=home?'#dfd1c7':pick(TINTS);
   const base=Math.min(h-.35,id==='garage'?4.22:home?3.16:housing?3.24:tower?4.63:3.7+.32*rand());
   const accent=poi?SITES[id][3]:pick([COOL,'#e9cd97','#48668f','#8fa8af']);
   let last=-1;
   for(let side=0;side<4;side++){
     const nx=[0,1,0,-1][side],nz=[1,0,-1,0][side];
-    const a=wall(batch,x+nx*w/2,z+nz*l/2,nx,nz);
+    const a=wall(batch,x+nx*w/2,z+nz*l/2,nx,nz,glassBatch,nx?l:w,nx?w:l);
     const width=nx?l:w, front=side===(s?0:2), corner=side===(e?1:3);
-    const exposed=streetSide(batch,lot,nx,nz,width);
-    const retailSide=front||(!housing&&exposed);
+    const fit=block?.[3][side];
+    a.merchants=fit;
+    const exposed=!!fit||streetSide(batch,lot,nx,nz,width);
+    const retailSide=front||!!fit||(!housing&&exposed);
     const color=new T.Color(tint).multiplyScalar(front||exposed?1:corner?.83:.66);
-    upper(a,width,base,h,style,color,rand,brick,front||exposed,tower);
-    if(front&&(poi||housing)){
+    upper(a,width,base,h-design.drop,style,color,rand,brick,front||exposed,tower,design);
+    if(front&&(poi||housing&&!fit)){
       const target=home?5.6:id==='garage'?7.26:tower?9.6:housing?5.9:7.6;
       const mid=width-target<1.45?width:target, leftover=(width-mid)/2;
       if(poi)entrance(a,id,mid,base);
@@ -743,16 +1341,21 @@ export function facade(batch,lot){
       a.ledge(0,.119,base+.1,width,.25,'#373e4a');
       a.face(0,.24,base+.035,width,.095,tower?accent:'#48525b');
     }
-    if(exposed&&!housing&&h>=7.7&&(!tower||poi)&&rand()<(poi?1:.72)){
+    if(exposed&&h-design.drop-base>2.91&&!poi&&width>7.58){
+      const business=block?block[4]:(front&&!housing&&design.pattern>.771?Math.floor(design.skin*6):-1);
+      if(business>=0&&(fit||front))upperSign(a,base,business,e?-1:1);
+    }
+    if(exposed&&(!housing||fit)&&h>=7.7&&(!tower||poi)&&(fit||rand()<(poi?1:.72))){
       const len=Math.min(h-base-.48,2.4+rand()*1.32);
-      const sign=KEY_SIGN[id]??SIGN_BY_STORE[last]??Math.floor(rand()*SHOPS.length);
+      const sign=KEY_SIGN[id]??SIGN_BY_STORE[fit?.[0]??last]??Math.floor(rand()*SHOPS.length);
       if(!poi||id in KEY_SIGN)blade(a,(e?1:-1)*(width/2-.52),base+.26,len,sign);
       if(!poi&&width>=22&&rand()<.62)blade(a,(e?-1:1)*(width/2-.85),base+.51,len*.93,Math.floor(rand()*SHOPS.length));
     }
-    if(tower&&(front||corner)){
+    if(tower&&(front||corner)&&!design.drop){
       a.face(0,.11,h-.34,width,.17,accent);
       if(style===0&&rand()<.57)a.face(0,.09,h-1.13,width,.08,'#58758e');
     }
   }
-  crown(batch,x,z,w,l,h,rand,tower,style);
+  roofLevel(batch,w,l,h,design,tint);
+  crown(batch,x,z,w-2*design.setback,l-2*design.setback*(.58+.44*design.pattern),h,rand,tower,style);
 }

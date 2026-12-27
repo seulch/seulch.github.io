@@ -1,4 +1,5 @@
 // Offline lighting and character accessibility. See ../README.md for usage.
+import {addFurnishings} from './furnishings.mjs';
 import {readFileSync, writeFileSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -52,6 +53,7 @@ async function rooms(){
       p.push(...car.attributes.position.array);n.push(...car.attributes.normal.array);
       ix.push(...Array.from(car.index.array,i=>i+start));
     }
+    await addFurnishings(id,p,n,ix,room.furnishings);
     const size=1024;
     if(!charts.length||charts.some(c=>c.x+c.w+2>size||c.y+c.h+2>size))throw Error('Invalid charts for '+id);
     const data=trace(p,n,ix,charts,[room.W,room.H,room.D]);

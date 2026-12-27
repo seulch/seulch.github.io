@@ -48,12 +48,23 @@ export function dressRoad(b,r,begin,finish){
     for(let j=0;j<n;j++){
       const z=lo+step*(j+.5);
       if(insidePoint(r,z,x,side))continue;
-      const y=.128+(rnd()-.5)*.009;
+      // Drop the granite edge at the actual stripe positions in roadPaint.
+      const start=begin>=3.8&&w>=7&&len-begin-finish>=11;
+      const end=finish>=3.8&&w>=7&&len-begin-finish>=19;
+      const crossing=(start&&Math.abs(z-begin-2.26)<1.97)||(end&&Math.abs(len-finish-2.26-z)<1.97);
+      const y=(crossing?.067:.128)+(rnd()-.5)*.009;
       const color=['#93918a','#898d8c','#989996','#908c83'][floor(rnd()*4)];
       b.flat(x+side*.104,z,y,.211,step-.016,color);
       b.face(x,z,.011,step-.018,y-.011,0,side,'#575551');
       b.flat(x+side*.221,z,.079,.025,step,'#303d41');
-      if(w>=10&&j>0&&j<n-1&&!touchesStairs(offset(r.a,r.yaw,z,x+side*1.58),step*.52)){
+      if(w>=10&&!touchesStairs(offset(r.a,r.yaw,z,x+side*1.58),step*.52+1.3)&&
+        !inside(offset(r.a,r.yaw,z,x+side*1.58).x,offset(r.a,r.yaw,z,x+side*1.58).z,.23)){
+        if(crossing){
+          b.flat(x+side*.622,z,.074,.72,step-.02,'#c19637');
+          for(let k=0;k<5;k++)b.flat(x+side*.622,z+(k-2)*step/5,.079,.65,.028,'#d5a943');
+          continue;
+        }
+        if(j===0||j===n-1)continue;
         b.flat(x+side*1.58,z,.071,.315,step-.008,'#b99a4b');
         for(const h of [-1,0,1])b.flat(x+side*(1.58+h*.086),z,.075,.029,step-.046,'#d3b455');
       }
@@ -80,7 +91,20 @@ export function streetlamp(b,p,side,rnd){
   barrel(b,x,0,.061,.194,.147,.6,'#36444b');
   barrel(b,x,0,.66,.134,.078,power?9.16:6.48,concrete);
   for(const y of [.72,.86,1.16,2.31,4.92,6.64])barrel(b,x,0,y,.14,.14,.045,iron,6);
+  // Galvanized foot plate, anchor nuts, inspection hatch and warning bands.
+  b.box(x,.098,0,.373,.038,.375,'#394549');
+  for(const d of [-1,1])b.box(x+.146*d,.133,.15,.035,.038,.035,'#747d79');
+  b.box(x-side*.159,.248,0,.062,.322,.149,'#28383f');
+  b.box(x-side*.186,.26,0,.018,.286,.132,'#425054');
   if(power){
+    for(let j=0;j<5;j++){
+      const a=1.017+j*.138;
+      for(let n=0;n<8;n++){
+        const t=n*TAU/8,u=(n+1)*TAU/8;
+        const v=(theta,y)=>[x+.138*sin(theta),a+y+.072*sin(theta*2.),.138*cos(theta)];
+        for(let h=0;h<2;h++)b.quad(v(t,h*.069),v(u,h*.069),v(u,h*.069+.069),v(t,h*.069+.069),h?'#caa236':'#242525');
+      }
+    }
     b.box(x,8.75,0,1.6,.097,.09,iron);
     for(const n of [-1,0,1])barrel(b,x+n*.67,0,8.84,.061,.062,.21,'#716d60',6);
     b.box(x+side*.13,1.4,0,.18,.51,.32,'#444d4f');

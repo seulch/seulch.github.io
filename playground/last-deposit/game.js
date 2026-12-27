@@ -37,11 +37,12 @@ export class Game{
     this.rooms=await createInteriors(this.scene,city);
     this.life=new StreetLife(this.scene,this.s,this.audio,t=>this.say(t));
     this.gigs=new Gigs(this);this.navigation=new Navigation(this);this.hud=new Hud(this);
-    this.guest=makeActor('civilian',4);this.guest.visible=false;this.scene.add(this.guest);
+    this.staff=new Map();this.guest=makeActor('civilian',4);this.staff.set('clinic',this.guest);this.guest.visible=false;this.scene.add(this.guest);
     this.input();
     this.ui.progress('Warming up the renderer');
     // Compile the separate indoor light setup and upload the room atlas behind the loading screen.
-    this.rooms.enter('garage');
+    const prepared=this.city.prepareStreet(this.life.p,this.quality);
+    this.rooms.enter('garage',true);
     this.life.show(0,true,this.quality);
     this.camera.position.set(0,2.1,5.4);this.camera.lookAt(0,1,-2);
     this.scene.fog=null;this.guest.visible=true;this.guest.position.set(1,0,-2);
@@ -49,7 +50,18 @@ export class Game{
     await this.renderer.compileAsync(this.scene,this.camera);
     this.rooms.exit();this.guest.visible=false;
     this.life.show(0,false,this.quality);
-    this.dress(this.life.p,0);this.city.update(this.life.p,this.quality);
+    await prepared;
+    const {p,ride}=this.life;
+    this.dress(p,0);this.city.update(p,this.quality);
+    // Compile the transparent cabin, driver and the street reflection passes
+    // while the loader is visible, keeping the saved pose and car ownership.
+    if(!p.car){
+      const pose=loc(p),view=this.view;
+      Object.assign(p,loc(ride),{car:ride});this.view=p.yaw;
+      this.life.show(0,false,this.quality);this.aimCamera(.04,true);this.render(0);
+      Object.assign(p,pose,{car:null});this.view=view;
+      this.life.show(0,false,this.quality);
+    }
     this.aimCamera(.04,true);
     this.render(0);
     await this.renderer.compileAsync(this.scene,this.camera);
@@ -184,7 +196,14 @@ export class Game{
   }
   enter(site){
     this.streetPosition=loc(this.life.p);this.indoor=site.id;this.rooms.enter(site.id);
-    this.keys.clear();this.guest.visible=!['vault','garage','home'].includes(site.id);
+    this.keys.clear();this.guest.visible=false;
+    const variant={shop:0,cafe:2,karaoke:7,clinic:4,bank:3,tower:1,hotel:6,news:5,print:8,club:11}[site.id];
+    if(variant!==undefined){
+      if(!this.staff.has(site.id)){
+        const guest=makeActor('civilian',variant);this.staff.set(site.id,guest);this.scene.add(guest);
+      }
+      this.guest=this.staff.get(site.id);this.guest.visible=true;
+    }
     this.guest.position.set(...(this.rooms.guest||[1.55,.02,-4.2]));this.guest.rotation.y=-.22;
     Object.assign(this.life.p,{x:0,z:4.4,yaw:PI,y:0,vy:0,speed:0});this.view=PI;this.pitch=0;
     this.audio.fx('door');this.refresh();
@@ -420,7 +439,7 @@ export class Game{
     this.hud.lane.visible=!this.cleanView;
     if(this.cleanView)this.hud.marker.visible=false;
     else this.hud.project();
-    this.city.render(this.camera,life.p,nightTime(s),wetness(s),this.quality,this.time,life.closest,this.indoor);
+    this.city.render(this.camera,life.p,nightTime(s),wetness(s),this.quality,this.time,life.closest,this.indoor,life.cars);
   }
   frame(ms){
     if(this.quit)return;
@@ -431,6 +450,7 @@ export class Game{
     for(let left=dt;left>0;left-=1/60){
       this.step(min(1/60,left));if(this.ui.mode()!=='play')return;
     }
+    this.life.p.aimPitch=-Math.atan(this.pitch);
     this.life.show(dt,this.indoor,this.quality);
     this.aimCamera(dt);
     if(this.time-this.lastHud>.063)this.updateHUD();

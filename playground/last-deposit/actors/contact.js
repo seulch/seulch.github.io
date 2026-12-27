@@ -1,0 +1,115 @@
+// One translucent batch for all outdoor body and shoe contacts. The real,
+// animated character is already in the planar reflection. Only attenuate
+// the light close to the shoe, leaving room for that reflected silhouette.
+import * as T from 'three';
+
+const {sin,cos,max,min,hypot}=Math;
+const heel=new T.Vector3(),ball=new T.Vector3();
+const centre=new T.Vector3();
+
+export function makeContacts(scene) {
+  const plane=new T.PlaneGeometry(1,1);
+  const geometry=new T.InstancedBufferGeometry();
+  geometry.setAttribute('position',plane.getAttribute('position'));
+  geometry.setIndex(plane.getIndex());
+  // Each contact stores its world centre, opacity and two oriented axes.
+  // One body and up to four foot pads per actor, including the player.
+  const capacity=48*5;
+  function attr(name) {
+    const a=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4);
+    a.setUsage(T.DynamicDrawUsage);
+    geometry.setAttribute(name,a);
+    return a;
+  }
+  const pad=attr('pad'),axis=attr('axis');
+  const material=new T.ShaderMaterial({
+    transparent:true,depthWrite:false,
+    vertexShader:`
+      attribute vec4 pad,axis;
+      varying vec2 radial;
+      varying float strength;
+      void main(){
+        radial=position.xy*2.;
+        strength=pad.w;
+        vec3 p=pad.xyz;
+        p.xz+=axis.xy*position.x-axis.zw*position.y;
+        gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+      }`,
+    fragmentShader:`
+      varying vec2 radial;
+      varying float strength;
+      void main(){
+        float r2=dot(radial,radial);
+        float a=exp2(-4.65*r2)*(1.-smoothstep(.61,1.,r2));
+        gl_FragColor=vec4(.001,.0015,.0023,a*strength);
+      }`
+  });
+  const mesh=new T.Mesh(geometry,material);
+  mesh.name='Shoe contacts';
+  mesh.frustumCulled=false;
+  mesh.renderOrder=-1;
+  scene.add(mesh);
+  const actors=[];
+  let n=0;
+  function stamp(p,y,u,v,width,length,amount) {
+    if(amount<.015||n>=capacity)return;
+    pad.setXYZW(n,p.x,y,p.z,amount);
+    axis.setXYZW(n,v*width,-u*width,u*length,v*length);
+    n++;
+  }
+  function sole(p,floor,deck,u,v,width,length,strength) {
+    const lift=max(0,p.y-floor-.004);
+    if(lift>.23)return;
+    const spread=lift*1.54;
+    const amount=strength/(1+lift*27)**2;
+    stamp(p,deck,u,v,width+spread,length+spread,amount);
+  }
+
+  function register(model,legs) {
+    // Existing camera and encounter code can hide a companion's shadow.
+    const handle={model,legs,visible:true};
+    actors.push(handle);
+    return handle;
+  }
+  function update(indoor) {
+    n=0;
+    for(const actor of actors) {
+      const {model,legs,visible}=actor;
+      if(!visible||!model.visible||(indoor&&actor!==actors[0]))continue;
+      const jump=model.userData.jumpHeight||0;
+      const ground=model.position.y-jump;
+      // The road is at zero, lane paint at .026 and paving at .06.
+      const deck=indoor?.012:ground>.04?.073:.030;
+      const a=model.rotation.y;
+      const down=model.userData.fallen;
+      if(!indoor) {
+        centre.copy(model.position);
+        stamp(centre,deck,sin(a),cos(a),down?.95:1.16+jump*.22,
+          down?2.45:.93+jump*.28,down?.69:.39/(1+1.97*jump));
+      }
+      if(down||model.userData.lowDetail)continue;
+      for(const {foot,ankle,profile,sign} of legs) {
+        // Resolve the sole in the posed foot's basis, not the root heading.
+        // The two pads roll independently during heel strike and toe-off.
+        foot.updateWorldMatrix(true,false);
+        const yaw=sign*profile[2],x=sin(yaw),z=cos(yaw);
+        const back=-profile[0]*.21,front=profile[1]*.82;
+        heel.set(back*x,-ankle.y,back*z).applyMatrix4(foot.matrixWorld);
+        ball.set(front*x,-ankle.y,front*z).applyMatrix4(foot.matrixWorld);
+        const dx=ball.x-heel.x,dz=ball.z-heel.z;
+        const len=max(.001,hypot(dx,dz)),u=dx/len,v=dz/len;
+        const alpha=indoor?.59:.86;
+        sole(heel,ground,deck,u,v,.251,.302,alpha);
+        sole(ball,ground,deck,u,v,.269,.345,alpha);
+      }
+    }
+    mesh.visible=n>0;
+    geometry.instanceCount=n;
+    for(const a of [pad,axis]) {
+      a.clearUpdateRanges();
+      a.addUpdateRange(0,n*4);
+      a.needsUpdate=true;
+    }
+  }
+  return {register,update,mesh};
+}

@@ -8,4 +8,4 @@ The original set includes three WebP texture sheets generated for Last Deposit w
 
 All depicted businesses and the story locations are fictional.
 
-See [Street materials](facade-materials.md) for the workshop, utility surfaces and COEX plaza additions.
+See [Street materials](facade-materials.md) for the workshop, utility surfaces, retail interiors, upper stories and COEX plaza.

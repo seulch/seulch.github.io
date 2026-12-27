@@ -106,7 +106,7 @@ export class Hud{
   }
   project(){
     const g=this.g,p=g.life.p,t=this.target,way=$('way');
-    this.marker.visible=!!t&&dist(p,t)<100&&dist(p,t)>(g.indoor?1.9:2.3);
+    this.marker.visible=!!t&&dist(p,t)<100&&dist(p,t)>(g.indoor?2.65:2.3);
     way.hidden=!t||dist(p,t)<(g.indoor?2.8:4.8);
     if(!t)return;
     const d=dist(p,t);

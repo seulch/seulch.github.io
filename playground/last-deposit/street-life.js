@@ -1,7 +1,8 @@
 import * as T from 'three';
 import {places,limits,rng,snapRoad,offset,road,heading,dist,clamp,route,move,delta,inside,clear,blend} from './map.js';
-import {makeCar,updateCar,setCarColor} from './vehicles.js';
-import {makeActor,animateActor,setOutfit} from './actors.js';
+import {makeCar,updateCar,setCarColor,setCarOccupants} from './vehicles.js';
+import {makeActor,animateActor,setOutfit,trackFootContacts} from './actors.js';
+import {makeContacts} from './actors/contact.js';
 import {colors,weapons,mission,names} from './session.js';
 
 const {abs,sin,cos,PI,min,max}=Math;
@@ -92,7 +93,8 @@ export class StreetLife{
     this.cars=[];this.crew=[];this.walkers=[];this.cops=[];this.guards=[];this.props=[];this.trails=[];
     const p=this.p={...s.checkpoint,speed:0,car:null,y:0,vy:0,model:makeActor(),aim:false};
     scene.add(p.model);setOutfit(p.model,s.coat);
-    this.footShadow=this.shadow();group.add(this.footShadow);
+    this.contacts=makeContacts(scene);
+    this.footShadow=trackFootContacts(this.contacts,p.model);
     this.ride=this.car(s.car.type,s.car,'parked');
     this.ride.task=s.driving?'driver':'parked';this.ride.hp=s.car.hp;this.ride.owned=s.ride===s.car.type;
     if(this.ride.owned)setCarColor(this.ride.model,colors[s.paint]);
@@ -132,20 +134,9 @@ export class StreetLife{
     this.spawnStep();
     if(s.heat)this.raise(s.heat);
   }
-  shadow(){
-    if(!this.shadowMat){
-      const c=document.createElement('canvas');c.width=c.height=64;
-      const ctx=c.getContext('2d'),g=ctx.createRadialGradient(32,32,0,32,32,31.9);
-      g.addColorStop(0,'rgba(0,0,0,.87)');g.addColorStop(.65,'rgba(0,0,0,.38)');g.addColorStop(1,'rgba(0,0,0,0)');
-      ctx.fillStyle=g;ctx.fillRect(0,0,64,64);
-      this.shadowMat=new T.MeshBasicMaterial({map:new T.CanvasTexture(c),transparent:true,depthWrite:false});
-      this.shadowGeo=new T.PlaneGeometry(1.25,.94).rotateX(-PI/2);
-    }
-    return new T.Mesh(this.shadowGeo,this.shadowMat);
-  }
   person(role,variant=0){
-    const model=makeActor(role,variant),shadow=this.shadow();
-    this.group.add(model,shadow);
+    const model=makeActor(role,variant),shadow=trackFootContacts(this.contacts,model);
+    this.group.add(model);
     return {model,role,shadow,x:0,z:0,yaw:0,hp:100,speed:0,flee:0,cool:0,dead:0,active:false};
   }
   car(type,loc,task,col){
@@ -509,7 +500,7 @@ export class StreetLife{
     }
     this.fireDelay=w.rate;p.yaw=yaw;
     this.audio.fx(w.clip?w.id:'punch');
-    if(w.clip)s.ammo[i]--;
+    if(w.clip){s.ammo[i]--;p.shots=(p.shots||0)+1;}
     let target,score=Infinity;
     const enemies=[...this.guards.filter(g=>g.active),...this.cops.filter(c=>c.active).map(c=>c.foot?c.officer:c)];
     for(const n of [...enemies,...this.props,...this.walkers]){
@@ -572,25 +563,31 @@ export class StreetLife{
     p.model.visible=!p.car;place(p.model,p);p.model.position.y=p.y+(indoors||road(p)?.01:.067);
     const pose=p.car?'sit':s.gun===0||s.gun===6?(this.fireDelay?'punch':'walk'):p.aim||this.fireDelay?'aim':'walk';
     p.model.userData.weapon=weapons[s.gun].id;p.model.userData.crouching=p.hide;
+    Object.assign(p.model.userData,{jumpHeight:p.y,jumpVelocity:p.vy,aimPitch:p.aimPitch||0,shot:p.shots||0});
     if(!p.car)animateActor(p.model,dt,p.speed,pose);
-    if(indoors)return;
-    this.footShadow.visible=!p.car;this.footShadow.position.set(p.x,p.model.position.y-p.y+.019,p.z);
+    this.footShadow.visible=!p.car;
+    if(indoors){this.contacts.update(true);return;}
     for(const c of this.cars){
       c.model.visible=c.active&&dist(c,p)<[85,119,165][quality];
       if(!c.model.visible)continue;
       place(c.model,c);c.model.position.y=road(c)?.012:.067;c.model.rotation.order='YXZ';c.model.rotation.z=c.roll||0;
+      const driving=c===p.car;
+      const who=driving?'player':c.task==='traffic'?'civilian':c.task==='patrol'&&!c.foot?'police':null;
+      setCarOccupants(c.model,who,s.coat,driving&&s.crew.includes('mina'),driving&&s.crew.includes('tae'));
       if(c.task!=='parked')updateCar(c.model,dt,c.speed,c.steer,c.brake,c.task==='patrol');
     }
     const show=(w,visible)=>{
       w.model.visible=w.shadow.visible=visible;
       if(!visible)return;
-      place(w.model,w);w.shadow.position.set(w.x,.081,w.z);
+      place(w.model,w);w.model.position.y=road(w)?.01:.067;
+      w.model.userData.lowDetail=dist(w,p)>9;
       animateActor(w.model,dt,w.speed,w.hp<=0?'down':w.aim?'aim':'walk');
     };
     for(const w of this.walkers)show(w,dist(w,p)<[29,44,65][quality]);
     for(const w of this.guards)show(w,w.active&&dist(w,p)<65);
     for(const c of this.cops)show(c.officer,c.active&&c.foot);
     for(const w of this.crew)show(w,w.active&&!p.car);
+    this.contacts.update(false);
     for(const f of this.trails)if(this.time>=f.userData.expire)f.visible=false;
     this.muzzle.intensity*=.52;
   }
