@@ -1,8 +1,8 @@
 import * as T from 'three';
 import {places,rng} from './map.js';
 import * as streetMap from './map.js';
-import {streetSide,openingBlock} from './street-obstacles.js';
-import {roofSigns,roofPlant,addressPane,highFinish} from './highrise.js';
+import {streetSide,openingBlock,villaPlinth,bayHardware} from './street-obstacles.js';
+import {roofSigns,roofPlant,addressPane,highFinish,parcelSeed,officePlan,turnPoints,parapet} from './highrise.js';
 import {drawForecourtSigns} from './forecourts.js';
 import {stock as STOCK,roomShell,retailFurniture,paintRetail,alternateSign} from './retail.js';
 
@@ -498,13 +498,15 @@ function garageWing(a,u,width,H,side){
     box(center,.127,H-.52,opening+.36,.27,.37,'#40505e','#64717b');
     face(center,.266,H-.465,opening+.22,.247,'#7b8387',crop(DETAIL(4),.1,.2,.8,.09));
     face(center-.42,.048,1.25,.33,.345,'#edead7',DETAIL(7));
-    for(const n of [-1,1]){
-      box(center+n*(opening/2+.064),.087,.05,.118,.191,H-.56,'#35444c',EDGE);
-      face(center+n*(opening/2+.064),.195,.14,.116,.79,'#dcd2b6',DETAIL(6));
-    }
-    // Rainwater downpipe and the standoff rings.
-    box(center+opening/2+.46,.1,.052,.093,.111,H+2.5,'#65747a');
-    for(const y of [.53,1.91,3.26,4.98])box(center+opening/2+.46,.104,y,.135,.128,.058,'#929995');
+    bayHardware(center,opening,H,(x,z,y,w,d,h,kind)=>{
+      if(kind==='downpipe'){
+        box(x,z,y,w,d,h,'#65747a');
+        for(const ring of [.53,1.91,3.26,4.98])box(x,.104,ring,.135,.128,.058,'#929995');
+      }else{
+        box(x,z,y,w,d,h,'#35444c',EDGE);
+        face(x,z+d/2+.003,.14,.116,.79,'#dcd2b6',DETAIL(6));
+      }
+    });
   }else{
     const w=opening*.81;
     face(center,.023,.06,w,H*.72,'#9faeb7',crop(BAY(3),.597,.05,.398,.788));
@@ -521,8 +523,11 @@ function garageWing(a,u,width,H,side){
 function villaWing(a,u,width,H,s){
   const {face,box,ledge}=a;
   face(u,0,.02,width,H-.02,'#c8b4c4',MASONRY(true));
-  face(u,.033,.035,width,.574,'#927f87',crop(MASONRY(false),0,.498,1,.295));
-  box(u,.073,.581,width,.116,.064,'#62545b','#908790');
+  // Keep all the service boxes and the sill above the real stone footing.
+  const lip=villaPlinth;
+  box(u,(lip-.009)/2,.035,width,lip-.009,.546,'#655c60');
+  face(u,lip,.035,width,.546,'#927f87',crop(MASONRY(false),0,.498,1,.295));
+  box(u,lip/2,.581,width,lip,.064,'#62545b','#908790');
   const pier=u-s*(width*.5-.026);
   box(pier,.051,.044,.168,.146,H-.048,'#474448','#675c58');
   face(pier,.129,.048,.158,H-.045,'#b5aba4',crop(BAY(8),.306,.121,.049,.866));
@@ -539,15 +544,15 @@ function villaWing(a,u,width,H,s){
     for(const y of [.78,1.31,1.93,2.39])box(inlet,.114,y,.104,.091,.074,'#846632','#b5925e');
     box(lid+.013,.111,1.774,.402,.072,.061,'#99743f','#cb9c69');
     box(lid+.191,.111,1.46,.061,.072,.315,'#a87845');
-    box(lid+.22,.121,1.249,.31,.201,.274,'#837870','#988578');
-    face(lid+.22,.226,1.264,.29,.235,'#e5d6be',crop(DETAIL(5),.801,.298,.105,.106));
+    box(lid+.22,lip/2,1.249,.31,lip-.008,.274,'#837870','#988578');
+    face(lid+.22,lip,1.264,.29,.235,'#e5d6be',crop(DETAIL(5),.801,.298,.105,.106));
     box(lid-.027,.14,2.431,1.422,.31,.067,'#444749',EDGE);
     ledge(lid-.027,.14,2.425,1.399,.28,'#222129');
   }else{
     const w=Math.min(2.68,width*.571),wh=1.492,mid=u-.064,y=1.163;
     face(mid,.021,y,w,wh,'#9fa4ae',crop(WINDOW(2),.528,.051,.407,.159));
     for(const n of [-1,1])box(mid+n*w*.5,.076,y-.034,.083,.13,wh+.083,'#2c2b31',EDGE);
-    box(mid,.118,y-.091,w+.23,.288,.104,'#4d5057','#7f8382');
+    box(mid,lip/2,y-.091,w+.23,lip,.104,'#4d5057','#7f8382');
     box(mid,.125,y+wh,w+.221,.278,.083,'#483940','#6c6763');
     for(let j=0;j<10;j++)face(mid+(j/9-.5)*(w-.134),.156,y,.025,wh,'#2b3134');
     for(const h of [.26,1.23])box(mid,.143,y+h,w+.102,.043,.038,'#172127','#6d695e');
@@ -555,8 +560,8 @@ function villaWing(a,u,width,H,s){
     const valve=mid-w/2-.422;
     box(valve,.082,.137,.054,.055,2.932,'#ac8252','#d2ba8d');
     for(const y of [.68,1.874,2.857])box(valve,.081,y,.085,.094,.06,'#806646','#c4a16c');
-    box(valve+.031,.142,1.351,.232,.156,.252,'#746253','#b09f8f');
-    face(valve+.031,.226,1.384,.208,.205,'#d5cec0',crop(DETAIL(5),.79,.301,.133,.124));
+    box(valve+.031,lip/2,1.351,.232,lip-.008,.252,'#746253','#b09f8f');
+    face(valve+.031,lip,1.384,.208,.205,'#d5cec0',crop(DETAIL(5),.79,.301,.133,.124));
   }
 }
 
@@ -1122,6 +1127,20 @@ function upperSign(a,base,index,side){
   }
 }
 
+// Two businesses sharing the first office storey. The upper sign rail
+// attaches to the solid slab edge, clear of the convenience-store fascia.
+function tenantRail(a,base,key){
+  const w=Math.min(10.45,a.width*.77),u=(key%2?1:-1)*(a.width-w)*.174;
+  const z=.607,y=base+.265,h=Math.min(.962,w*.128);
+  const left=.43+.11*(key%3)/2,s=w*left;
+  a.face(u,z,y,w,h,'#213142');
+  a.ledge(u,z/2,y,w,z,'#252932');
+  for(const k of [-1,1])a.jamb(u+w*.5*k,z/2,y,z,h,'#37404b');
+  a.face(u+(s-w)*.5,z+.012,y+.056,s-.107,h-.107,'#e6dccb',TENANT(key%6));
+  a.face(u+s*.5,z+.012,y+.056,w-s-.107,h-.107,'#c9ccce',TENANT((key+1+(key>>4)%5)%6));
+  a.face(u,z+.015,y+h-.023,w,.026,'#859396');
+}
+
 function architecture(seed,lot,near,corner){
   const r=rng(seed^0x371bef51);
   const {w,l,h,id}=lot;
@@ -1136,13 +1155,56 @@ function architecture(seed,lot,near,corner){
   return {family,drop,setback,pattern:r(),skin:r(),near};
 }
 
+// Street-facing cut corners follow the same floors and tenant addresses as
+// the main wall. The arcs use 15/45/75 degree glass normals, with a separate
+// polished pressure plate between lights and real depth at the slab edge.
+function cornerGlazing(a,base,H,design,tower,tint){
+  const {plan,family:style,levels,key}=design;
+  const r=plan.cuts[a.side];
+  if(!r||levels<1)return;
+  const span=turnPoints(a.width,r,plan.round),height=H/levels;
+  const metal=key%4===0?'#a7855e':key%4===1?'#a5afb0':'#53616b';
+  const dark='#26303b';
+  const sheet=WINDOW(style),cols=ELEVATIONS[style][0].length-1;
+  for(let i=0;i<span.length-1;i++){
+    const [x,z]=span[i],[u,v]=span[i+1],dx=u-x,dz=v-z;
+    const len=Math.hypot(dx,dz),cs=dx/len,sn=-dz/len;
+    const section=(lo,hi,depth,y,h,col,tex)=>{
+      a.diagonal(x+cs*lo+sn*depth,z-sn*lo+cs*depth,
+        x+cs*hi+sn*depth,z-sn*hi+cs*depth,y,h,col,tex);
+    };
+    const count=plan.round?1:Math.min(cols,Math.max(1,Math.round(len/2.2)));
+    const start=(key+i)%(cols-count+1);
+    for(let j=0;j<levels;j+=4){
+      const floors=Math.min(4,levels-j);
+      const pane=addressPane(tint.clone(),design,j+floors,i+21,false,plan.round?i+1:2);
+      const image=crop(sheet,start/cols,0,count/cols,floors/4);
+      section(0,len,0,base+j*height,floors*height,pane,image);
+    }
+    for(let k=0;k<=count;k++){
+      const at=k*len/count;
+      if(i>0&&!k)continue;
+      section(at-.063,at+.063,.039,base,H,dark);
+      section(at-.027,at+.024,.051,base,H,metal);
+    }
+    section(0,len,.013,base+.015,.255,dark);
+    section(-.027,len+.027,.057,base+H-.226,.224,metal);
+    const spacing=tower?5:3;
+    for(let k=spacing;k<levels;k+=spacing){
+      section(0,len,.033,base+height*k-.124,.16,dark);
+      if(!plan.round)section(0,len,.045,base+height*k+.018,.042,metal);
+    }
+  }
+}
+
 function roofLevel(b,w,l,h,design,tint){
   const {drop,setback,family,pattern}=design;
   if(!drop)return;
   const base=h-drop;
   const xset=setback,zset=setback*(.58+.44*pattern);
   const W=w-2*xset,L=l-2*zset;
-  b.box(0,base-.135,0,w+.17,.236,l+.17,'#252f3a','#424e55');
+  if(design.plan)parapet(b,w,l,base-.135,.236,design.plan,'#252f3a','#424e55');
+  else b.box(0,base-.135,0,w+.17,.236,l+.17,'#252f3a','#424e55');
   const floors=Math.max(1,Math.round(drop/3.6)),rows=4;
   for(let side=0;side<4;side++){
     const nx=[0,1,0,-1][side],nz=[1,0,-1,0][side];
@@ -1274,6 +1336,45 @@ function windowReveal(a,u,base,w,height,style,tint,tex,band,count,flip){
   }
 }
 
+// Enclosed apartment verandas break up broad residential blocks. The frame
+// projects above the existing shop roof, with a recessed bank of sliding
+// windows, a continuous party wall and separate returned concrete slabs.
+function verandas(a,base,H,design,floors,cols,tint){
+  const {face,jamb,ledge,width}=a;
+  const {key,family,skin}=design;
+  if(family===7||width<8.8||floors<3||key%6===1)return;
+  const pitch=H/floors,n=cols*(family===2?2:3),cell=width/n;
+  const count=width>26?2:1;
+  const side=((key+a.side)&1)?1:-1;
+  const shade=key%3===0?'#c3b69b':key%3===1?'#8a9393':'#aeb2ac';
+  const depth=.64+skin*.328;
+  const panel=Math.min(5.11,cell*1.16,width*.385);
+  for(let index=0;index<count;index++){
+    const reverse=index?-side:side;
+    const centre=reverse*(width/2-cell*(width>14?1.5:.5));
+    const u=Math.max(-width/2+panel*.5+.15,Math.min(width/2-panel*.5-.15,centre));
+    const start=key%4===2&&floors>4?1:0,y=base+start*pitch;
+    const glass=depth-.092;
+    for(let j=start;j<floors;j+=4){
+      const rows=Math.min(4,floors-j);
+      const room=addressPane(tint.clone(),design,j+rows,11+index,false);
+      face(u,glass,base+j*pitch,panel,rows*pitch,room,crop(WINDOW(7),((index+key)%3)/3,0,1/3,rows*.25));
+    }
+    for(const n of [-1,1]){
+      const end=u+n*panel*.5;
+      jamb(end,depth*.5,y,depth,H-start*pitch,n===side?'#656967':'#817f79');
+      face(end,depth,y,.121,H-start*pitch,shade);
+      face(u+n*panel*.176,depth-.075,y,.032,H-start*pitch,'#bcc3c4');
+    }
+    for(let j=start;j<=floors;j++){
+      const slab=base+j*pitch;
+      face(u,depth+.018,slab-.061,panel+.176,.161,shade);
+      if(j===start||j===floors)ledge(u,depth*.5,slab-.059,panel+.159,depth+.036,'#454e51');
+      if(j<floors&&j<5)face(u,depth+.021,slab+1.19,panel+.039,.044,'#aab2af');
+    }
+  }
+}
+
 function upper(a,width,base,h,style,tint,rand,brick,front,tower,design) {
   const H=h-base;
   if(H<1.9){
@@ -1282,9 +1383,12 @@ function upper(a,width,base,h,style,tint,rand,brick,front,tower,design) {
   }
   const floors=Math.max(1,Math.round(H/(tower?3.8:3.25)));
   const height=H/floors;
-  const simpleBrick=style===2&&(brick||width<=11);
+  // Retain the original parcel module count so a curved upper corner
+  // cannot consume a different random draw and replace the shops below.
+  const moduleWidth=a.parcelWidth??width;
+  const simpleBrick=style===2&&(brick||moduleWidth<=11);
   const tex=simpleBrick?crop(WINDOW(2),brick?.5:0,0,.5,1):WINDOW(style);
-  const cols=Math.max(1,Math.round(width/(simpleBrick?8:style>=4?11.6:tower?18:15)));
+  const cols=Math.max(1,Math.round(moduleWidth/(simpleBrick?8:style>=4?11.6:tower?18:15)));
   const rows=4;
   const W=width/cols;
   for(let i=0;i<cols;i++){
@@ -1312,6 +1416,7 @@ function upper(a,width,base,h,style,tint,rand,brick,front,tower,design) {
     }
   }
   articulation(a,width,base,H,design,floors,cols,front,tower,brick);
+  if(front&&design.home&&!design.id)verandas(a,base,H,design,floors,cols,tint);
   highFinish(a,base,H,design,floors,cols,(ELEVATIONS[style][0].length-1)*(simpleBrick?.5:1),front,tower,a.side);
 }
 
@@ -1463,7 +1568,7 @@ export function makeShopGlass(uniforms){
 export function facade(batch,lot,glassBatch){
   const {x,z,w,l,h,s,e,id}=lot;
   // Per-building randomness stays stable across chunk loads and map edits.
-  const seed=Math.imul(Math.round((batch.x??x)*17+w*991),73856093)^Math.imul(Math.round((batch.z??z)*17+l*563),19349663)^Math.round(h*113);
+  const seed=parcelSeed(batch.x??x,batch.z??z,w,l,h);
   const rand=rng(seed), pick=list=>list[Math.floor(rand()*list.length)];
   const poi=!!SITES[id]&&!!places[id], home=id==='home';
   const near=(batch.x-places.garage.x)**2+(batch.z-places.garage.z)**2<68**2||poi;
@@ -1475,6 +1580,12 @@ export function facade(batch,lot,glassBatch){
   const tint=home?'#dfd1c7':pick(TINTS);
   const base=Math.min(h-.35,id==='garage'?4.22:home?3.16:housing?3.24:tower?4.63:3.7+.32*rand());
   Object.assign(design,{key:(seed>>>0)%4093+1,id,home:housing,levels:Math.round((h-design.drop-base)/(tower?3.8:3.25))});
+  const plan=design.plan=housing?null:officePlan(lot,design.key);
+  if(plan){
+    // The ground floor is never cut. This is the exposed podium roof.
+    batch.flat(x,z,base+.036,w,l,'#34414b');
+    if(design.drop)design.setback=Math.max(design.setback,plan.radius*.69);
+  }
   const accent=poi?SITES[id][3]:pick([COOL,'#e9cd97','#48668f','#8fa8af']);
   let last=-1;
   for(let side=0;side<4;side++){
@@ -1487,7 +1598,18 @@ export function facade(batch,lot,glassBatch){
     const retailSide=front||!!fit||(!housing&&exposed);
     const plaza=tower&&!retailSide&&!housing&&!poi&&width>11.1&&a.depth>4.25&&acrossPlaza(batch,lot,side);
     const color=new T.Color(tint).multiplyScalar(front||exposed?1:corner?.83:.66);
-    upper(a,width,base,h-design.drop,style,color,rand,brick,front||exposed||plaza,tower,design);
+    let upperWall=a;
+    if(plan){
+      const left=plan.cuts[(side+3)%4],right=plan.cuts[side];
+      const shift=(left-right)*.5;
+      if(left||right){
+        upperWall=wall(batch,x+nx*w/2+nz*shift,z+nz*l/2-nx*shift,nx,nz,glassBatch,width-left-right,a.depth);
+        upperWall.side=side;
+        upperWall.parcelWidth=width;
+      }
+      if(right)cornerGlazing(a,base,h-design.drop-base,design,tower,color);
+    }
+    upper(upperWall,upperWall.width,base,h-design.drop,style,color,rand,brick,front||exposed||plaza,tower,design);
     if(front&&(poi||housing&&!fit)){
       const target=home?5.6:id==='garage'?7.26:tower?9.6:housing?5.9:7.6;
       const mid=width-target<1.45?width:target, leftover=(width-mid)/2;
@@ -1521,19 +1643,21 @@ export function facade(batch,lot,glassBatch){
       a.ledge(0,.119,base+.1,width,.25,'#373e4a');
       a.face(0,.24,base+.035,width,.095,tower?accent:'#48525b');
     }
-    if(exposed&&h-design.drop-base>2.91&&!poi&&width>7.58){
+    if(exposed&&h-design.drop-base>2.91&&!poi&&upperWall.width>7.58){
       const business=block?block[4]:(front&&!housing&&design.pattern>.771?Math.floor(design.skin*6):-1);
-      if(business>=0&&(fit||front))upperSign(a,base,business,e?-1:1);
+      if(!fit&&!housing&&upperWall.width>10.55&&(design.key+side)%5===0){
+        tenantRail(upperWall,base,design.key+side);
+      }else if(business>=0&&(fit||front))upperSign(upperWall,base,business,e?-1:1);
     }
     if(exposed&&(!housing||fit)&&h>=7.7&&(!tower||poi)&&(fit||rand()<(poi?1:.72))){
       const len=Math.min(h-base-.48,2.4+rand()*1.32);
       const sign=KEY_SIGN[id]??SIGN_BY_STORE[fit?.[0]??last]??Math.floor(rand()*SHOPS.length);
-      if(!poi||id in KEY_SIGN)blade(a,(e?1:-1)*(width/2-.52),base+.26,len,sign);
-      if(!poi&&width>=22&&rand()<.62)blade(a,(e?-1:1)*(width/2-.85),base+.51,len*.93,Math.floor(rand()*SHOPS.length));
+      if(!poi||id in KEY_SIGN)blade(upperWall,(e?1:-1)*(upperWall.width/2-.52),base+.26,len,sign);
+      if(!poi&&width>=22&&rand()<.62)blade(upperWall,(e?-1:1)*(upperWall.width/2-.85),base+.51,len*.93,Math.floor(rand()*SHOPS.length));
     }
     if(tower&&(front||corner)&&!design.drop){
-      a.face(0,.11,h-.34,width,.17,accent);
-      if(style===0&&rand()<.57)a.face(0,.09,h-1.13,width,.08,'#58758e');
+      upperWall.face(0,.11,h-.34,upperWall.width,.17,accent);
+      if(style===0&&rand()<.57)upperWall.face(0,.09,h-1.13,upperWall.width,.08,'#58758e');
     }
   }
   roofLevel(batch,w,l,h,design,tint);

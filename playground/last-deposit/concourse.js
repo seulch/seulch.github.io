@@ -2,6 +2,15 @@
 // the public square, with the loading loop and story entrance kept clear.
 // Positions are shared by the renderer, lighting bake and collision index.
 export const hotelFootprint=[27.25,-56.5,73,58,112];
+// Deepen the two brass pull frames down to the sill. A vehicle meets the
+// jamb at bumper height and the handle has no floating collision box.
+export function hotelStiles(u,width,door,emit){
+  for(const d of [-1,0,1]){
+    const handle=door&&d===-Math.sign(u);
+    const depth=handle?.185:.149;
+    emit(u+d*width/3,depth*.5,.079,depth,5.45,handle);
+  }
+}
 export const gardens=[
   [20,-6.5,0],[34,-6.5,0],[48,-6.5,0],[18,-19,0],[48,-19,0],
   [15,7,0],[29,7,0],[43,7,0],
@@ -91,10 +100,12 @@ export function hotelExterior(b,glass,lot){
         b.face(u+Math.sign(u)*bayW/2,-.48,.07,1.04,5.54,0,1,stone,marble);
         b.flat(u,-.44,.068,bayW,1.04,'#a19186',marble);
         b.flat(u,-.44,5.45,bayW,1.04,'#907252');
-        b.box(u*.32,1.02,.154,.042,.79,.062,brass);
       }else b.face(u,0,.07,bayW,5.57,1,0,'#c0b5a1',bay([16,22,17,21,22][k%5]));
       glass.face(u,.052,.12,bayW-.12,5.19,1,0,{isColor:true,r:Math.sin(a),g:.44,b:Math.cos(a)});
-      for(const d of [-1,0,1])b.box(u+d*bayW/3,0,.101,.079,5.45,.096,ink);
+      hotelStiles(u,bayW,door,(x,z,w,d,h,handle)=>{
+        b.box(x,0,z,w,h,d,ink);
+        if(handle)b.box(x,1.02,d-.029,.051,.79,.062,brass);
+      });
       b.face(u,.124,2.72,bayW,.082,1,0,brass);
       const panel=k%2===0?0:1;
       b.face(u,0,5.65,bayW,6.48,1,0,'#aebbc4',hotelUV(3+panel*623,4,622,337));

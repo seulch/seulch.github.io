@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {sportsGround} from './jamsil.js';
 import {solids,limits} from './map.js';
+import {parcelSeed,officePlan} from './highrise.js';
 
 // The streaming facades and the instanced city converge to the same material
 // in world space. No re-roll of the windows as a building crosses a sector.
@@ -118,24 +119,28 @@ function mountains({heights,size,step}){
 function districts(beyond,height){
   // Six floats per footprint in the external database. All the near positions
   // and dimensions come from the very same lots as rendering and collisions.
-  const boxes=[],dims=[];
-  function block(x,z,w,l,h,c,s,y){
+  const boxes=[],dims=[],cuts=[];
+  function block(x,z,w,l,h,c,s,y,cut=0){
+    cuts.push(cut);
     boxes.push(x,y,z,h);dims.push(w*c,w*s,l*s,l*c);
     // Setbacks, lift housings and rooftop plant break up uninterrupted
     // parapets. Negative heights encode rooftop equipment in the same draw.
     if(h<29||w<12||l<11)return;
     const seed=Math.abs(Math.sin(x*.9+z*.72)),k=w*(seed-.5)*.43;
     const roof=Math.min(7,h*.055+seed*1.65),wide=w*(.22+seed*.29),deep=l*.34;
-    boxes.push(x+c*k,y+h,z-s*k,-roof);
+    boxes.push(x+c*k,y+h,z-s*k,-roof);cuts.push(0);
     dims.push(wide*c,wide*s,deep*s,deep*c);
     if(seed>.57){
-      boxes.push(x-c*w*.309,y+h,z+s*w*.309,-roof*.52);
+      boxes.push(x-c*w*.309,y+h,z+s*w*.309,-roof*.52);cuts.push(0);
       dims.push(w*c*.17,w*s*.17,l*s*.25,l*c*.25);
     }
   }
   for(const a of solids){
     if(a.h<4||a.concourse==='garden'||sportsGround(a))continue;
-    block(a.x,a.z,a.w,a.l,a.h,Math.cos(a.yaw),Math.sin(a.yaw),0);
+    const seed=parcelSeed(a.x,a.z,a.w,a.l,a.h);
+    const shape=officePlan(a,(seed>>>0)%4093+1);
+    block(a.x,a.z,a.w,a.l,a.h,Math.cos(a.yaw),Math.sin(a.yaw),0,
+      shape?Math.ceil(16*shape.radius):0);
   }
   for(let i=0;i<beyond.length;i+=6){
     const x=beyond[i],z=beyond[i+1],angle=beyond[i+5]*Math.PI/180;
@@ -147,6 +152,7 @@ function districts(beyond,height){
   for(const k of ['position','normal'])geo.setAttribute(k,base.attributes[k]);
   geo.setAttribute('lot',new T.InstancedBufferAttribute(new Float32Array(boxes),4));
   geo.setAttribute('axes',new T.InstancedBufferAttribute(new Float32Array(dims),4));
+  geo.setAttribute('cut',new T.InstancedBufferAttribute(new Uint8Array(cuts),1));
   geo.instanceCount=boxes.length/4;
   return geo;
 }
@@ -190,7 +196,7 @@ export function makeSkyline(u,terrain,beyond){
   backdrop.visible=false;
   function layer(geometry,vertex,fragment){
     const material=new T.ShaderMaterial({
-      uniforms:{solarAxis:u.solarAxis,haze:u.haze,day:u.day,wet:u.wet,clock:u.clock,atlas:u.atlas},
+      uniforms:{solarAxis:u.solarAxis,haze:u.haze,day:u.day,wet:u.wet,clock:u.clock,atlas:u.atlas,lodDistance:u.lodDistance},
       vertexShader:common+depth+vertex,fragmentShader:common+fragment+finish
     });
     const mesh=new T.Mesh(geometry,material);
@@ -199,6 +205,7 @@ export function makeSkyline(u,terrain,beyond){
   }
   layer(districts(beyond,height),`
     attribute vec4 lot,axes;varying float equipment;
+    attribute float cut;uniform float lodDistance;
     void main(){
       float range=distance(lot.xz,cameraPosition.xz);
       equipment=step(lot.w,0.);
@@ -207,8 +214,16 @@ export function makeSkyline(u,terrain,beyond){
         gl_Position=vec4(2.,2.,2.,1.);return;
       }
       float rise=abs(lot.w)*mix(1.,smoothstep(151.,269.,range),equipment);
-      wp=lot.xyz+vec3(position.x*axes.x+position.z*axes.z,(position.y+.5)*(rise+2.)-2.,
-                      position.z*axes.w-position.x*axes.y);
+      // An overlapping distant box must fit inside its detailed corner.
+      // Open back out as the actual facade gives way to the horizon.
+      vec4 span=axes;
+      if(cut>0.){
+        float bevel=(cut/16.)*(1.-smoothstep(lodDistance-93.,lodDistance-17.,range));
+        span.xy-=normalize(axes.xy)*bevel;
+        span.zw-=normalize(axes.zw)*bevel;
+      }
+      wp=lot.xyz+vec3(position.x*span.x+position.z*span.z,(position.y+.5)*(rise+2.)-2.,
+                      position.z*span.w-position.x*span.y);
       vec2 unit=normalize(axes.xy);
       face=vec3(normal.x*unit.x+normal.z*unit.y,normal.y,normal.z*unit.x-normal.x*unit.y);
       gl_Position=distantPosition(wp);

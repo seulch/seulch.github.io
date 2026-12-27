@@ -143,7 +143,7 @@ export function makeImpacts(rain,u,shared,ground){
   ],3));
   g.setIndex([0,1,2,0,2,3,4,5,6,4,6,7]);g.setAttribute('birth',birth);g.setAttribute('bead',bead);g.instanceCount=0;
   const uniforms={...u,spray:{value:splashSheet()}};
-  for(const key of ['vergeField','lampA','lampB','head','lamps','lightPower','carCount','traffic'])uniforms[key]=shared[key];
+  for(const key of ['vergeField','lampA','lampB','head','lamps','lightPower','carCount','traffic','beamDepth','beamVP','beamPower','beamDirection'])uniforms[key]=shared[key];
   const material=new T.ShaderMaterial({uniforms,vertexShader:vertex,fragmentShader:fragment,
     transparent:true,depthWrite:false,blending:T.AdditiveBlending});
   const drops=new T.Mesh(g,material);

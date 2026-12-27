@@ -5,7 +5,7 @@ import {contact as tireContact} from './vehicles/scrub.js';
 import {registerCabin,windowOpticsGLSL} from './vehicles/cockpit.js';
 import {zones} from './vehicles/damage.js';
 import {parts as panel,recoil} from './vehicles/crumple.js';
-import {setBodywork} from './vehicles/bodywork.js';
+import {setBodywork,measureHeadlamps} from './vehicles/bodywork.js';
 import {fractureGLSL} from './vehicles/fracture.js';
 import {makeFragments} from './crash-fx.js';
 import {shadeStandard} from './street-shadows.js';
@@ -33,7 +33,7 @@ export function setVehicleEnvironment(texture=null,wetness=1) {
 const finishes = (color, roughness = .46, metal = .2, paint = 0, light = 0) =>
   ({ color: new THREE.Color(color), data: [roughness, metal, paint, light] });
 
-const paint = finishes(0xffffff, .205, .64, 1);
+const paint = finishes(0xffffff, .218, .59, 1);
 const glass = finishes(0x071522, .132, .31, -1);
 const windscreen = finishes(0x0b1921,.083,.15,-2);
 const doorGlass = finishes(0x081820,.108,.23,-3);
@@ -182,7 +182,10 @@ class Shell {
         const flat=trim((.395-abs(x))/.087,0,1)*trim((.139-abs(y-.494))/.051,0,1);
         const inset=z>0?profile(front,y):lerp(profile(rear,y),-.01,flat);
         const depth=inset-(van?.195:.32)*max(0,abs(x)-.19)**2;
-        this.pos[i] *= 1.-t*lower*lower*(van?.019:.064);
+        // Tuck the bumper cheeks in towards the corner. The return is
+        // shared by lamp strips, trim and paint, so their edges stay flush.
+        const cheek=trim((abs(x)-.641)/.29,0,1);
+        this.pos[i] *= 1.-t*lower*lower*(van?.019:.064)-.026*t*t*cheek*cheek;
         this.pos[i+2] += Math.sign(z)*t*t*(3-2*t)*depth;
       }
     }
@@ -480,7 +483,13 @@ function carMaterial(uniforms,sport,glazing=false) {
           }
           vec2 slope=(film.rg-vec2(.502))*wet*.83;
           float flake=(film.a-.5);
-          if(body)diffuseColor.rgb*=1.+flake*.49;
+          // The lower lacquer is roughened by road spray. Project the
+          // metallic flake in panel space so it follows the moving body.
+          float skirt=body?1.-smoothstep(.17,.60,vPanel.y+.071*flake):0.;
+          if(body){
+            diffuseColor.rgb*=1.+flake*.4;
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.06,.056,.051),skirt*(.042+.07*wet));
+          }
           // Pigment transfer on exposed ridges, primer along the torn edges
           // and a comb of gouges in the direction the surfaces slid.
           float scuff=0.;
@@ -525,6 +534,14 @@ function carMaterial(uniforms,sport,glazing=false) {
             float hole=1.-smoothstep(.09,.21,length(fract(panelUV)-.5));
             diffuseColor.rgb*=(.94+.31*flake-.6*hole*(1.-smoothstep(.23,.84,fwidth(panelUV.y))));
           }
+          if(cockpitView>.5&&abs(vPart.z-.043)<.001){
+            // Staggered perforations in the centre and corner speaker grilles.
+            vec2 at=vPanel.xz*244.;
+            at.x+=.5*mod(floor(at.y),2.);
+            float radius=length(fract(at)-.5);
+            float resolvable=1.-smoothstep(.36,1.3,max(fwidth(at.y),fwidth(at.x)));
+            diffuseColor.rgb*=mix(.72,.23+.77*smoothstep(.21,.38,radius),resolvable);
+          }
           if(tyre>.5) {
             float r=length(vPanel.yz);
             float angle=atan(vPanel.z,vPanel.y);
@@ -547,7 +564,7 @@ function carMaterial(uniforms,sport,glazing=false) {
         `)
         .replace('#include <roughnessmap_fragment>', `
           float roughnessFactor = max(.062,vPart.x-.047*wet+.021*flake-.13*rainFilm*tyre);
-          roughnessFactor+=.49*scuff;
+          roughnessFactor+=.49*scuff+.113*skirt;
         `)
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPart.y;')
         .replace('#include <normal_fragment_maps>', `
@@ -624,7 +641,7 @@ function carMaterial(uniforms,sport,glazing=false) {
           float incidence=clamp(dot(viewDir,normal),0.,1.);
           float fresnel=pow(1.-incidence,4.);
           if(coating>.5){
-            outgoingLight*=windowPane?.62:mix(.65,.93,up);
+            outgoingLight*=windowPane?.47:mix(.43,.95,up);
             // Small bright rims on each bead and a dark, refractive underside.
             float rim=max(0.,slope.x*.52+slope.y);
             outgoingLight+=vec3(.63,.81,1.)*rim*(.135+.24*fresnel);
@@ -632,15 +649,23 @@ function carMaterial(uniforms,sport,glazing=false) {
           }
           if(streetStrength>.5 && abs(vPart.z)>.05 && tyre<.5) {
             vec3 ray=inverseTransformDirection(reflect(-viewDir,normal),viewMatrix);
-            float mip=windowPane?.135:body?mix(.93,.25,wet):roughnessFactor*7.;
+            float mip=windowPane?.11:body?mix(.72,.19,wet)+1.08*skirt:roughnessFactor*7.;
             vec3 reflected=textureLod(streetCube,ray,mip).rgb;
             // Billboards in the HDR probe can exceed display white by an order of
             // magnitude. Roll off those peaks before mixing in the pane's Fresnel.
             float strength=max(max(reflected.r,reflected.g),reflected.b);
             reflected/=1.+max(0.,strength-.16)*(windowPane?1.85:.67);
             vec3 metalTint=mix(vec3(1.),diffuseColor.rgb*.57+.43,vPart.y);
-            float intensity=body?(.18+.19*wet+.53*fresnel)*mix(.53,1.,up):
-              windowPane?.29+.38*fresnel:vPart.y*.22+.1*fresnel;
+            float intensity=windowPane?.211+.46*fresnel:vPart.y*.22+.1*fresnel;
+            if(body){
+              // Separate the neutral air/lacquer interface from the
+              // coloured metallic base. Grazing panels catch the skyline,
+              // while vertical doors retain pigment on a bright street.
+              float clear=.046+.046*wet+fresnel*(.64+.15*wet);
+              float pigment=.22*(1.-fresnel);
+              metalTint=clear+pigment*sqrt(max(diffuseColor.rgb,vec3(0.)));
+              intensity=mix(.36,1.,up)*(1.-.54*skirt);
+            }
             if(abs(vPart.z-.237)<.002) {
               // A convex wing mirror reflects the local street, including shop lettering.
               outgoingLight*=.17;
@@ -673,7 +698,7 @@ function carMaterial(uniforms,sport,glazing=false) {
             // highlights on raked glass. The inside pane carries only a subtle dye.
             if(gl_FrontFacing) {
               diffuseColor.a=clamp(tint+.23*edge+.22*wet*film.b,.24,.93);
-              outgoingLight=outgoingLight*1.61+vec3(.0008,.002,.003);
+              outgoingLight=outgoingLight*1.41+vec3(.0008,.002,.003);
               float shade=clearPane*smoothstep(1.211,1.382,vPanel.y);
               if(vPart.z< -4.5)diffuseColor.a=.105+.23*edge+.08*film.b*wet;
               diffuseColor.a+=shade*(1.-diffuseColor.a)*.61;
@@ -824,15 +849,19 @@ function lowerBody(b, spec) {
       const w = width(z), t = top(z), low = edge(z);
       const side = max(t-.14,low+.012);
       const flare = max(0,1-abs(abs(z)-axle)/.51);
+      // Two pressed swages with a shallow concave door between them.
+      // Fade the scallop into each wheel opening and the bumper returns.
+      const draw=(sport?.039:van?.014:.024)*(1-flare)*trim((L-abs(z))/.6,0,1);
+      const crease=trim(.53-.088*z,.38,.68);
       return [
         [0,t,z],[s*w*.36,t-.004,z],[s*w*.804,t-.02,z],
         [s*w*.867,t-.023,z],[s*w*.94,t-.039,z],[s*w*.97,t-.052,z],[s*w*.984,t-.073,z],
         [s*w,t-.1,z],[s*w,t-.114,z],[s*(w-.008),side,z],
-        [s*(w-.014+.012*flare),lerp(side,low,.19),z],
-        [s*(w-.025+.024*flare),lerp(side,low,.44),z],
-        [s*(w-.052+.046*flare),lerp(side,low,.74),z],
-        [s*(w-.055+.052*flare),lerp(side,low,.79),z],
-        [s*(w-.032+.029*flare),lerp(side,low,.88),z],
+        [s*(w-.014+.012*flare-draw*.73),lerp(side,low,.205),z],
+        [s*(w-.025+.024*flare-draw*.87),lerp(side,low,crease),z],
+        [s*(w-.052+.046*flare-draw),lerp(side,low,.742),z],
+        [s*(w-.055+.052*flare-draw*.41),lerp(side,low,.785),z],
+        [s*(w-.032+.029*flare+draw*.12),lerp(side,low,.88),z],
         [s*(w-.027+.016*flare),lerp(side,low,.925),z],
         [s*(w-.041+.034*flare),low,z]
       ];
@@ -886,8 +915,8 @@ function lowerBody(b, spec) {
     }
     const lip=edgeRows.map(r=>[r[14],[inset,.29,r[14][2]]]);
     b.grid(lip,black,s<0);
-    b.box(s*(W-.107),.276,(door.rear+door.front)*.5,.159,.034,door.front-door.rear,black);
-    b.box(s*(W-.094),.296,(door.rear+door.front)*.5,.055,.007,(door.front-door.rear)*.57,satin);
+    b.box(s*(W-.145),.276,(door.rear+door.front)*.5,.094,.034,door.front-door.rear,black);
+    b.box(s*(W-.127),.296,(door.rear+door.front)*.5,.049,.007,(door.front-door.rear)*.57,satin);
     b.hinged(s,()=>b.grid(lip,black,s>0));
     if(door.back!==undefined) {
       const rim=rows[zs.indexOf(door.back)].slice(2,15);
@@ -932,8 +961,10 @@ function lowerBody(b, spec) {
     for (const rear of doors.slice(0,-1)) {
       const z=rear+.17, h=top(z)-.172;
       const handle=()=>{
-        b.box(s*(width(z)-.001),h,z,.024,.031,.171,black);
-        b.box(s*(width(z)+.006),h+.005,z,.025,.021,.147,sport?paint:chrome);
+        const seat=width(z)-(sport?.014:van?.007:.01);
+        b.box(s*(seat-.004),h-.004,z,.032,.035,.177,black);
+        b.box(s*(seat+.004),h+.005,z,.033,.023,.156,sport?paint:chrome);
+        if(sport)b.box(s*(seat+.021),h+.011,z,.004,.004,.147,satin);
       };
       b.hinged(rear===door.rear?s:2*s,handle);
     }
@@ -1194,6 +1225,7 @@ function engineBay(b,{L,W,van,top}){
 function details(b,spec,panes) {
   const { type,van,sport,L,W,sill,width,top,roof } = spec;
   const hero = type==='hero', tuned = type==='tuner';
+  spec.emitters=[];
   const outlineBack=()=>[[.321,.623],[.748,.64],[.825,.768],[.298,.747]];
   // A sign of +1 is the front bumper, -1 is the rear.
   function decal(sign,x,y,z,w,h,mat,region) {
@@ -1258,6 +1290,10 @@ function details(b,spec,panes) {
       b.grid([ring(.049,.033,.026),ring(.042,.031,.04),ring(.039,.027,.043)],brushed,true);
       b.grid([ring(.039,.027,.043),ring(.034,.022,.029),ring(.018,.014,.031)],optic,true);
       b.grid([ring(.032,.022,.041),ring(.028,.019,.044)],prism,true);
+      if(i===1){
+        const start=b.pos.length/3;
+        spec.emitters[s>0?0:1]=[start,start+lensBulb.attributes.position.count-1];
+      }
       b.primitive(lensBulb,new V(x,y,L+.039),new V(.023,.014,.016),projector,rotation.identity());
       b.box(x,y+.03,L+.039,.066,.003,.008,chrome);
     }
@@ -1331,6 +1367,22 @@ function details(b,spec,panes) {
     b.line([[s*.325,.625,-L-.007],[s*.343,.565,-L-.009],
       [s*.404,.433,-L-.012],[s*.446,.407,-L-.012],[s*.637,.391,-L-.014]],.004,graphite);
     b.box(s*.156,.578,-L-.043,.074,.008,.017,plate);
+    if(sport){
+      // Fold the outer edge of each intake back into the rear quarter.
+      // The stepped lip and recessed louvres break up the wide rear face.
+      const inset=(dx,dy,d)=>[
+        [s*(.557+dx),.411+dy,-L-d],[s*(.718-dx),.416+dy,-L-d],
+        [s*(.765-dx),.449+dy,-L-d],[s*(.783-dx),.562-dy,-L-d],
+        [s*(.695+dx),.519-dy,-L-d],[s*(.557+dx),.411+dy,-L-d]
+      ];
+      b.grid([inset(0,0,.005),inset(.007,.006,.021),inset(.017,.013,.017)],graphite,s<0);
+      const holes=inset(.017,.013,.014);
+      b.grid([holes,holes.map(()=>[s*.699,.461,-L-.014])],gap,s<0);
+      for(let i=0;i<3;i++){
+        const x=.625+i*.032,y=.433+i*.029;
+        b.line([[s*x,y,-L-.019],[s*.741,y+.009,-L-.022]],.005,satin);
+      }
+    }
     // Flush bumper sonar discs and polished trim below the bumper crease.
     for(const x of [.412,.68]) {
       rotation.identity();
@@ -1368,7 +1420,12 @@ function details(b,spec,panes) {
       const x=sign*(.506+i*.113), y=sill+.084;
       const hoop = (radius,z) => Array.from({length:21},(_,k)=>
         [x+cos(k*PI/10)*radius*1.04,y+sin(k*PI/10)*radius,z-.12*sin(k*PI/10)*radius]);
-      const z = -L-.051+.027*i;
+      const z = -L-.045+.032*i;
+      // Matte pocket around each tip, then the rolled stainless rim.
+      if(sport){
+        b.grid([hoop(.084,z+.066),hoop(.075,z+.029),hoop(.063,z+.017),hoop(.052,z+.021)],carbon);
+        b.grid([hoop(.067,z+.018),hoop(.064,z+.016),hoop(.062,z+.019)],black);
+      }
       b.grid([hoop(.054,z+.114),hoop(.053,z+.008),hoop(.052,z+.002)],graphite);
       b.grid([hoop(.052,z+.002),hoop(.051,z),hoop(.048,z),hoop(.047,z+.002)],brushed);
       b.grid([hoop(.047,z+.002),hoop(.046,z+.022),hoop(.041,z+.034),hoop(0,z+.035)],gap);
@@ -1383,11 +1440,14 @@ function details(b,spec,panes) {
       return [t*w,sill+lift-.033*t*t,-L-d];
     });
     b.grid([arch(.024,.021,.467),arch(.033,.061,.441),arch(.131,.058,.394),
-      arch(.151,.05,.401),arch(.165,.025,.429)],graphite);
+      arch(.151,.05,.401),arch(.165,.025,.429)],carbon);
     b.line(arch(.157,.047,.427),.006,carbon);
-    for (const sign of [-1,1]) for(const x of [.143,.302,.395]){
-      b.line([[sign*x,sill+.012,-L-.062],[sign*x,sill+.05,-L-.077],
-        [sign*x*.97,sill+.128,-L-.063]],.011,carbon);
+    for (const sign of [-1,1]) for(const x of [.094,.236,.369]){
+      const fin=d=>[[sign*x+d,sill+.011,-L+.034],[sign*x+d,sill+.025,-L-.071],
+        [sign*x+d,sill+.077,-L-.074],[sign*x*.96+d,sill+.131,-L-.061]];
+      const left=fin(-.009),right=fin(.009);
+      b.grid([left,right],graphite);
+      for(const face of [left,right])b.grid([face,face.map(([u,v])=>[u,v,-L+.038])],black,face===left);
     }
     // Boot lip for the hero, adjustable wing with endplates for the tuner.
     const z = -L+.166;
@@ -1769,8 +1829,10 @@ export function makeCar(type='sedan',color=0x415477,fleetIndex,savedTrim) {
   lod.addLevel(near,0).addLevel(distant,34,.12);
   group.add(lod);
   const bumper=group.userData.bumper={active:false};
-  motion.set(group, {spec,uniforms,tires,skin,panes,distant,near,bumper,rotating:false,time:0,angle:NaN,lastSpeed:0,
+  const headlamps=group.userData.headlamps=[new V(),new V()];
+  motion.set(group, {spec,uniforms,tires,skin,panes,distant,near,bumper,headlamps,rotating:false,time:0,angle:NaN,lastSpeed:0,
     occupants:[],cabin,seated,steering,lastTurn:0,variant:group.id%8,wipeTime:1.25+(group.id%8)*.113,pitchRate:0,heaveRate:0,leanRate:0,travel:0,accel:0});
+  measureHeadlamps(motion.get(group));
   updateCar(group,0,0,0,false);
   registerCabin(group,motion.get(group));
   return group;

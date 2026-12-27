@@ -489,7 +489,8 @@ export class Game{
     this.hud.lane.visible=!this.cleanView&&!life.boarding;
     if(this.cleanView)this.hud.marker.visible=false;
     else this.hud.project();
-    this.city.render(this.camera,life.p,nightTime(s),wetness(s),this.quality,this.time,life.closest,this.indoor,life.cars);
+    this.city.render(this.camera,life.p,nightTime(s),wetness(s),this.quality,this.time,life.closest,this.indoor,life.cars,
+      this.ui.prefs.reducedMotion||life.boarding||this.eyeLevel&&!this.hoodView?0:dt);
   }
   frame(ms){
     if(this.quit)return;

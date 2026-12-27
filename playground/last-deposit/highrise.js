@@ -31,10 +31,10 @@ export function roofSigns(c,font){
 // Upper faces use linear tints in [0,1). Store the address in the integer
 // part of each channel, leaving the fractional tint intact. This avoids a
 // fourth attribute on every curb, tree base and shop in a sector.
-export function addressPane(c,design,level,column,flip){
+export function addressPane(c,design,level,column,flip,turn=0){
   c.r+=design.key;
   c.g+=level;
-  c.b+=column*2+Number(flip);
+  c.b+=turn*128+column*2+Number(flip);
   return c;
 }
 
@@ -105,9 +105,16 @@ export function roofPlant(b,x,z,w,l,h,d,tower,rand,grille){
   const tone=key%6,frame=steel[tone],edge=cap[tone],dark='#1c2730';
   const full=tower&&w>9&&l>9,short=Math.min(w,l);
   const lip=full?.62+skin*.44:.286+pattern*.22;
-  b.box(x,h,z,w+.14,lip,l+.14,dark,'#434b54');
   const y=h+lip;
-  if(h>=12&&short>5.1)b.box(x,y-.082,z,w+.29,.104,l+.29,frame,edge);
+  if(d.plan&&!d.drop){
+    parapet(b,w,l,h,lip,d.plan,dark,'#434b54');
+    // Keep rooftop screens inside the angled parapet.
+    const margin=d.plan.radius*(d.plan.round?.76:1.06);
+    w-=margin;l-=margin;
+  }else{
+    b.box(x,h,z,w+.14,lip,l+.14,dark,'#434b54');
+    if(h>=12&&short>5.1)b.box(x,y-.082,z,w+.29,.104,l+.29,frame,edge);
+  }
   if(full){
     const type=key%5;
     const W=w*(type===3?.81:.34+.26*skin),L=l*(type===0?.78:.32+.29*pattern);
@@ -170,4 +177,63 @@ export function roofPlant(b,x,z,w,l,h,d,tower,rand,grille){
       b.box(X,mast+1.7,Z,1.07,.069,.056,'#819399');
     }
   }
+}
+
+// A parcel keeps its ground floor and all of its doors. Above the shop
+// roofs, selected offices turn the corner with one canted face or three
+// shallow panes around a radius. The same plan closes the parapet above.
+export function parcelSeed(x,z,w,l,h){
+  return Math.imul(Math.round(x*17+w*991),73856093)^Math.imul(Math.round(z*17+l*563),19349663)^Math.round(h*113);
+}
+export function officePlan({w,l,h,use,id,concourse,s,e},key){
+  const short=Math.min(w,l);
+  if(concourse||id||use==='residential'||short<8.8||h<12.5||short>78)return null;
+  const k=key%13;
+  if(k>=(h>=34?9:h>=21?6:3))return null;
+  const round=(k===0||k===4||k===7)&&short>14.5;
+  const radius=Math.min(short*(round?.238:.193),round?6.64:4.94,1.5+h*.089);
+  const primary=s?(e?0:3):(e?1:2);
+  // Wrap two street corners, the entire floor, or just the prominent corner.
+  const cuts=[0,0,0,0];
+  cuts[primary]=radius;
+  if(k===1||k===3||k===7){
+    for(let i=0;i<4;i++)cuts[i]=radius;
+  }else if(k===2||k===4||k===6){
+    cuts[primary^3]=radius;
+  }else if(k===5||k===8){
+    cuts[primary^2]=radius*.71;
+  }
+  return {cuts,round,radius};
+}
+
+export function turnPoints(span,r,rounded){
+  if(!r)return [[span/2,0]];
+  if(!rounded)return [[span/2-r,0],[span/2,-r]];
+  const q=.8660254037844386;
+  return [[span/2-r,0],[span/2-r*.5,(q-1)*r],[span/2-(1-q)*r,-r*.5],[span/2,-r]];
+}
+
+export function roofRing(w,l,plan){
+  const points=[];
+  for(let i=0;i<4;i++){
+    const width=i%2?l:w,depth=i%2?w:l;
+    for(const [u,v] of turnPoints(width,plan.cuts[i],plan.round)){
+      const z=depth/2+v;
+      points.push(i===0?[u,z]:i===1?[z,-u]:i===2?[-u,-z]:[-z,u]);
+    }
+  }
+  return points;
+}
+
+// A closed, convex roof. Straight chords, sills and cap corners share
+// exactly the same vertices, even on one-sided asymmetric setbacks.
+export function parapet(b,w,l,y,h,plan,side,top){
+  const loop=roofRing(w,l,plan),n=loop.length;
+  const at=i=>[loop[i][0],y+h,loop[i][1]];
+  for(let i=0;i<n;i++){
+    const [x,z]=loop[i],[u,v]=loop[(i+1)%n];
+    const len=Math.hypot(x-u,z-v);
+    b.face((x+u)/2,(z+v)/2,y,len,h,(u-x)/len,(v-z)/len,side);
+  }
+  for(let i=1;i<n-1;i+=2)b.quad(at(0),at(i),at(i+1),at(Math.min(n-1,i+2)),top);
 }

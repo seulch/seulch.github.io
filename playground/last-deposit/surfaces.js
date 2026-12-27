@@ -15,7 +15,7 @@ const common=`
   uniform vec4 head,blueLight;
   uniform vec4 failedLamps[4];
   uniform int failedCount;
-  uniform vec3 haze,solarAxis;
+  uniform vec3 haze,solarAxis,solarColor;
   varying vec3 wp;
   varying vec2 coord;
   vec4 irradiance(vec2 p){
@@ -48,11 +48,12 @@ const common=`
   vec3 atmosphere(vec3 c,float d){
     // Soft blue skylight in the distance, warmer aerosol glare into the sun.
     // Rain increases extinction and recovers the longer veil on wet roads.
-    float mist=1.-exp(-((.000018+.000009*wet)*d+.00112)*d*(1.-(.714-.21*wet)*day));
+    float weather=mix(.000011,.000022,wet);
+    float mist=1.-exp(-(weather*min(268.,d)+.00074+.00032*wet)*d*(1.-(.708-.194*wet)*day));
     float forward=max(0.,dot(wp-cameraPosition,solarAxis)/max(.01,d));
     float scatter=forward*forward;
     scatter*=scatter;
-    return mix(c,haze+vec3(.54,.372,.209)*scatter*day*(1.-.74*wet),mist);
+    return mix(c,haze+solarColor*vec3(.39,.351,.29)*scatter*day*(1.-.74*wet),mist);
   }
   vec2 hash2(vec2 p){
     vec3 a=fract(vec3(p.xyx)*vec3(.1031,.11369,.13787));
@@ -117,11 +118,18 @@ const blockVS=`
 `+vertex.replace('coord=uv;',`
   coord=uv;tint=color;
   ${signalVertex}
-  lotAxis=vec2(cos(bearing*3.14159265),-sin(bearing*3.14159265));
   vec2 plate=floor(vec2(uv.x,1.-uv.y)*vec2(2048./416.,2048./208.));
   bay=apertures[int(clamp(plate.x+2.*plate.y,0.,7.))];
   suiteSeed=floor(color);
-  if(plate.x<2.&&plate.y<4.&&suiteSeed.r>0.)tint=fract(color);
+  float angle=bearing*3.14159265;
+  if(plate.x<2.&&plate.y<4.&&suiteSeed.r>0.){
+    tint=fract(color);
+    float turn=floor(suiteSeed.z/128.);
+    suiteSeed.z-=128.*turn;
+    // Exact 15, 45 and 75 degree bay normals avoid derivative shimmer.
+    angle+=max(0.,2.*turn-1.)*.261799388;
+  }
+  lotAxis=vec2(cos(angle),-sin(angle));
 `);
 const blockFS=common+skylineGLSL+`
   uniform float lodDistance;
@@ -152,8 +160,8 @@ const blockFS=common+skylineGLSL+`
     // the view through each pane changes. Original gradients keep mip levels
     // stable at the boundaries of two unrelated rooms and on long approaches.
     bool upper=px.y<832.&&px.x<832.;
-    vec2 rooms=coord,cell=vec2(0.),suite=vec2(.5);
-    float glassMask=0.,valance=0.,occupied=0.,warm=0.,coating=0.;
+    vec2 rooms=coord,cell=vec2(0.),suite=vec2(.5),moduleUV=vec2(0.);
+    float glassMask=0.,valance=0.,occupied=0.,warm=0.,coating=0.,business=0.,finishId=0.;
     vec2 ux=dFdx(coord),uy=dFdy(coord);
     if(upper){
       // Nearby pixels can be millimetres apart over kilometre-scale world
@@ -165,7 +173,7 @@ const blockFS=common+skylineGLSL+`
       vec2 grid=vec2(bay.x,4.);
       vec2 pattern=(px-page*vec2(416.,208.)-2.)*grid/vec2(412.,204.);
       vec2 address=floor(pattern);
-      vec2 f=fract(pattern);
+      vec2 f=fract(pattern);moduleUV=f;
       cell=(f-vec2(.5,bay.z))/vec2(bay.y,bay.w-bay.z)+vec2(.5,0.);
       vec2 mask=min(cell,1.-cell);
       float margin=min(mask.x,mask.y);
@@ -179,6 +187,8 @@ const blockFS=common+skylineGLSL+`
       vec2 level=hash2(vec2(building*.031,floorId+20.47));
       float style=page.x+page.y*2.;
       float privateRoom=step(5.5,style)+float(style==2.);
+      business=1.-privateRoom;
+      finishId=mod(building,7.);
       float size=mix(2.+floor(3.*level.x),1.,privateRoom);
       vec2 lease=hash2(vec2(floor((lane+level.y*size)/size)+building*.087,floorId));
       suite=hash2(vec2(lane+building*.731,floorId+building*.0123));
@@ -237,7 +247,7 @@ const blockFS=common+skylineGLSL+`
     vec3 spill=L.rgb*(.72+.43*contact)*groundFalloff;
     vec3 skyFill=(.075+.31*sky)*vec3(.56,.73,1.12);
     vec3 lighting=skyFill+spill*(1.-.953*day)+.043;
-    lighting+=day*((.48+.87*sky)*vec3(.79,.94,1.16)+lambert*(3.31-1.78*wet)*vec3(1.,.875,.695));
+    lighting+=day*((.48+.87*sky)*vec3(.79,.94,1.16)+lambert*(3.31-1.78*wet)*solarColor*vec3(1.,.875,.695));
     lighting+=headlights(wp)+emergency(wp)*.8;
     float shadowing=shadeAt(wp,N);
     float ambient=.43+.57*contact;
@@ -315,7 +325,22 @@ const blockFS=common+skylineGLSL+`
       float spec=pow(clamp(1.-abs(dot(N,V)),0.,1.),3.);
       float curtain=smoothstep(.82,.968,bay.y);
       vec3 masonry=base*(.14+.87*lighting)*variation*mix(1.,shadowing,.79);
+      // Individual stone and enamel panels meet at the window grid. The
+      // narrow joints lose contrast smoothly once they are subpixel.
       float close=1.-smoothstep(25.,86.,d);
+      float sheet=finishId==1.||finishId==4.?1.:0.;
+      float pale=finishId==0.||finishId==2.?1.:0.;
+      float ceramic=max(sheet,pale)*business;
+      if(ceramic>.5){
+        vec3 pigment=finishId==1.?vec3(.369,.209,.133):finishId==4.?vec3(.204,.141,.091):
+          finishId==0.?vec3(.457,.421,.353):vec3(.273,.302,.312);
+        float joint=min(min(moduleUV.x,1.-moduleUV.x),min(moduleUV.y,1.-moduleUV.y));
+        float seam=.54+.46*smoothstep(.001,.012,joint);
+        float mottle=clamp(.62+.89*high+.17*micro+.099*suite.x,.49,1.17);
+        vec3 panel=pigment*mottle*(.048+.67*lighting)*(.84+.16*sky)*mix(1.,shadowing,.86);
+        panel*=mix(1.,seam,.22+.78*close);
+        masonry=mix(masonry,panel,.67+.16*sheet);
+      }
       float rim=min(min(cell.x,1.-cell.x),cell.y*.76);
       float inset=.43+.57*smoothstep(.009,.107,rim);
       float thread=.8+.2*cos(151.*cell.y)*(1.-smoothstep(.001,.018,fwidth(cell.y)));
@@ -328,6 +353,16 @@ const blockFS=common+skylineGLSL+`
       room*=.095+.37*day+occupied*(.83+lamps*2.33+.86*suite.x);
       room=mix(room,blind*(.11+day*.72+1.12*occupied),valance*.84);
       room*=mix(1.22,.45,day)*mix(1.,inset,close);
+      // Interior ceiling strips move behind the fixed mullions when seen
+      // obliquely. Only unobstructed occupied office bays catch this light.
+      if(business>.5&&occupied>.17&&d<97.){
+        float ceilingY=.143+.209*suite.y+.185*V.y;
+        float fall=abs(cell.y-ceilingY);
+        float ends=abs(cell.x-.5+.086*dot(V.xz,vec2(N.z,-N.x)));
+        float strip=(1.-smoothstep(.009,.023,fall))*(1.-smoothstep(.116,.157,ends));
+        strip*=smoothstep(.55,.67,suite.x)*occupied*(1.-valance)*inset*(1.-smoothstep(52.,97.,d));
+        room+=lightColour*strip*(.84-.57*day);
+      }
       vec3 view=mix(room,base*(.21+1.64*occupied+.52*day),porch);
       // Some facades have silver low-E glass, others bronze or sea green.
       // Small changes to each pane normal break up continuous reflections.
@@ -335,7 +370,7 @@ const blockFS=common+skylineGLSL+`
         coating<.76?vec3(.62,.827,1.17):vec3(.93,.988,1.05);
       vec3 ray=reflect(-V,N);
       if(day>.005){
-        vec2 jitter=(suite-.5)*.0023+vec2(.00021,-.00055)*sin(3.14159*cell);
+        vec2 jitter=(suite-.5)*.0046+vec2(.00069,-.00173)*sin(3.14159*cell);
         float angle=(atan(ray.z,ray.x)-atan(solarAxis.z,solarAxis.x))/6.283185;
         vec2 uv=vec2(angle+.638,.501+asin(clamp(ray.y,0.,1.))/3.14159)+jitter;
         vec3 outside=textureLod(noon,uv,1.94).rgb;
@@ -343,6 +378,8 @@ const blockFS=common+skylineGLSL+`
         float viewSky=smoothstep(-.04,.464,ray.y)*(.22+.78*sky);
         float shadow=mix(.55,1.,smoothstep(.0,.15,cell.y));
         vec3 fill=mix(haze*vec3(.113,.165,.184),outside*coat,viewSky);
+        vec3 backing=finishId==3.?vec3(.44,.874,.831):
+          finishId==5.?vec3(.471,.699,.939):finishId==6.?vec3(.986,.799,.61):vec3(.839,.903,.965);
         // Opposite rooflines project onto the same virtual facade plane
         // across adjacent panes. They slide naturally with the viewing ray.
         vec3 plane=wp+ray*(34./max(.41,abs(dot(N,ray))));
@@ -356,10 +393,23 @@ const blockFS=common+skylineGLSL+`
         float band=1.-.42*row*column;
         vec3 reflected=mix(vec3(.029,.046,.067),vec3(.151,.167,.191),other.y)*band*coat;
         fill=mix(fill,reflected,.79*silhouette*(1.-smoothstep(83.,161.,d)));
-        float variation=.82+.17*suite.x+.046*staining;
-        view+=day*fill*(.38+.35*curtain+.45*spec)*variation*mix(shadow,1.,.47*curtain)*(.64+.36*inset)*(1.-.83*porch);
+        float pane=.826+.154*suite.x+.046*staining;
+        // Spandrel glass behind the floor slab is darker and more diffuse
+        // than a clear window but carries the same continuous skyline.
+        vec3 skyGlass=day*fill*mix(vec3(1.),backing,business*.77)*pane;
+        view+=skyGlass*(.43+.39*curtain+.51*spec+.17*business)*mix(shadow,1.,.47*curtain)*(.64+.36*inset)*(1.-.83*porch);
+        float spandrel=business*(1.-ceramic)*(.37+.41*curtain);
+        masonry+=skyGlass*spandrel*(.293+.258*spec);
+        float sunSpot=max(dot(ray,solarAxis)+jitter.x*.073,0.);
+        float gleam=pow(min(1.,sunSpot),785.)*shadowing*(1.-wet*.79);
+        view+=solarColor*gleam*day*(.66+1.22*business);
+        masonry+=solarColor*gleam*day*.123*spandrel;
       }
       view+=spec*vec3(.017,.039,.056)*(sky+.26);
+      // Recesses catch a sliver of ceiling light on the cill beneath an
+      // occupied room. Keep this attached to the unit across every view.
+      float spillY=max(0.,cell.y-1.);
+      masonry+=lightColour*(1.-day)*occupied*(.018+.032*lamps)*(1.-smoothstep(.0,.143,spillY))*step(1.,cell.y)*inset;
       view+=glazing(N,V,d,.58+micro*1.2)*(.24+.29*spec+.36*day)*(1.-.57*lamps*occupied)*(1.-.82*porch);
       c=mix(masonry,view,glassMask);
     }else if(px.y>1505.&&px.y<1636.&&px.x>256.&&px.x<512.){
@@ -445,10 +495,14 @@ const deckFS=common+`
     float grazing=pow(1.-clamp(abs(V.y),0.,1.),3.7);
     vec3 base=texture2D(asphalt,st).rgb*clamp(ard.r*1.42,.33,1.18);
     vec3 light=(.132+.39*L.a)*vec3(.44,.62,.94)+L.rgb*(.91-.857*day);
-    light+=day*((.79+1.54*L.a)*vec3(.76,.887,1.14)+vec3(1.,.865,.688)*solarAxis.y*(2.21-1.14*wet));
+    light+=day*((.79+1.54*L.a)*vec3(.76,.887,1.14)+vec3(1.,.88,.734)*solarColor*solarAxis.y*(2.68-1.62*wet));
     vec3 carLight=headlights(wp);
     light+=carLight*(1.-.83*day)+emergency(wp);
     float sh=shadeAt(wp,vec3(0.,1.,0.));
+    // Sun occlusion leaves diffuse skylight. It matters most when the
+    // direct light is nearly parallel to a road at dawn or sunset.
+    float skyFill=solarWeight*(.10+.28*(1.-smoothstep(.13,.56,solarAxis.y))+.09*smoothstep(19.,67.,d));
+    sh=mix(sh,1.,skyFill);
     vec2 n=grain*mix(.109,.012,poolMask)+bumps*.021;
     vec3 reflected=vec3(0.);
     float rough=.001+.016*filmRough;
@@ -509,7 +563,7 @@ const deckFS=common+`
       vec3 microN=normalize(vec3(-n.x*4.5,1.,n.y*4.5));
       float alpha=mix(.31+.22*filmRough,.055+.089*filmRough,wet);
       vec3 lights=lampSpec(lampA,V,microN,wp,alpha)+lampSpec(lampB,V,microN,wp,alpha);
-      vec3 sunGlint=vec3(1.,.886,.739)*lobe(microN,V,solarAxis,alpha);
+      vec3 sunGlint=solarColor*vec3(1.,.886,.739)*lobe(microN,V,solarAxis,alpha);
       vec3 sparkle=lights*(1.-day)*1.16+sunGlint*day*(1.82-.75*wet);
       c+=min(vec3(3.2),sparkle)*sh*(.48+.75*wet)*(1.-smoothstep(26.,58.,d));
     }

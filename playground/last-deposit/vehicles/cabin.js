@@ -10,6 +10,7 @@ const finish=(color,rough=.71,kind=.025,light=0,metal=.035)=>({
 });
 const leather=finish(0x252833,.52,.035), weave=finish(0x464749,.78,.038);
 const hide=finish(0x2b2a2e,.69,.038), charcoal=finish(0x15161b,.7), black=finish(0x090d14,.51);
+const grille=finish(0x383e45,.49,.043,0,.31),bevel=finish(0x555c62,.31,.02,0,.62);
 const stitch=finish(0x78726c), satin=finish(0x898c90,.32,.02,0,.72);
 const fabric=finish(0x363539,.85), trim=finish(0x363b45,.42,.02,0,.5);
 const glass=finish(0x17252d,.12,.238,0,.77);
@@ -202,10 +203,28 @@ export function trimCabin(b,spec) {
   b.grid([lip,...[0,.035,.21,.43,.66,.91,1].map(across)],leather);
   const seam=t=>Array.from({length:29},(_,i)=>dashPoint(i/14-1,t,.0006));
   b.line(seam(.052),.0013,stitch);b.line(seam(.065),.0011,stitch);
+  // Three acoustic panels follow the dashboard curvature. Rolled rims sit
+  // above a dark gasket and a slightly recessed perforated metal insert.
+  function speaker(u,t,w,d,oval){
+    const ring=(scale,lift)=>points(oval?20:28,a=>{
+      const curve=x=>oval?x:Math.sign(x)*abs(x)**.325;
+      return dashPoint(u+w*scale*curve(cos(a)),t+d*scale*curve(sin(a)),lift);
+    });
+    b.grid([ring(1,.002),ring(.985,.007),ring(.94,.008)],black);
+    b.grid([ring(.935,.008),ring(.91,.0085),ring(.89,.006)],bevel);
+    b.grid([ring(.89,.006),ring(.67,.006),ring(.01,.006)],grille);
+  }
+  speaker(0,.464,.182,.132,false);
   for(const side of [-1,1]){
-    const slots=Array.from({length:15},(_,i)=>dashPoint(side*(.088+i*.047),.74,.005));
-    b.line(slots,.013,black);
-    b.line(slots.map(([x,y,z])=>[x,y+.004,z-.004]),.0023,trim);
+    speaker(side*.842,.309,.074,.095,true);
+    // Recessed demister ducts with a row of blades and an inner lip.
+    const row=(t,lift)=>Array.from({length:12},(_,i)=>dashPoint(side*(.088+i*.059),t,lift));
+    b.grid([row(.711,.004),row(.793,.004)],black,side<0);
+    b.grid([row(.702,.003),row(.711,.009),row(.718,.006)],trim,side<0);
+    for(let j=1;j<13;j++){
+      const x=side*(.088+j*.05);
+      b.grid([.72,.792].map(t=>[dashPoint(x-.002,t,.007),dashPoint(x+.002,t,.007)]),charcoal);
+    }
   }
   b.box(0,y-.018,dash-.065,1.477,.023,.02,trim);
   b.line([[-.726,y-.052,dash-.067],[-.16,y-.032,dash-.078],[.725,y-.052,dash-.067]],.004,tint);
@@ -215,18 +234,29 @@ export function trimCabin(b,spec) {
   }
   function screen(x,h,z,w,d,rect){
     b.box(x,h,z,w+.015,d+.014,.027,black,.12);
-    b.grid([-1,1].map(e=>[1,-1].map(s=>[x+s*w/2,h+e*d/2,z-.015+e*d*.06])),display,true,rect);
+    const edge=(sx,sy,margin)=>[x+sx*(w*.5+margin),h+sy*(d*.5+margin),z-.016+sy*d*.06];
+    b.grid([-1,1].map(e=>[1,-1].map(s=>edge(s,e,0))),display,true,rect);
+    // A narrow, machined surround and an anti-glare lip above the glass.
+    b.line([edge(-1,-1,.003),edge(-1,1,.003),edge(1,1,.003),edge(1,-1,.003)],.0017,bevel);
+    b.box(x,h+d*.5+.006,z-.007,w+.009,.005,.028,charcoal,.065);
   }
   // Recess the cluster in a stitched eyebrow with a dark underside.
   const hood=(t,extra=0)=>Array.from({length:25},(_,i)=>{
     const a=PI*i/24;
-    return [track+(.184-.031*t)*curve(cos(a)),y+.025+(.084-.029*t)*curve(sin(a))+extra,
-      dash-.114+t*.227+.024*abs(cos(a))];
+    return [track+(.192-.029*t)*curve(cos(a)),y+.021+(.103-.045*t)*curve(sin(a))+extra,
+      dash-.121+t*.245+.028*abs(cos(a))];
   });
   b.grid([0,.11,.43,1].map(t=>hood(t)),charcoal,true);
-  b.grid([hood(0,-.009),hood(0)],leather);
+  b.grid([hood(0,-.012),hood(0)],leather,true);
+  b.grid([hood(0,-.012),hood(.019,-.014)],bevel,true);
   b.grid([0,.11,.43,1].map(t=>hood(t,-.007)),black);
-  b.line(hood(.045,.0003),.0015,stitch);
+  const piping=hood(.055,.0011);
+  b.line(piping,.001,trim);
+  for(let i=0;i<piping.length-1;i++){
+    const a=piping[i],c=piping[i+1];
+    const between=t=>a.map((v,k)=>v+(c[k]-v)*t);
+    b.line([between(.11),between(.83)],.00115,stitch);
+  }
   screen(track,y+.031,dash-.086,.319,.114,[824,7,193,87]);
   screen(-.019,y+.026,dash-.088,.254,.127,[824,113,191,127]);
   b.line([[track,wheelY,wheelZ],[track,y-.054,dash-.04]],.045,charcoal);
@@ -258,7 +288,20 @@ export function steeringMesh(b) {
   }
   ellipsoid(b,0,-.005,-.007,.076,.064,.039,leather);
   b.box(0,-.006,-.047,.037,.009,.005,satin);
-  b.box(0,.165,-.001,.008,.035,.038,finish(0x956342,.61));
+  // The centre stripe wraps over the rim without protruding into the view.
+  const tape=(w,r)=>points(14,a=>[w,.165+r*cos(a),r*sin(a)]);
+  b.grid([tape(-.0045,.0195),tape(.0045,.0195)],finish(0xbf8045,.55),true);
+  for(const s of [-1,1]){
+    const grip=(r,t)=>Array.from({length:9},(_,i)=>{
+      const a=.39+i*.04;
+      return [s*r*sin(a),r*cos(a),t];
+    });
+    b.grid([grip(.15,-.0135),grip(.155,-.0177)],trim,s<0);
+    for(const a of [.39,.71]){
+      const join=points(8,t=>[s*(.165+.0194*cos(t))*sin(a),(.165+.0194*cos(t))*cos(a),.0194*sin(t)]);
+      b.line(join,.0009,black);
+    }
+  }
   b.line(points(44,a=>[.158*cos(a),.158*sin(a),-.017]),.0013,stitch);
 }
 

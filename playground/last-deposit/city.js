@@ -1,3 +1,4 @@
+import {skyState} from './sky-state.js';
 import {renderRearView} from './vehicles/cockpit.js';
 import {makeFootfall} from './actors/footfall.js';
 import {wheelGround} from './vehicles/ground.js';
@@ -216,7 +217,6 @@ export async function createCity(renderer,scene){
   const streetLight=new T.PointLight(0xffbf85,44,14);scene.add(streetLight);
   const fog=new T.FogExp2(0x203d50,.0049);
   scene.fog=fog;scene.background=fog.color;
-  const lens=makeLens(renderer);
   const hdr=renderer.extensions.has('EXT_color_buffer_float');
   const type=hdr?T.HalfFloatType:T.UnsignedByteType;
   const banks=streetMap.water.map(poly=>{
@@ -227,7 +227,7 @@ export async function createCity(renderer,scene){
   const shadowTarget=new T.WebGLRenderTarget(1024,1024);
   shadowTarget.depthTexture=new T.DepthTexture(1024,1024,T.UnsignedIntType);
   const depthMat=new T.MeshDepthMaterial({side:T.DoubleSide});
-  const shadows=exteriorShadows(renderer,scene,depthMat);
+  const shadows=exteriorShadows(renderer,scene,depthMat,world);
   const environment=new T.WebGLCubeRenderTarget(128,{type,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter});
   const probe=new T.CubeCamera(.25,330,environment);
   const roomLight=makeRoomLight(renderer,scene,{depthMat,shadowTarget,reflection,environment,probe,refCam});
@@ -239,8 +239,9 @@ export async function createCity(renderer,scene){
   const entry=stationStairs;
   const {facade:mat,ground:deck,uniforms:u}=makeSurfaces({
     ...meadowMaps(parkMask,toTex(turf,true),toTex(trail,true),toTex(turfNormal,false)),
-    atlas,hotelAtlas:toTex(hotel,true),vergeField,edgeAtlas:makeEdgeAtlas(),solarAxis:new T.Vector3(),sunrise:toTex(sunrise,true),noon:toTex(noon,true),stairwell:new T.Vector4(entry.x,entry.z,Math.cos(entry.yaw),-Math.sin(entry.yaw)),lightField:lighting,asphalt:toTex(asphalt,true),normalField:toTex(normal,false),asphaltARD:toTex(asphaltARD,false),paverNormal:toTex(paverNormal,false),paving:toTex(paving,true)
+    solarColor:new T.Vector3(1,1,1),atlas,hotelAtlas:toTex(hotel,true),vergeField,edgeAtlas:makeEdgeAtlas(),solarAxis:new T.Vector3(),sunrise:toTex(sunrise,true),noon:toTex(noon,true),stairwell:new T.Vector4(entry.x,entry.z,Math.cos(entry.yaw),-Math.sin(entry.yaw)),lightField:lighting,asphalt:toTex(asphalt,true),normalField:toTex(normal,false),asphaltARD:toTex(asphaltARD,false),paverNormal:toTex(paverNormal,false),paving:toTex(paving,true)
   },reflection,shadows.uniforms);
+  const lens=makeLens(renderer,u);
   const movingLights=roadLighting(u),props=streetProps(world),spray=tireSpray(world,u);
   const leaves=makeFoliage(toTex(tree,true),u);
   const ground=wheelGround(surfaces);
@@ -292,13 +293,14 @@ export async function createCity(renderer,scene){
   function setInterior(inside){
     world.visible=!inside;streetLight.visible=shopLight.visible=!inside;
     if(inside){
+      sun.color.set(0xffdfbf);ambient.color.set(0xf3f8ff);rim.color.set(0x62c6ff);
       sun.position.set(-30,55,-22);scene.fog=null;ambient.intensity=.51;sun.intensity=.42;rim.intensity=.23;scene.environmentIntensity=.28;
       setVehicleEnvironment(null,0);setActorEnvironment(null,0);shadows.disable();
     }
   }
-  const skyMat=new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:{sunrise:u.sunrise,noon:u.noon,solarAxis:u.solarAxis,wet:u.wet,daylight:{value:0},fullSun:{value:0},photo:{value:toTex(skyline,true)},horizon:{value:fog.color},zenith:{value:new T.Color('#071629')}},
+  const skyMat=new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:{solarColor:u.solarColor,sunrise:u.sunrise,noon:u.noon,solarAxis:u.solarAxis,wet:u.wet,daylight:{value:0},fullSun:{value:0},photo:{value:toTex(skyline,true)},horizon:{value:fog.color},zenith:{value:new T.Color('#071629')}},
     vertexShader:'varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position.z=gl_Position.w;}',
-    fragmentShader:`varying vec3 dir;uniform vec3 horizon,zenith;uniform sampler2D photo,noon,sunrise;uniform float daylight,fullSun,wet;uniform vec3 solarAxis;void main(){
+    fragmentShader:`varying vec3 dir;uniform vec3 horizon,zenith;uniform sampler2D photo,noon,sunrise;uniform float daylight,fullSun,wet;uniform vec3 solarAxis,solarColor;void main(){
       vec3 v=normalize(dir);float a=max(v.y,0.);
       float azimuth=atan(v.z,v.x)/6.283185+.5;
       // The clouds stay fixed in azimuth. Landmarks have their own geometry.
@@ -325,8 +327,16 @@ export async function createCity(renderer,scene){
         float facing=max(0.,dot(solarAxis,v));
         float spread=pow(facing,9.);
         float core=pow(facing,420.);
-        cloud+=vec3(1.,.802,.563)*(.32*spread+2.8*core)*(1.-.83*wet);
-        day=mix(horizon,cloud,smoothstep(.0,.113,a));
+        // The solar disc subtends just over half a degree. Anti-alias
+        // the limb before the HDR highlight reaches the lens pass.
+        float angle=length(v-solarAxis);
+        float width=max(.00068,fwidth(angle));
+        float disc=1.-smoothstep(.00464-width,.00464+width,angle);
+        vec3 light=vec3(1.,.911,.744)*solarColor;
+        cloud*=mix(vec3(.79,.894,1.03),vec3(1.12,1.05,.91),spread);
+        cloud+=light*((.166*spread+1.77*core)*(1.-.87*wet)+
+            (9.4*disc+.038/(.014+angle))*pow(1.-.98*wet,3.));
+        day=mix(horizon,cloud,smoothstep(.0,.085,a));
       }
       gl_FragColor=vec4(mix(mix(mist,sky,smoothstep(-.028,.098,a)*.91+.08),day,daylight),1.);
       #include <colorspace_fragment>
@@ -336,11 +346,11 @@ export async function createCity(renderer,scene){
   const backdrop=makeSkyline(u,ridges,distantLots);world.add(backdrop);
   const rain=makeRain(lighting,u,ground);world.add(rain);
   const puddle=new T.Color('#172b39'),dawn=new T.Color('#c08772'),day=new T.Color('#9ab6cc');
-  const nightAxis=new T.Vector3(-10,22,-7).normalize();
+  const sunPath={},white=new T.Color(0xffdfbf),cool=new T.Color(0xc8deff),warmSun=new T.Color(0xffc57c);
   const high=new T.Color('#366b99'),dark=new T.Color('#061427');
-  let ticks=0,lastProbe=-100,lastTier=-1;
+  let ticks=0,lastProbe=-100,lastTier=-1,probeDay=-1,probeWet=-1;
   const probeCenter=new T.Vector3(1e4,0,1e4);
-  function render(camera,player,clock,wet,quality,time,police,indoor,cars=[]){
+  function render(camera,player,clock,wet,quality,time,police,indoor,cars=[],drivingDt=0){
     setInterior(!!indoor);
     if(indoor){
       if(room?.id==='garage'){
@@ -351,26 +361,24 @@ export async function createCity(renderer,scene){
       probeCenter.set(1e4,0,1e4);lastTier=-1;return;
     }
     scene.fog=fog;
-    const morning=clamp(Math.min((clock-4.55)/2.1,(20-clock)/2),0,1);
-    const daylight=clamp(Math.min((clock-5.65)/2.1,(19.2-clock)/2),0,1);
+    const solar=skyState(clock,wet,sunPath),morning=solar.sky,daylight=solar.day;
     sky.position.copy(camera.position);
-    fog.color.copy(puddle).lerp(dawn,morning*.78).lerp(day,daylight);
-    const angle=clamp((clock-5.55)/13.35,0,1)*Math.PI;
-    // Local east is +X and south is +Z. The warm horizon and the shadow
-    // camera follow the same daylight direction as the specular highlights.
+    fog.color.copy(puddle).lerp(dawn,morning*.72).lerp(day,solar.high);
     const axis=u.solarAxis.value;
-    axis.set(Math.cos(angle),.39+Math.sin(angle)*.819,.164+Math.sin(angle)*.612).normalize();
-    axis.lerp(nightAxis,1-morning).normalize();sun.position.copy(axis).multiplyScalar(64);
+    axis.set(solar.x,solar.y,solar.z);sun.position.copy(axis).multiplyScalar(64);
+    u.solarColor.value.set(solar.red,solar.green,solar.blue);
     skyMat.uniforms.daylight.value=morning;
-    skyMat.uniforms.fullSun.value=daylight;
+    skyMat.uniforms.fullSun.value=solar.high;
     skyMat.uniforms.zenith.value.copy(dark).lerp(high,morning);
-    fog.density=.00455+wet*.00075-daylight*.00118*(1.-.62*wet);
+    fog.density=.0041+wet*.00073-daylight*.00129*(1.-.56*wet);
     u.haze.value.copy(fog.color);
-    u.day.value=daylight+.5*(morning-daylight);u.hour.value=clock;
-    ambient.intensity=.51+morning*1.14;
-    sun.intensity=.71+daylight*(3.55-1.94*wet);
-    rim.intensity=.76+morning*.16;
-    scene.environmentIntensity=.38+daylight*.62;
+    u.day.value=.75*daylight+.25*morning;u.hour.value=clock;
+    ambient.color.copy(cool).lerp(white,.27+.12*daylight);
+    ambient.intensity=.47+morning*(.76+.416*solar.high);
+    sun.color.copy(white).lerp(warmSun,solar.warm);
+    sun.intensity=.65+solar.direct*(4.36-2.65*wet);
+    rim.intensity=.7+morning*.16;
+    scene.environmentIntensity=.36+daylight*.62;
     update(player,quality);showWires(player);tallGrass(player,quality);lightPlayer(player,daylight,time);
     rain.update(time,wet,daylight,quality,renderer.domElement.height,camera);
     movingLights(player,cars,quality);props(player,quality);spray(player,cars,wet,time,quality);
@@ -384,9 +392,11 @@ export async function createCity(renderer,scene){
     shadows.render(player,quality,axis,u.day.value,wet,airLights);
     ticks++;
     const far=(probeCenter.x-player.x)**2+(probeCenter.z-player.z)**2;
-    const probeDue=far>49||time-lastProbe>(quality===0?.6:.15)&&far>1.2;
+    const weatherChanged=Math.abs(probeDay-u.day.value)>.035||Math.abs(probeWet-wet)>.07;
+    const probeDue=far>49||weatherChanged||time-lastProbe>(quality===0?.6:.15)&&far>1.2;
     // Capture only the city. The player's car never samples a texture while it is being written.
     if(probeDue){
+      probeDay=u.day.value;probeWet=wet;
       probeCenter.set(player.x,1.5,player.z);probe.position.copy(probeCenter);lastProbe=time;
       const hide=[];
       for(const o of scene.children)if(o!==world&&o.visible&&!o.isLight){hide.push(o);o.visible=false;}
@@ -422,7 +432,7 @@ export async function createCity(renderer,scene){
     }
     renderRearView(renderer,scene,camera,player,quality,time);
     backdrop.visible=true;
-    lens(scene,camera,quality,false,daylight,airLights,wet);
+    lens(scene,camera,quality,false,daylight,airLights,wet,false,drivingDt?player.car:null,drivingDt);
     backdrop.visible=false;
   }
   // Sample the opposite frontage at the venue when the door opens. The

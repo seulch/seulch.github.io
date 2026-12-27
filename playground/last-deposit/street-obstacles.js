@@ -1,5 +1,6 @@
 // Static outdoor layout, shared by the renderer and the physical map.
 // No graphics library, DOM or mutable random state is required.
+import {hotelStiles} from './concourse.js';
 import {parkClearing} from './parkways.js';
 import {planForecourts} from './forecourts.js';
 const plans=new WeakMap();
@@ -347,7 +348,11 @@ function landmarks({places,solids},plan,box){
     for(let i=0;i<4;i++){
       const yaw=lot.yaw+i*PI/2,d=(i%2?lot.w:lot.l)/2,len=i%2?lot.l:lot.w;
       const wall={...place(lot,0,d,yaw),yaw},count=Math.round(len/7.2);
-      for(let k=0;k<count;k++)box(wall,(k/count-.5)*len,.125,.455,.28,12.42,'hotel pier');
+      for(let k=0;k<count;k++){
+        box(wall,(k/count-.5)*len,.125,.455,.28,12.42,'hotel pier');
+        const u=(k+.5)*len/count-len*.5;
+        hotelStiles(u,len/count,!i&&abs(u)<7.4,(x,z,w,d,h)=>box(wall,x,z,w,d,h,'hotel frame'));
+      }
     }
   }
 }
@@ -437,6 +442,14 @@ export function openingBlock(batch,places){
   return FIRST_BLOCK.find(([x,z])=>Math.abs(u-x)<1.26&&Math.abs(z-v)<1.26);
 }
 
+// The low stone return sits directly below the window grilles and meters.
+// Both sides of the entrance keep their own footprint, leaving the door free.
+export const villaPlinth=.18;
+export function bayHardware(center,opening,height,emit){
+  for(const n of [-1,1])emit(center+n*(opening/2+.064),.096,.05,.118,.192,height-.56,'garage jamb');
+  emit(center+opening/2+.46,.1,.052,.093,.111,height+2.5,'downpipe');
+}
+
 // Low compressors protrude 36 cm from the wall. The high meter and pipes
 // sit within that footprint. Work with sector-local lots so map data stays
 // immutable and the renderer always uses these exact mounting positions.
@@ -456,11 +469,18 @@ function wallEquipment(world,plan,box){
     }
     if(garage||home){
       const front=lot.s?0:2,mid=garage?7.26:5.6,wing=(lot.w-mid)/2;
+      const yaw=lot.yaw+front*PI/2;
+      const wall={...place(lot,0,lot.l/2,yaw),yaw};
       if(garage&&wing>5.4){
         const center=(mid+wing)/2-.094*wing,opening=wing*.57;
+        bayHardware(-center,opening,Math.min(lot.h-.35,4.22),(x,z,y,w,d,h,kind)=>
+          box(wall,x,z,w,d,y+h,kind));
         mount(front,-center-opening/2-.98,.44);
         mount(front,center+opening*.405+1.13,.41);
-      }else if(home&&wing>3.98)mount(front,-(mid+wing)/2-.644,.343,-1);
+      }else if(home&&wing>3.98){
+        for(const s of [-1,1])box(wall,s*(mid+wing)/2,villaPlinth/2,wing,villaPlinth,.645,'stone plinth');
+        mount(front,-(mid+wing)/2-.644,.343,-1);
+      }
     }
     if(!garage)for(let side=0;side<4;side++){
       const nx=[0,1,0,-1][side],nz=[1,0,-1,0][side],width=nx?lot.l:lot.w;

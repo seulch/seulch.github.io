@@ -122,6 +122,17 @@ function normals(clean,crushed,moved,p){
   crushed.attributes.normal.needsUpdate=true;
 }
 
+// The poles of the middle projector straddle its optical centre. This
+// follows the deformed lamp carrier and does no work on ordinary frames.
+export function measureHeadlamps({skin,spec,headlamps}){
+  const positions=skin.geometry.attributes.position;
+  for(let i=0;i<2;i++){
+    const [a,b]=spec.emitters[i];
+    headlamps[i].set((positions.getX(a)+positions.getX(b))*.5,
+      (positions.getY(a)+positions.getY(b))*.5,(positions.getZ(a)+positions.getZ(b))*.5);
+  }
+}
+
 export function setBodywork(state,marks){
   const {uniforms,spec,bumper}=state;
   bumper.active=marks.length>0;
@@ -139,10 +150,12 @@ export function setBodywork(state,marks){
       crushed.dispose();
     }
     state.panels=null;
+    measureHeadlamps(state);
     return;
   }
   state.panels??=[state.skin,state.panes,state.distant].map(isolate);
   for(const part of state.panels)press(part,marks,spec,bumper.missing);
+  measureHeadlamps(state);
   // Measure the repaired or crushed shell only when its vertices change.
   // Do not pull a surviving corner inward to match a narrow pole dent.
   const shell=state.panels[0].crushed,lenses=state.panels[1].crushed;

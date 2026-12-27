@@ -67,3 +67,25 @@ test('gaps between frames, the approach to a door pull and the sidewalk by the p
   assert.equal(walk(p,end.x-p.x,end.z-p.z,.32),false);
   assert.ok(map.dist(p,end)<.0001);
 });
+
+test('both brass door pulls sit above solid hotel stiles, leaving the gaps between frames open',()=>{
+  const hotel=map.concourse.find(q=>q.concourse==='podium');
+  const bay=hotel.w/Math.round(hotel.w/7.2);
+  const point=(u,d)=>at(hotel,u,hotel.l/2+d);
+  for(const side of [-1,1]){
+    const u=side*bay/6;
+    const p=point(u,1.25),end=point(u,0);
+    assert.ok(walk(p,end.x-p.x,end.z-p.z,.32));
+    close(localZ(hotel,p)-hotel.l/2,.185+.32);
+    const gap=point(side*bay/3,.136);
+    assert.ok(!footHit(gap.x,gap.z,.02));
+    for(const type of ['hero','van']){
+      const c={...point(u,4.25),type,yaw:hotel.yaw,speed:-3};
+      assert.ok(fits(c));
+      let event;
+      for(let k=0;k<48&&!event;k++)({event}=travel(c,1/60,0));
+      assert.ok(event?.material==='hotel frame'||event?.material==='hotel pier');
+      assert.ok(localZ(hotel,c)-hotel.l/2-dimensions(type).L-.074>=.184);
+    }
+  }
+});

@@ -77,23 +77,24 @@ export function expression(model){
 }
 
 export function updateExpression(r,data,time,dt,turn=0,recoil=0){
-  const f=r.face,id=f.seed,act=data.performance;
+  const f=r.face,id=f.seed,act=data.performance,live=r.presence;
   const moving=min(1,(r.speed||0)/6.5),still=1-moving;
   const hurt=max(data.flinch||0,recoil),aim=r.aim||0,down=r.pose==='down';
   const phase=time+id*33;
   // Eyes lead a glance, then settle on a point until the next saccade.
   const beat=Math.floor(phase*.76+.21*sin(phase*.62));
   const shift=sin(beat*8.561+1.33*id),vertical=cos(beat*17.299+id*5.62);
-  const focus=act?.focus??((data.attention||0)*.74+(data.glance||0)+turn*.94);
+  const focus=act?.focus??live?.gaze??((data.attention||0)*.74+(data.glance||0)+turn*.94);
   const gaze=clamp(focus*.0032+shift*(.00042+.00072*still)*(1-aim),.00385);
-  const height=clamp((act?.tilt||0)*.0037+vertical*.00038+.00018*sin(phase*2.4)-hurt*.0014,.002);
+  const height=clamp((act?.tilt??live?.tilt??0)*.0037+vertical*.00038+.00018*sin(phase*2.4)-hurt*.0014,.002);
   const blend=dt?1-exp(-dt*37):1;
   f.dx+=(gaze-f.dx)*blend;f.dy+=(height-f.dy)*blend;
   const squeeze=min(1,.21*moving+.44*aim+.82*hurt+(act?.tension||0)*.42);
-  const shut=down?1:max(blinkAt(time,id),min(1,hurt*1.15),act?.blink||0);
-  const brow=clamp((act?.brow||0)-.28*aim-.14*moving+hurt*.61+.061*sin(phase*.91),1);
+  const shut=down?1:max(blinkAt(time,id),min(1,hurt*1.15),act?.blink||0,live?.blink||0);
+  const thought=live?.17*live.gaze-.18*live.cuff-.09*live.effort:0;
+  const brow=clamp((act?.brow??thought)-.28*aim-.14*moving+hurt*.61+.061*sin(phase*.91),1);
   f.eyelids.set(f.dx,f.dy,shut,squeeze);
-  const breath=moving*(.103+.081*sin(phase*6.5));
+  const breath=live?(.045*moving+live.effort*(.13+.043*live.breath))*(1.-aim):moving*(.103+.081*sin(phase*6.5));
   const jaw=down?0:min(1,(act?.open??breath)+hurt*.17);
   f.jaw.set(jaw,act?.round||0,act?.teeth||0,brow);
 }

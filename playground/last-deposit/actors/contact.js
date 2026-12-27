@@ -51,6 +51,10 @@ export function makeContacts(scene,footfall,terrain) {
   mesh.renderOrder=-1;
   scene.add(mesh);
   const actors=[];
+  let interior=false;
+  function surface(x,z,u,v){
+    if(terrain&&!interior)return terrain.height(x,z,.104,u,v,.053);
+  }
   let n=0;
   function stamp(p,y,u,v,width,length,amount) {
     if(amount<.015||n>=capacity)return;
@@ -76,6 +80,7 @@ export function makeContacts(scene,footfall,terrain) {
     return handle;
   }
   function update(indoor,dt=0,wet=0,tier=0) {
+    interior=indoor;
     n=0;
     footfall?.begin(dt,wet,tier,indoor);
     for(const actor of actors) {
@@ -151,5 +156,5 @@ export function makeContacts(scene,footfall,terrain) {
       a.needsUpdate=true;
     }
   }
-  return {register,update,mesh};
+  return {register,update,mesh,surface};
 }

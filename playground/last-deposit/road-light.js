@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {dippedLight} from './beam-field.js';
 
 // Three additional light pairs are enough for traffic immediately around the player.
 // Strength drops at the edge of the radius. No per-car mesh, light pass, or shadow map.
@@ -34,6 +35,7 @@ export const carUniforms=()=>({
 });
 
 export const beams=`
+  ${dippedLight}
   uniform vec4 traffic[3],lightPower,lamps[4];
   uniform int carCount;
   // Two dipped headlights, with a low cut-off at eye level and a small
@@ -60,7 +62,12 @@ export const beams=`
     return vec3(2.11,2.48,2.95)*beam*min(1.,power)+vec3(1.44,.012,.008)*back*power*(crossRoad>0.?bulbs.z:bulbs.w);
   }
   vec3 headlights(vec3 p){
-    vec3 c=directLamps(p,head,lightPower.x,lamps[0]);
+    vec3 c;
+    if(beamPower.w>.001&&dot(p.xz-head.xy,head.zw)>0.){
+      float reach=lowBeams(p,1.);
+      c=vec3(2.59,3.06,3.68)*reach;
+      if(beamPower.w<.999)c=mix(directLamps(p,head,lightPower.x,lamps[0]),c,beamPower.w);
+    }else c=directLamps(p,head,lightPower.x,lamps[0]);
     if(p.y<1.6)for(int i=0;i<3;i++){
       if(i==carCount)break;
       c+=directLamps(p,traffic[i],lightPower[i+1],lamps[i+1])*.8;

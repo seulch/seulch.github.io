@@ -121,15 +121,19 @@ function dashboard(view,car) {
   for(const left of [true,false]){
     const x=left?82:318,y=76,t=left?min(speed/180,1):tach;
     const sweep=4.71,zero=2.355,a=zero+t*sweep;
-    arc(x,y,57,zero,zero+sweep,7,'#243943');
-    arc(x,y,58,zero,a,3.4,left?blue:tint);
-    for(let i=0;i<=36;i++){
-      const angle=zero+sweep*i/36;
-      arc(x,y,i%4?51:49,angle,angle+.012,i%4?1:3,i<29?ink:tint);
+    const accent=left?blue:tint,n=left?9:8;
+    arc(x,y,62,0,2*Math.PI,1.5,'#394b58');
+    arc(x,y,58,zero,zero+sweep,6,'#1c2e3b');
+    if(!left)arc(x,y,58,zero+sweep*.79,zero+sweep,5,'#ce4936');
+    arc(x,y,58,zero,a,3.4,accent);
+    for(let i=0;i<=n*4;i++){
+      const angle=zero+sweep*i/(n*4),major=i%4===0;
+      arc(x,y,major?49:51,angle,angle+.014,major?5:1.5,ink);
+      if(major)text(String(left?i*5:i/4),x+38*cos(angle),y+38*sin(angle),10,ink);
     }
-    g.strokeStyle=left?blue:tint;g.lineWidth=2.7;
-    g.beginPath();g.moveTo(x+17*cos(a),y+17*sin(a));g.lineTo(x+51*cos(a),y+51*sin(a));g.stroke();
-    text(left?gear:String(Math.round(tach*8)),x,van?y-16:y,22,ink);
+    g.strokeStyle=accent;g.lineWidth=2.7;
+    g.beginPath();g.moveTo(x+19*cos(a),y+19*sin(a));g.lineTo(x+55*cos(a),y+55*sin(a));g.stroke();
+    text(left?gear:String(Math.round(tach*8)),x,y,21,ink);
     text(left?'SPEED':'RPM  ×1000',x,y+42,10,gray);
   }
   // The higher van column would otherwise mask the lower speed readout.

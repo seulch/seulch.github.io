@@ -7,6 +7,7 @@ import { dressActor } from './actors/garments.js';
 import {followHair} from './actors/portrait.js';
 import {captureFall,animateFall} from './actors/fall-pose.js';
 import {impactMotion} from './actors/impact-pose.js';
+import {updatePresence} from './actors/presence.js';
 import {streetShape,streetPigment,streetPortrait} from './actors/pedestrians.js';
 import {wearStreet,streetActivity} from './actors/streetwear.js';
 import {carryUmbrella} from './actors/umbrella.js';
@@ -553,6 +554,7 @@ export function makeActor(role = 'player', variant = 0) {
   const rig = {role, model, scale:h, width:person.scale.x, body, bones, sides, y:bones.Pelvis.position.y, z:bones.Pelvis.position.z,
     face:expression(model),cycle:(v*.381966)%1, style:(v*.75487767)%1,
     time:v*1.711+(role==='mina'?4.61:role==='tae'?7.42:0), speed:0, pose:null};
+  rig.playable=role==='player'||role==='mina'||role==='tae';
   group.userData.weapon = 'pistol';
   group.userData.footstrike=0;
   rigs.set(group,rig);
@@ -567,13 +569,24 @@ export function seatedFace(group,time,angle,hit){
   const r=rigs.get(group);if(!r)return;
   const dt=Math.max(0,Math.min(.082,time-(r.seatTime??time)));
   const shock=hit?hit.severity*Math.max(0,1-hit.age*3.8):0;
-  updateExpression(r,group.userData,time,dt,angle,shock);
+  let focus=angle;
+  if(r.playable&&(!hit||hit.age>.87)){
+    // Keep the wheel grip and belt constraints untouched. Passengers glance
+    // towards the driver. Joon checks the mirrors during a quieter stretch.
+    const driver=r.role==='player';
+    const glance=THREE.MathUtils.smoothstep(sin(time*(driver?.72:.56)+r.face.seed*6),.74,.99);
+    const look=glance*(driver?-.121:.243)*(1-Math.min(1,abs(angle)*2.6));
+    r.bones.Neck.rotation.set(-.02+.017*sin(time*1.82+r.face.seed)+look*.045,look,-look*.115);
+    focus+=look*2.4;
+  }
+  updateExpression(r,group.userData,time,dt,focus,shock);
   r.seatTime=time;
 }
 
 export function trackFootContacts(contacts,group) {
-  const {sides,bones}=rigs.get(group);
-  return contacts.register(group,sides,bones);
+  const r=rigs.get(group);
+  if(r.playable)r.surface=contacts.surface;
+  return contacts.register(group,r.sides,r.bones);
 }
 
 export function animateActor(group, dt, speed, pose = 'walk') {
@@ -605,6 +618,7 @@ export function animateActor(group, dt, speed, pose = 'walk') {
     r.hitTime=hit.age;
   }else if(r.hitTime!=null)r.beforeImpact=r.hitTime=null;
   r.time+=step;
+  updatePresence(r,group.userData,step,target,group.rotation.y,impact);
   updateExpression(r,group.userData,r.time,step,0,impact?.blink);
   if(r.model==='mina')followHair(r.face.hairTravel,r,step,group.userData.lowDetail);
   if(r.fall){
@@ -617,6 +631,7 @@ export function animateActor(group, dt, speed, pose = 'walk') {
     r.bones.Pelvis.position.lerp(r.beforeImpact.hips,1-impact.blend);
     for(let i=0;i<joints.length;i++)joints[i].quaternion.slerp(r.beforeImpact.start[i],1-impact.blend);
   }
+  if(r.presence?.cuff>.003)checkCuff(r);
   if(r.aim>.008&&pose!=='sit'&&pose!=='down') {
     // Keep the normal arm swing as the other end of the draw/holster blend.
     for(const s of r.sides) {
@@ -643,6 +658,10 @@ export function animateActor(group, dt, speed, pose = 'walk') {
     }
   } else if(r.item)r.item.visible=false;
   characterDetail(r,group.userData.lowDetail||(step===0&&r.role==='civilian'&&!r.details),surfaceGrain,rainFilm);
+  if(r.details&&r.presence&&r.aim<.01){
+    const grip=r.details.mesh.morphTargetInfluences;
+    grip[0]=max(grip[0],.135+.044*sin(1.17*r.time)+.184*r.presence.cuff);
+  }
   if(r.role==='player')dressActor(r,group.userData.lowDetail,surfaceGrain,garmentStyle);
   if(look)streetActivity(r,group.userData,step,reachHand);
   if(r.role==='civilian'&&(group.userData.umbrella||r.rainGear))
@@ -667,6 +686,7 @@ export function boardActor(group,dt,t,side,handle) {
   if(!r)return;
   const progress=clamp(t,0,1),d=side<0?-1:1;
   r.time+=clamp(dt||0,0,.1);
+  r.presence=null;
   r.pose='board';r.speed=r.aim=r.pitch=r.crouch=r.bend=r.intent=0;
   r.resetFeet=true;
   group.userData.fallen=false;
@@ -789,6 +809,24 @@ function reachHand(side,x,y,z,pitch=-1.36,rotation=null) {
   if(rotation)palmQ.premultiply(rotation);
   hand.quaternion.copy(lowerQ).invert().multiply(palmQ);
   hand.scale.y = .94;
+}
+
+const cuffTurn=new THREE.Quaternion();
+function checkCuff(r){
+  const p=r.presence;
+  for(const side of r.sides){
+    const {arm,elbow,hand,sign:d,armRest}=side;
+    const up=THREE.MathUtils.smoothstep(p.cuff,d>0?0:.22,d>0?.87:1);
+    if(!up)continue;
+    armRest[0].copy(arm.quaternion);armRest[1].copy(elbow.quaternion);armRest[2].copy(hand.quaternion);
+    const tap=.013*sin(17*(p.idle-4.79));
+    cuffTurn.setFromEuler(order.set(0,d>0?-1.26:1.13,d>0?.31:-.16,'YXZ'));
+    if(d>0)reachHand(side,.062,-.071,.288,-1.56,cuffTurn);
+    else reachHand(side,.003+tap,-.047,.328+tap*.42,-1.57,cuffTurn);
+    arm.quaternion.slerp(armRest[0],1-up);
+    elbow.quaternion.slerp(armRest[1],1-up);
+    hand.quaternion.slerp(armRest[2],1-up);
+  }
 }
 
 const chestInverse=new THREE.Quaternion(),aimQ=new THREE.Quaternion();

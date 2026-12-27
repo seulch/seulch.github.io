@@ -1,11 +1,15 @@
 import * as T from 'three';
+import {dippedLight} from './beam-field.js';
+import {shadeStandard,visibilityGLSL} from './street-shadows.js';
 import {places,rng} from './map.js';
 import * as streetMap from './map.js';
 import {streetPlan,poseLoose,coexDoorFrames,freightPiers} from './street-obstacles.js';
 
 // All the printed surfaces, from street blades to the wraparound media wall,
 // share one small atlas. Keep a margin around each cell for mip filtering.
-const W = 2048, H = 1024;
+const W = 2048, H = 1216;
+const fender=[0,1024,58,192],dockLip=[60,1024,432,192],ribbing=[494,1024,460,192];
+const shutterSlats=[956,1024,780,192],dockLabel=[1738,1024,310,192];
 const white = [2030, 305, 8, 8];
 const delivery=[1984,202,62,32],bikePlate=[1984,236,62,32],sortLabel=[1984,271,62,30],contact=[0,0,W,H];
 const subway = [1136, 0, 512, 128], pylon = [1648, 0, 200, 288], parking = [1848, 0, 200, 200];
@@ -140,6 +144,69 @@ function paintAtlas() {
   paint(logistics,'#2c444f',()=>{
     text('전시장   ·   HALL B',98,23,19,'#e5faff',180);
   });
+  // Reuse one strip of the civic atlas for all service bays. Dirt follows
+  // joints and drainage, with scuffs concentrated at bumper height.
+  const wear=rng(39812);
+  function bolt(x,y){
+    disk(x,y,4,'#141a1d');disk(x,y-1,3,'#a6a99d');disk(x,y,1.7,'#414648');
+  }
+  function grime(w,h,n){
+    for(let j=0;j<n;j++){
+      const x=wear()*w,y=h*(1-wear()**1.62);
+      fill(wear()<.74?'#231b1852':'#ead7bc42',x,y,.45+wear()*2.4,.5+wear()**4*7);
+    }
+  }
+  paint(fender,'#222725',(w,h)=>{
+    for(let j=-1;j<7;j++){
+      const y=j*37;
+      c.fillStyle='#edac33';c.beginPath();c.moveTo(1,y);c.lineTo(w,y+26);
+      c.lineTo(w,y+45);c.lineTo(1,y+19);c.fill();
+    }
+    for(const x of [4,46]){
+      fill('#141a1b',x,0,8,h);fill('#8b795f',x,0,1.7,h);
+    }
+    for(const y of [15,94,175])bolt(29,y);
+    grime(w,h,490);
+  });
+  paint(dockLip,'#626661',(w,h)=>{
+    for(let y=0;y<h;y+=36){
+      fill('#464c4d',0,y,w,2);fill('#adb0a4',0,y+2,w,1.5);
+    }
+    fill('#d1a743',0,22,w,15);fill('#433d32',0,37,w,4);
+    for(const x of [4,w/2,w-5]){
+      fill('#21272b',x-2,0,4,h);fill('#c6c8b6',x+2,0,1.5,h);
+      for(const y of [12,168])for(const d of [-1,1])bolt(x+d*14,y);
+    }
+    const g=c.createLinearGradient(0,58,0,h);
+    g.addColorStop(0,'#12212c00');g.addColorStop(1,'#16100dba');fill(g,0,0,w,h);
+    for(let i=0;i<61;i++)fill('#52322221',wear()*w,39,3*wear(),85*wear());
+    grime(w,h,2500);
+  });
+  paint(ribbing,'#677883',(w,h)=>{
+    for(let x=0;x<w;x+=23){
+      fill('#a7b3b9',x,0,2,h);fill('#394852',x+3,0,4,h);fill('#495863',x+7,0,2,h);
+    }
+    fill('#1b2b36',0,4,w,3);fill('#96a4ae',0,7,w,1);
+    for(let j=0;j<4;j++)bolt(12+115*j,16);
+    grime(w,h,581);
+  });
+  paint(shutterSlats,'#71808a',(w,h)=>{
+    const gradient=c.createLinearGradient(0,0,0,24);
+    ['#212930','#8e9ca1','#6e7e8a','#5e6c76','#253342'].forEach((a,i)=>gradient.addColorStop(i/4,a));
+    for(let i=0;i<8;i++){c.save();c.translate(0,i*24);fill(gradient,0,0,w,24);c.restore();}
+    for(const x of [8,w-28]){
+      fill('#374049',x,0,19,h);fill('#b1b7b4',x+17,0,2,h);
+      bolt(x+9,30);bolt(x+9,h-30);
+    }
+    grime(w,h,2038);
+  });
+  paint(dockLabel,'#e6e4d8',(w,h)=>{
+    fill('#943325',4,4,w-8,71);text('주차금지',w*.5,41,49,'#fff9de');
+    text('화물차 출입구',w*.5,115,37,'#242929');
+    text('KEEP  CLEAR',w*.5,162,24,'#343d45');
+    for(const x of [12,w-12])for(const y of [15,h-15])bolt(x,y);
+    grime(w,h,260);
+  });
   const texture=new T.CanvasTexture(canvas);
   texture.colorSpace=T.SRGBColorSpace;texture.anisotropy=4;
   function panorama(){
@@ -273,15 +340,18 @@ function lampMaterial(day){
 
 // The structural steel has a brushed finish. Stainless highlights track the
 // camera while translucent sign faces retain their own backlighting.
-function civicMaterial({day,lightField,solarAxis}){
+function civicMaterial(environment){
+  const {day,lightField,solarAxis,solarColor}=environment;
   const mat=new T.MeshBasicMaterial({map:paintAtlas(),vertexColors:true,side:T.DoubleSide});
   mat.onBeforeCompile=shader=>{
-    Object.assign(shader.uniforms,{day,lightField,solarAxis});
+    Object.assign(shader.uniforms,{day,lightField,solarAxis,solarColor});
+    for(const key of ['nearDepth','farDepth','nearVP','farVP','lampA','lampB','occluders','solarWeight','staticSun',
+      'beamDepth','beamPower','beamVP','beamDirection'])shader.uniforms[key]=environment[key];
     shader.vertexShader='varying vec3 civicWorld;\n'+shader.vertexShader.replace('#include <worldpos_vertex>',
       '#include <worldpos_vertex>\n civicWorld=(modelMatrix*vec4(position,1.)).xyz;');
-    shader.fragmentShader='uniform float day;uniform vec3 solarAxis;uniform sampler2D lightField;varying vec3 civicWorld;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+    shader.fragmentShader=visibilityGLSL+dippedLight+'uniform float day;uniform vec3 solarAxis,solarColor;uniform sampler2D lightField;varying vec3 civicWorld;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
       #include <color_fragment>
-      vec2 atlasPixel=vec2(vMapUv.x,1.-vMapUv.y)*vec2(2048.,1024.);
+      vec2 atlasPixel=vec2(vMapUv.x,1.-vMapUv.y)*vec2(${W}.,${H}.);
       vec3 p=civicWorld;
       vec3 viewDir=normalize(cameraPosition-p);
       vec3 n=normalize(cross(dFdx(p),dFdy(p)));
@@ -295,7 +365,8 @@ function civicMaterial({day,lightField,solarAxis}){
       float grain=fract((coord.x+coord.z)*coord.y);
       bool metal=atlasPixel.x>2025.&&atlasPixel.y>302.&&atlasPixel.y<321.;
       bool screen=atlasPixel.x<1136.&&atlasPixel.y<336.;
-      bool windowPane=atlasPixel.x<820.&&atlasPixel.y>772.;
+      bool serviceWall=atlasPixel.y>=1024.;
+      bool windowPane=atlasPixel.x<820.&&atlasPixel.y>772.&&!serviceWall;
       float wash=.68+.32*smoothstep(-.6,1.2,p.y);
       if(metal){
         vec3 r=reflect(-viewDir,n);
@@ -316,10 +387,15 @@ function civicMaterial({day,lightField,solarAxis}){
       }
       vec2 lookup=(p.xz+vec2(2260.,1760.))/vec2(4860.,3330.);
       vec4 sky=texture2D(lightField,vec2(lookup.x,1.-lookup.y));
-      float selfLight=(screen||windowPane)?.89:smoothstep(.44,.84,brightness);
+      float selfLight=serviceWall?0.:(screen||windowPane)?.89:smoothstep(.44,.84,brightness);
       vec3 bounce=.25*vec3(.6,.81,1.3)+sky.rgb*sky.rgb*.86;
-      vec3 sunlit=vec3(.62,.77,.95)*(.53+sky.a)+vec3(1.,.86,.68)*max(0.,dot(n,solarAxis))*1.15;
-      diffuseColor.rgb*=mix(mix(bounce,sunlit,day),vec3(1.-.31*day),selfLight);
+      float visibility=shadeAt(p,n);
+      vec3 sunlit=vec3(.62,.77,.95)*(.53+sky.a)+solarColor*max(0.,dot(n,solarAxis))*1.15*visibility;
+      diffuseColor.rgb*=mix(mix(bounce*(.58+.42*visibility),sunlit,day),vec3(1.-.31*day),selfLight);
+      if(beamPower.w>.001&&p.y<2.8&&selfLight<.8){
+        float shine=lowBeams(p,1.)*beamPower.w*(.053+.947*max(0.,dot(n,-beamDirection)));
+        diffuseColor.rgb+=base*vec3(1.73,2.08,2.48)*shine;
+      }
     `);
   };
   return mat;
@@ -554,7 +630,18 @@ function plazaScreen(b,lights){
 // All the shutters and roof details share the existing street material.
 function freightHall(b,lights){
   const blue='#1e3445',shell='#4a5c6b';
-  freightPiers((x,z,w,d,y,h)=>b.box(x,z,w,d,y,h,'#566777',metal));
+  // The rubber guards wrap each exposed face inside its physical footprint.
+  freightPiers((x,z,w,d,y,h)=>{
+    const s=Math.sign(z+79),front=z+s*d*.5;
+    b.box(x,z,w,d,y,h,'#566777',metal);
+    b.wall(x,front+s*.002,s*w,0,y,1.29,'#dac7a6',fender);
+    for(const sign of [-1,1]){
+      b.wall(x+sign*(w*.5+.002),z+s*.111,0,-.204*sign,y,1.29,'#efe3ce',fender);
+      b.wall(x+sign*(w*.5+.003),z+s*.111,0,-.204*sign,1.354,.033,'#222420');
+    }
+    b.wall(x,front+s*.003,s*w,0,1.354,.033,'#34393c');
+    b.wall(x,front+s*.003,s*w,0,1.39,.042,'#909189');
+  });
   b.box(0,-79,166,118,.025,23.84,shell,'#354858','#354856');
   b.box(0,-79,166.8,118.8,23.8,.62,steel,metal,'#172533');
   b.box(0,-79,166.8,118.8,8.2,.56,'#192a38',dark);
@@ -564,6 +651,17 @@ function freightHall(b,lights){
     const z=-79+s*59.024;
     for(let k=-11;k<=11;k++){
       const x=k*7.2;
+      const bay=s>0&&Math.abs(k)<=5;
+      if(!bay){
+        const tint=['#beb9ad','#d9dbdf','#b8c3ce'][(k+11)%3];
+        for(let j=0;j<2;j++){
+          const u=x+s*(j-.5)*3.59;
+          b.wall(u,z,3.59*s,0,.033,1.06,tint,dockLip);
+          b.wall(u,z,3.59*s,0,1.093,1.62,tint,ribbing);
+          if(Math.abs(k)<=8)b.wall(u,z,3.59*s,0,2.713,5.48,tint,ribbing);
+        }
+        if(k%3===0)b.wall(x+s*2.61,z+s*.017,.56*s,0,1.48,.35,'#e0ded1',dockLabel);
+      }
       b.wall(x,z,7.08*s,0,9,10.68,k%3?'#1f3545':'#243b4a');
       b.wall(x,z+s*.036,7.04*s,0,15.22,3.97,k%4?'#325367':'#587278');
       b.wall(x,z+s*.061,6.86*s,0,17.25,.063,'#a5c8c3');
@@ -637,6 +735,10 @@ function freightHall(b,lights){
   for(let i=-5;i<=5;i++){
     const x=i*7.2;
     b.wall(x,-19.924,5.95,0,.05,5.91,'#f0eee1',cargo);
+    for(let j=0;j<3;j++)b.wall(x,-19.919,5.59,0,.15+j*.852,.852,'#b5bcc3',shutterSlats);
+    b.wall(x,-19.917,5.61,0,.059,.101,'#161b1e');
+    b.wall(x,-19.916,5.59,0,.161,.025,'#929486');
+    if(i%2===0)b.wall(x+1.98,-19.912,.72,0,1.5,.446,'#deddd6',dockLabel);
     b.box(x,-19.62,6.05,.77,5.9,.42,dark,metal);
     for(const s of [-1,1]){
       b.box(x+s*3.08,-19.77,.22,.54,.07,6.3,'#27333b',metal);
@@ -1087,6 +1189,7 @@ export async function dressStreets(world,environment){
   }
   const geometry=[];
   const painted=new T.MeshStandardMaterial({map:material.map,vertexColors:true,side:T.DoubleSide,roughness:.42,metalness:.22});
+  painted.onBeforeCompile=shadeStandard;
   const ambientOcclusion=new T.ShaderMaterial({
     transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
     vertexShader:`varying vec2 d;

@@ -4,6 +4,7 @@
 // of the stride (heel strike, full support and toe-off).
 import { Vector3, Quaternion, Euler, MathUtils } from 'three';
 import {braceBody} from './impact-pose.js';
+import {supportShoe,settleTorso,relaxHands} from './presence.js';
 import {streetPosture} from './pedestrians.js';
 
 const {max,min,sin,cos,abs,exp,hypot,sqrt,atan2,PI}=Math;
@@ -45,6 +46,12 @@ function locate(leg,r,x,z,yaw) {
 }
 function grounded(leg,r,roll,angle,height) {
   const {floor}=leg;
+  leg.ground=0;
+  if(r.surface&&r.deck!=null){
+    leg.shoeY=null;
+    supportShoe(leg,r,angle,height,roll);
+    if(leg.shoeY!=null){height=leg.shoeY;roll=leg.shoeRoll;angle=leg.shoePitch;}
+  }
   const dx=leg.x-r.x,dz=leg.z-r.zWorld;
   const yaw=wrap(leg.yaw-r.yaw);
   floor.set((r.cosYaw*dx-r.sinYaw*dz)/r.width+sin(yaw)*roll,height,
@@ -147,6 +154,7 @@ function placeFoot(leg,phase,r,weight,jog,stance,reach,crouch,air,landing) {
   const desiredYaw=r.yaw+r.heading;
   const straight=weight*(.77+.19*jog);
   const planted=support&&!r.airborne;
+  const oldX=leg.x,oldZ=leg.z,oldYaw=leg.yaw;
   if(planted&&leg.support===false&&r.striking){
     r.strike=true;r.strikeSide=leg.sign;
   }
@@ -171,6 +179,14 @@ function placeFoot(leg,phase,r,weight,jog,stance,reach,crouch,air,landing) {
     } else {
       leg.releaseX=leg.releaseZ=leg.releaseYaw=0;
     }
+  }
+  if(r.playable&&!r.resetFeet&&!r.airborne){
+    // On a quick change of direction the inferred stride can reverse
+    // halfway through a swing. Continue from the actual ankle position.
+    const dx=leg.x-oldX,dz=leg.z-oldZ;
+    const limit=r.frame*(4.2+1.19*r.speed),d=hypot(dx,dz);
+    if(d>limit){leg.x=oldX+dx*limit/d;leg.z=oldZ+dz*limit/d;}
+    leg.yaw=oldYaw+clamp(wrap(leg.yaw-oldYaw),-10*r.frame,10*r.frame);
   }
   leg.support=planted;
   leg.lift=max(0,height-ankle.y+raise*(1-air)+(lead?.244:.077)*air);
@@ -215,11 +231,13 @@ function facing(group,r,step,target,amount) {
     r.reverse=false;
   }
   const oldHeading=r.heading||0;
+  r.frame=step;
   const desired=lerp(oldHeading,turn*amount,step?1-exp(-step*17):1);
   // Sliding past a bumper can reverse the measured lateral velocity in
   // one tick. Keep the hips turning through the intervening angles.
-  r.heading=step&&(r.role==='mina'||r.role==='tae')?
-    oldHeading+clamp(desired-oldHeading,-4.8*step,4.8*step):desired;
+  const turnLimit=step*(r.role==='player'?8.8:4.8);
+  r.heading=step&&r.playable?
+    oldHeading+clamp(desired-oldHeading,-turnLimit,turnLimit):desired;
   const dyaw=yaw-(r.lastYaw??yaw);
   r.lastYaw=yaw;
   const turnRate=step?clamp(atan2(sin(dyaw),cos(dyaw))/step,-3.3,3.3):0;
@@ -270,6 +288,10 @@ export function moveBody(group,r,step,target,pose,impact) {
   const crouch=r.crouch,k=r.aim;
   facing(group,r,step,target,amount);
   if(r.resetFeet)r.pivot=null;
+  const previousDeck=r.deck;
+  r.deck=r.surface&&!airborne&&!impact&&!seated?group.position.y:null;
+  if(r.deck!=null&&previousDeck!=null&&!r.resetFeet&&r.hipY!=null)
+    r.hipY+=(previousDeck-r.deck)/r.scale;
   const stop=!airborne&&target<.055;
   if(stop&&!r.stationary&&!r.resetFeet) {
     // A collision can end a run mid-stride. Keep the supporting toe on
@@ -309,7 +331,8 @@ export function moveBody(group,r,step,target,pose,impact) {
   const height=r.y-.014+lerp(bob,.003*breath,still)-.243*crouch-dip-.046*air;
   const sy=sin(r.heading),cy=cos(r.heading);
   const hipYaw=-(.111+.048*jog)*lead;
-  hips.position.set(sway*cy,r.y,r.z-sway*sy-.091*crouch);
+  const easeWeight=r.presence?.weight||0;
+  hips.position.set(sway*cy+.048*easeWeight,r.y,r.z-sway*sy-.091*crouch-.012*abs(easeWeight));
   hips.rotation.set(.029*jog,r.heading+hipYaw+twist*.74,-.052*weightShift-lean-.023*r.transfer,'YXZ');
   const h1=placeFoot(r.sides[0],r.cycle,r,amount,jog,stance,reach,crouch,air,landing);
   const h2=placeFoot(r.sides[1],(r.cycle+.5)%1,r,amount,jog,stance,reach,crouch,air,landing);
@@ -322,7 +345,9 @@ export function moveBody(group,r,step,target,pose,impact) {
     }
   }
   const limit=min(h1,h2),soft=.047;
-  const desired=min(height,limit)-max(0,soft-abs(height-limit))**2/(4*soft);
+  const floor=(r.sides[0].ground+r.sides[1].ground)*.5;
+  const raised=height+floor-.008*abs(easeWeight)+.004*(r.presence?.breath||0);
+  const desired=min(raised,limit)-max(0,soft-abs(raised-limit))**2/(4*soft);
   const restore=r.resetFeet||r.hipY===undefined;
   r.hipY=restore?desired:min(limit,lerp(r.hipY,desired,damp(47)));
   hips.position.y=r.hipY;
@@ -337,11 +362,11 @@ export function moveBody(group,r,step,target,pose,impact) {
   chest.rotation.set(-.031+.012*breath-.66*r.pitch,.159*armWave-.57*counter-k*hipYaw-.36*twist,
     -.023*weightShift,'YXZ');
   const glance=smoothstep(sin(.74*time+.38*sin(1.52*time)),.33,.93);
-  const glanceYaw=(1-k)*(still*(.045*sin(time*.75)+.22*glance*cos(time*.37))+.088*r.turn)-.10*twist;
+  const glanceYaw=(1-k)*((r.presence?.24:1)*still*(.045*sin(time*.75)+.22*glance*cos(time*.37))+.088*r.turn)-.10*twist;
   neck.rotation.set(-.62*bow+.007*breath,-.069*armWave+glanceYaw*.31-.21*(r.heading-counter),lean*.52);
   head.rotation.set(.016+.013*sin(time*1.56)-.29*bow,-.036*armWave+glanceYaw*.69-.20*(r.heading-counter),
     .013*sin(time*1.33)+.02*weightShift+lean*.4);
-  if((r.role==='mina'||r.role==='tae')&&!seated){
+  if((r.role==='mina'||r.role==='tae')&&!seated&&!r.presence){
     // Eyes find the subject first. The neck follows, then the shoulders.
     const target=(controls.attention||0)*(1-k);
     r.focus=lerp(r.focus||0,target,damp(9));
@@ -392,6 +417,7 @@ export function moveBody(group,r,step,target,pose,impact) {
       bendKnee(leg,hips);
     }
   }
+  if(r.presence){settleTorso(r,step);relaxHands(r);}
   if(look&&!seated&&!impact)streetPosture(r,look,controls);
   if(impact){
     braceBody(r,impact);

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {beamUniforms,dippedLight,dippedProjectors} from './beam-field.js';
 
 // The same pair of depth maps follows the two overhead lights at night and
 // resolves fine and distant sunlight in the morning. Depth comparisons are
@@ -7,7 +8,7 @@ export const visibilityGLSL=`
   uniform highp sampler2DShadow nearDepth,farDepth;
   uniform mat4 nearVP,farVP;
   uniform vec4 lampA,lampB;
-  uniform float occluders,solarWeight;
+  uniform float occluders,solarWeight,staticSun;
   // Return both the fraction in shadow and the usable area of the projection.
   vec2 blockers(highp sampler2DShadow tex,mat4 vp,vec3 world,float radius){
     vec4 q=vp*vec4(world,1.);
@@ -31,10 +32,18 @@ export const visibilityGLSL=`
   float shadeAt(vec3 p,vec3 n){
     if(occluders<.001)return 1.;
     if(solarWeight>.0){
-      vec2 close=blockers(nearDepth,nearVP,p+n*.057+vec3(0.,.025,0.),.00092);
+      if(staticSun>.5){
+        vec2 wide=blockers(farDepth,farVP,p+n*.127+vec3(0.,.054,0.),.00155);
+        return 1.-wide.x*wide.y*solarWeight;
+      }
+      // The wider footprint at distance softens the long shadows of the
+      // towers without adding texture reads or blurring tire contact.
+      vec3 ray=cameraPosition-p;
+      float distant=smoothstep(81.,3025.,dot(ray,ray));
+      vec2 close=blockers(nearDepth,nearVP,p+n*.057+vec3(0.,.025,0.),.00092+.0012*distant);
       float occ=close.x;
       if(close.y<.999){
-        vec2 wide=blockers(farDepth,farVP,p+n*.237+vec3(0.,.085,0.),.00079);
+        vec2 wide=blockers(farDepth,farVP,p+n*.237+vec3(0.,.085,0.),.00079+.00081*distant);
         occ=mix(wide.x*wide.y,occ,close.y);
       }
       return 1.-occ*solarWeight*occluders;
@@ -57,7 +66,7 @@ function depthBuffer(){
   const rt=new T.WebGLRenderTarget(size,size,{depthTexture:depth,depthBuffer:true,stencilBuffer:false});
   return rt;
 }
-const shadowUniforms={
+const shadowUniforms={...beamUniforms,staticSun:{value:0},
   nearDepth:{value:null},farDepth:{value:null},nearVP:{value:new T.Matrix4()},farVP:{value:new T.Matrix4()},
   lampA:{value:new T.Vector4()},lampB:{value:new T.Vector4()},occluders:{value:0},solarWeight:{value:0}
 };
@@ -66,20 +75,32 @@ const shadowUniforms={
 // Only direct light is affected. Reflected signs, sky light and headlamps remain.
 export function shadeStandard(shader){
   Object.assign(shader.uniforms,shadowUniforms);
-  shader.fragmentShader=visibilityGLSL+shader.fragmentShader.replace('#include <lights_fragment_end>',`
+  shader.fragmentShader=visibilityGLSL+dippedLight+shader.fragmentShader.replace('#include <lights_fragment_end>',`
     #include <lights_fragment_end>
     vec3 streetNormal=normalize(normal*mat3(viewMatrix));
     vec3 streetPoint=cameraPosition-vViewPosition*mat3(viewMatrix);
     float cover=shadeAt(streetPoint,streetNormal);
     reflectedLight.directDiffuse*=cover;
     reflectedLight.directSpecular*=cover;
+    if(beamPower.w>.001&&streetPoint.y<3.){
+      float direct=lowBeams(streetPoint,1.);
+      float facing=max(.0,dot(streetNormal,-beamDirection));
+      vec3 incident=vec3(1.53,1.84,2.32)*direct*beamPower.w;
+      reflectedLight.directDiffuse+=diffuseColor.rgb*incident*(.046+.954*facing);
+      // Head-on, coated paint and reflectors return a small achromatic
+      // highlight even on a very dark rear panel.
+      vec3 viewToEye=normalize(cameraPosition-streetPoint);
+      float back=pow(max(0.,dot(viewToEye,-beamDirection)),19.);
+      reflectedLight.directSpecular+=incident*facing*(.009+.082*back);
+    }
     #ifdef USE_CLEARCOAT
       clearcoatSpecularDirect*=cover;
     #endif
   `);
 }
-export function exteriorShadows(renderer,scene,depthMat){
+export function exteriorShadows(renderer,scene,depthMat,world){
   const u=shadowUniforms;
+  const project=dippedProjectors(renderer,scene,depthMat,depthBuffer);
   const near=depthBuffer(),far=depthBuffer();
   renderer.initRenderTarget(near);renderer.initRenderTarget(far);
   u.nearDepth.value=near.depthTexture;u.farDepth.value=far.depthTexture;
@@ -115,10 +136,38 @@ export function exteriorShadows(renderer,scene,depthMat){
     sun.translateY(snap.y-Math.round(snap.y/step)*step);
     draw(target,sun,vp);
   }
-  function disable(){u.occluders.value=0;lastX=1e5;previousDay=false;}
+  function disable(){
+    u.beamPower.value.set(0,0,0,0);u.occluders.value=u.staticSun.value=0;
+    lastX=1e5;previousDay=false;
+  }
+  // Moving vehicles and pedestrians keep their live contact patches. Only
+  // the fixed architecture and trees may cast into this reusable sun map.
+  function mobile(p,axis,day,wet){
+    if(day<=.29){disable();return;}
+    u.beamPower.value.set(0,0,0,0);
+    const stale=!u.staticSun.value||Math.abs(p.x-lastX)+Math.abs(p.z-lastZ)>9||
+      lastSun.distanceToSquared(axis)>.000032;
+    u.staticSun.value=u.occluders.value=1;
+    u.solarWeight.value=(.736-.28*wet)*T.MathUtils.smoothstep(day,.29,.74);
+    previousDay=false;
+    if(!stale)return;
+    if(far.width===1){
+      far.setSize(768,768);
+      renderer.initRenderTarget(far);
+    }
+    const save=renderer.getRenderTarget(),override=scene.overrideMaterial;
+    const hidden=[];
+    for(const o of scene.children)if(o!==world&&o.visible&&!o.isLight){hidden.push(o);o.visible=false;}
+    world.traverseVisible(enable);
+    solar(p,axis,132,far,u.farVP);
+    for(const o of hidden)o.visible=true;
+    scene.overrideMaterial=override;renderer.setRenderTarget(save);
+    lastX=p.x;lastZ=p.z;lastSun.copy(axis);
+  }
   function render(p,quality,axis,day,wet,lights){
     u.lampA.value.copy(lights[0]);u.lampB.value.copy(lights[1]);
-    if(!quality){disable();return;}
+    if(!quality)return mobile(p,axis,day,wet);
+    u.staticSun.value=0;
     if(near.width===1){
       for(const target of [near,far]){
         target.setSize(1024,1024);
@@ -141,6 +190,7 @@ export function exteriorShadows(renderer,scene,depthMat){
       if(lights[0].w)overhead(lights[0],near,u.nearVP);
       if(lights[1].w)overhead(lights[1],far,u.farVP);
     }
+    project(p.car,quality,day);
     previousDay=dayPass;scene.overrideMaterial=override;renderer.setRenderTarget(save);
   }
   return {render,disable,uniforms:u};
