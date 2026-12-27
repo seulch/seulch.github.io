@@ -75,3 +75,47 @@ test('both the active and mission vehicle round-trip without breaking legacy che
     }
   }
 });
+
+test('a severe centered vehicle hit loads both front rails while a pole stays local',()=>{
+  for(const type of types){
+    const {W,L}=dimensions(type);
+    const broad=vehicle(type,.9),narrow=vehicle(type,.9),corner=vehicle(type,.9);
+    strike(broad,0,L,14.6,0,'vehicle');
+    strike(narrow,0,L,14.6,0,'streetlamp');
+    strike(corner,.8*W,L,14.6,0,'vehicle');
+    const dent=broad.damage[0];
+    assert.ok(dent.depth>.30&&dent.depth<.35);
+    assert.ok(dent.span>1.1&&narrow.damage[0].span<.6);
+    const [left,right,...tail]=lights(broad);
+    assert.ok(left<.05&&right<.05);
+    assert.deepEqual(tail,[1,1]);
+    assert.deepEqual(lights(narrow),[1,1,1,1]);
+    assert.deepEqual(lights(corner),[0,1,1,1]);
+    for(const car of [broad,narrow,corner])assert.ok(validDamage(car));
+  }
+});
+
+test('a shallow scrape cannot restore a failed lamp or shrink the prior glass fracture',()=>{
+  const car=vehicle(),{L}=dimensions(car.type);
+  strike(car,0,L,15,0,'vehicle');
+  const pressure=car.damage[0].depth;
+  assert.deepEqual(lights(car),[0,0,1,1]);
+  strike(car,.24,L,1.9,14,'rail');
+  assert.equal(car.damage.length,1);
+  const d=car.damage[0];
+  assert.ok(d.depth*(1-.33*d.slide)>=pressure-1e-8);
+  assert.equal(d.x,0);
+  assert.deepEqual(lights(car),[0,0,1,1]);
+  assert.ok(validDamage(car));
+});
+
+test('low-speed and sliding contacts remain milder than a direct hard impact',()=>{
+  const a=vehicle(),b=vehicle(),c=vehicle(),{L}=dimensions('hero');
+  strike(a,0,-L,7,0,'vehicle');strike(b,0,-L,14,20,'vehicle');strike(c,0,-L,14,0,'vehicle');
+  assert.ok(a.damage[0].depth<.07);
+  assert.ok(b.damage[0].depth<c.damage[0].depth*.72);
+  assert.equal(b.damage[0].slide,1);
+  assert.deepEqual(lights(a),[1,1,1,1]);
+  assert.ok(lights(c)[2]<.1&&lights(c)[3]<.1);
+  assert.ok(validDamage(c));
+});

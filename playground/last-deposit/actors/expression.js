@@ -1,0 +1,204 @@
+import * as T from 'three';
+import {blinkAt} from './speech.js';
+
+// Centre of lip seam (x,y), half-width, height of iris on each original
+// mesh. The projection is in metres in the unposed skeleton's space.
+const mouths={
+  joon:[.0036,1.5722,.0271,.0041],mina:[.0031,1.5677,.0257,.0053],
+  tae:[.0009,1.5679,.0265,.0039],patrol:[.0016,1.552,.025,.0048],
+  elder:[.002,1.564,.03,.004],student:[.002,1.578,.025,.0041]
+};
+const {abs,sin,cos,min,max,exp}=Math;
+const clamp=(value,range)=>min(range,max(-range,value));
+
+// Cut only triangles crossing the original lip seam. Give the upper and
+// lower lips independent skinned edges and join them with a recessed mouth.
+// No extra draw call, no changes to the mesh outside the lower face.
+export function articulate(geo,model){
+  const attributes=Object.entries(geo.attributes),{position}=geo.attributes;
+  const [mx,my,radius]=mouths[model],count=position.count;
+  const edges=new Float32Array(count);
+  if(!['joon','mina','tae'].includes(model)){
+    geo.setAttribute('lipEdge',new T.BufferAttribute(edges,1));return;
+  }
+  const faces=geo.index.array,indices=[],cuts=[],sides=new Map();
+  const signed=i=>position.getY(i)-my+.00129*((position.getX(i)-mx)/radius)**2;
+  function split(a,b){
+    const id=min(a,b)*count+max(a,b);
+    let index=sides.get(id);if(index!==undefined)return index;
+    const t=signed(a)/(signed(a)-signed(b));
+    index=count+cuts.length*6;
+    cuts.push([a,b,t]);sides.set(id,index);return index;
+  }
+  const tri=(a,b,c)=>indices.push(a,b,c);
+  for(let i=0;i<faces.length;i+=3){
+    const a=faces[i],b=faces[i+1],c=faces[i+2];
+    if(position.getZ(a)<.034||abs(position.getY(a)-my)>.043||abs(position.getX(a)-mx)>.063){
+      tri(a,b,c);continue;
+    }
+    const u=signed(a)>=0,v=signed(b)>=0,w=signed(c)>=0;
+    if(u===v&&v===w){tri(a,b,c);continue;}
+    const [single,left,right,top]=u===v?[c,a,b,w]:v===w?[a,b,c,u]:[b,c,a,v];
+    const l=split(single,left),r=split(single,right),side=top?0:1;
+    tri(single,l+side,r+side);
+    tri(l+1-side,left,right);tri(l+1-side,right,r+1-side);
+    // The inside band curves inward just behind the wet lip margin.
+    const j=top?l:r,k=top?r:l;
+    for(let a=2;a<5;a++){
+      tri(j+a,j+a+1,k+a);tri(k+a,j+a+1,k+a+1);
+    }
+  }
+  for(const [key,src] of attributes){
+    const n=src.itemSize,array=new src.array.constructor((count+cuts.length*6)*n);
+    if(src.isInterleavedBufferAttribute){
+      for(let i=0;i<count;i++)for(let j=0;j<n;j++)array[i*n+j]=src.array[i*src.data.stride+src.offset+j];
+    }else array.set(src.array);
+    const integer=!(array instanceof Float32Array);
+    for(const [k,[a,b,t]] of cuts.entries()){
+      for(let j=0;j<n;j++){
+        const q=array[n*a+j],v=array[n*b+j];
+        const value=key==='skinIndex'||key==='skinWeight'?(t<.5?q:v):q+(v-q)*t;
+        for(let r=0;r<6;r++)array[(count+6*k+r)*n+j]=integer?Math.round(value):value;
+      }
+    }
+    geo.setAttribute(key,new T.BufferAttribute(array,n,src.normalized));
+  }
+  const band=new Float32Array(count+6*cuts.length);
+  for(let i=0;i<cuts.length;i++)band.set([1,-1,2,3,4,5],count+i*6);
+  geo.setAttribute('lipEdge',new T.BufferAttribute(band,1));
+  geo.setIndex(indices);
+}
+
+let next=0;
+export function expression(model){
+  const seed=(++next*.61803398875)%1;
+  return {seed,eyelids:new T.Vector4(),jaw:new T.Vector4(),mouth:new T.Vector4(...mouths[model]),
+    blink:0,dx:0,dy:0,expression:0,open:0,round:0,teeth:0,mood:0,look:0,dip:0};
+}
+
+export function updateExpression(r,data,time,dt,turn=0,recoil=0){
+  const f=r.face,id=f.seed,act=data.performance;
+  const moving=min(1,(r.speed||0)/6.5),still=1-moving;
+  const hurt=max(data.flinch||0,recoil),aim=r.aim||0,down=r.pose==='down';
+  const phase=time+id*33;
+  // Eyes lead a glance, then settle on a point until the next saccade.
+  const beat=Math.floor(phase*.76+.21*sin(phase*.62));
+  const shift=sin(beat*8.561+1.33*id),vertical=cos(beat*17.299+id*5.62);
+  const focus=act?.focus??((data.attention||0)*.74+(data.glance||0)+turn*.94);
+  const gaze=clamp(focus*.0032+shift*(.00042+.00072*still)*(1-aim),.00385);
+  const height=clamp((act?.tilt||0)*.0037+vertical*.00038+.00018*sin(phase*2.4)-hurt*.0014,.002);
+  const blend=dt?1-exp(-dt*37):1;
+  f.dx+=(gaze-f.dx)*blend;f.dy+=(height-f.dy)*blend;
+  const squeeze=min(1,.21*moving+.44*aim+.82*hurt+(act?.tension||0)*.42);
+  const shut=down?1:max(blinkAt(time,id),min(1,hurt*1.15),act?.blink||0);
+  const brow=clamp((act?.brow||0)-.28*aim-.14*moving+hurt*.61+.061*sin(phase*.91),1);
+  f.eyelids.set(f.dx,f.dy,shut,squeeze);
+  const breath=moving*(.103+.081*sin(phase*6.5));
+  const jaw=down?0:min(1,(act?.open??breath)+hurt*.17);
+  f.jaw.set(jaw,act?.round||0,act?.teeth||0,brow);
+}
+
+export const faceVertex=`
+  uniform vec4 jaw,mouth,portrait;
+  attribute float lipEdge;
+  varying vec2 oral;
+  void flexFace(inout vec3 p){
+    oral=vec2(0.);
+    if(p.y<1.455||p.z<.008)return;
+    float front=smoothstep(.013,.073,p.z);
+    vec2 uv=p.xy-mouth.xy;
+    float x=uv.x/mouth.z,edge=max(0.,1.-x*x);
+    float seam=uv.y+.00129*x*x;
+    float lower=1.-step(0.,seam);
+    if(abs(lipEdge)>.5)lower=lipEdge<0.?1.:0.;
+    if(lipEdge>1.5){
+      lower=clamp((lipEdge-2.)/3.,0.,1.);
+      oral=vec2(1.,lower);
+    }
+    float jawWeight=front*smoothstep(1.445,1.525,p.y)*(1.-smoothstep(.002,.024,uv.y));
+    float jawDrop=jaw.x*jawWeight;
+    float zone=1.-smoothstep(.002,.024,abs(seam));
+    float opening=mix(1.-smoothstep(.012,.066,abs(uv.x)),edge,zone);
+    float press=zone*edge*front;
+    p.y+=jawDrop*opening*(.00136*zone-.011*lower);
+    p.z-=jawDrop*opening*lower*(.0014+.0016*(1.-zone));
+    p.z+=press*(.0023*jaw.y+.0011*jaw.x);
+    p.x-=uv.x*jaw.y*zone*.179*front*(1.-smoothstep(.02,.058,abs(uv.x)));
+    if(lipEdge==3.||lipEdge==4.)p.z-=.0041*jaw.x*edge;
+    // Inner brow rises from the orbital ridge while the outer tail follows.
+    vec2 brow=vec2((abs(p.x)-portrait.w)/.033,(p.y-portrait.z-.022)/.018);
+    float tension=exp(-dot(brow,brow)*1.56)*front;
+    p.y+=.0045*jaw.w*tension;
+    p.x-=sign(p.x)*.00158*abs(jaw.w)*tension;
+  }
+`;
+
+export const faceFragment=`
+  uniform vec4 jaw,mouth,eyelids;
+  varying vec2 oral;
+  vec3 pigment(vec2 uv){return texture2D(portraitMap,(uv+portrait.xy)/vec2(3.,2.)).rgb;}
+  vec3 portraitFront(vec3 p,vec2 uv,out float eye,out float spec,out float wetLip){
+    float px=max(.0001,fwidth(p.y));
+    float detail=1.-smoothstep(.00145,.0048,px);
+    vec3 skin=pigment(uv);
+    eye=0.;spec=0.;wetLip=0.;
+    if(p.z<.025||detail<.005)return skin;
+    float dx=abs(p.x-pupilCenter)-portrait.w;
+    float dy=p.y-portrait.z;
+    if(abs(dx)<.025&&abs(dy)<.017){
+      float u=dx/.0165;
+      float sweep=.00084*u-.0011*u*u;
+      float arc=max(0.,1.-u*u);
+      float upper=sweep+mouth.w*arc;
+      float lower=sweep-.00574*arc;
+      float aperture=lower+(upper-lower)*(1.-eyelids.z)*(1.-.34*eyelids.w);
+      float orbital=1.-smoothstep(.97,1.24,abs(u));
+      float narrow=1.-smoothstep(.003,.011,abs(dy));
+      float wet=1.-smoothstep(.00004,.00089+px*.18,abs(dy-lower));
+      float lid=1.-smoothstep(.00013,.00124+px*.18,abs(dy-aperture));
+      float cornea=smoothstep(lower-.0005,lower+.00055,dy)*(1.-smoothstep(aperture-.0008,aperture+.00045,dy))*orbital;
+      float over=smoothstep(aperture-.0017,aperture+.0005,dy);
+      float part=clamp((upper-aperture)/.0034,0.,1.);
+      vec2 start=uv+vec2(0.,(.0104+.19*dy-dy)/.312);
+      vec3 fold=pigment(start);
+      float weight=orbital*part*detail*(1.-smoothstep(.006,.011,dy))*over;
+      // Sample the skin above the eyelid, leaving the eyelashes on the
+      // moving edge. The iris cannot remain visible through a full blink.
+      skin=mix(skin,fold*(.83+9.*(dy-aperture)),weight);
+      skin*=1.-weight*(.71*lid+.138*(1.-smoothstep(.00016,.00083,abs(dy-aperture-.0054))));
+      vec2 local=vec2(dx*sign(p.x-pupilCenter),dy);
+      vec2 iris=local-eyelids.xy;
+      float gaze=1.-smoothstep(.0053,.0118,length(local));
+      vec3 moved=pigment(uv-eyelids.xy*(gaze/.312));
+      eye=cornea*detail*(1.-eyelids.z);
+      float irisRing=length(iris*vec2(1.,1.025));
+      float limbal=1.-smoothstep(.00002,.00062,abs(irisRing-.0057));
+      moved*=1.-.18*limbal;
+      moved+=vec3(.019,.009,.004)*smoothstep(.0021,.0043,irisRing)*(1.-smoothstep(.0041,.0056,irisRing));
+      skin=mix(skin,moved,eye);
+      float spark=length(iris-vec2(-.00155,.00162));
+      float soft=length(iris-vec2(.002,.0007));
+      spec=eye*(.44*(1.-smoothstep(.00031,.00081+.22*px,spark))+
+        .14*(1.-smoothstep(.00023,.00063+.15*px,soft)))+.059*wet*arc*detail*narrow;
+    }
+    float x=(p.x-mouth.x)/mouth.z;
+    if(abs(x)<1.16&&abs(p.y-mouth.y)<.016){
+      float height=p.y-mouth.y+.00129*x*x;
+      float lip=1.-smoothstep(.63,1.06,length(vec2(x,height/.0092)));
+      wetLip=lip*detail;
+      skin*=vec3(1.,1.-.048*lip,1.-.021*lip);
+      if(oral.x>.5){
+        float band=oral.y;
+        float inside=1.-smoothstep(.52,1.,abs(x));
+        float teeth=(1.-smoothstep(.204,.34,band))*smoothstep(-.05,.087,band)*jaw.z*inside;
+        float gaps=abs(fract(3.58*x+.012)-.5);
+        float bevel=1.-.29*smoothstep(.4,.5,gaps);
+        vec3 enamel=vec3(.59,.49,.418)*bevel*(.72+.24*band);
+        skin=mix(vec3(.029,.0056,.005)+vec3(.055,.009,.008)*smoothstep(.62,.89,band),
+          enamel,teeth*smoothstep(.12,.46,jaw.x));
+        wetLip=0.;
+      }
+    }
+    return skin;
+  }
+`;

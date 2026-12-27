@@ -48,6 +48,37 @@ vec2 ldfKink(vec2 p){
     +ldfNoise(b+step(f.yx,f.xy))*abs(f.x-f.y)-.5;
 }
 
+// Sharp broken ridges over the broader, geometry-driven door intrusion.
+// The narrow abraded highlights follow the same stamped steel as the dent.
+void applyPanelCrease(vec3 p,vec4 hit,vec2 halfSize,float drag,float flake,
+                      inout vec3 dye,inout vec2 slope,inout float scuff){
+  if(abs(hit.x)<halfSize.x-.002||hit.z<.18||abs(p.x-hit.x)>.15)return;
+  float u=p.z-hit.y;
+  float w=1.-smoothstep(.22,1.,abs(u)/hit.w);
+  float t=smoothstep(.18,.85,hit.z)*w*(1.-.46*drag);
+  if(t<.007||p.y<.234||p.y>.858)return;
+  vec2 q=vec2(u,p.y-.525);
+  vec2 curl=ldfKink(q*vec2(6.2,7.7)+hit.xy);
+  float rise=.097*u-.022*sin(7.*u+sign(hit.x));
+  float dent=q.y-rise+.044*curl.x;
+  float lower=q.y+.152+.086*u+.039*curl.y;
+  float rake=q.y-.12-.14*abs(u+.24)+.017*curl.x;
+  float slit=min(abs(dent),min(abs(lower),abs(rake)));
+  float bend=(1.-smoothstep(.012,.121,abs(dent)))-
+             .57*(1.-smoothstep(.0,.086,abs(lower)));
+  float edge=1.-smoothstep(.001,.019,slit);
+  float cut=(1.-smoothstep(.0008,.0061,abs(slit+.002*flake)))*
+             smoothstep(-.19,.39,flake+.88*curl.y);
+  float fold=sign(dent)*(1.-smoothstep(.0,.097,abs(dent)))+
+             .54*sign(lower)*(1.-smoothstep(.0,.079,abs(lower)))+
+             .44*sign(rake)*(1.-smoothstep(.0,.078,abs(rake)));
+  t*=smoothstep(.234,.317,p.y)*(1.-smoothstep(.723,.858,p.y));
+  dye*=1.-t*(.23*bend+.20*edge+.092*curl.y);
+  dye=mix(dye,vec3(.32,.32,.30),t*cut*.75);
+  slope+=t*vec2(.091*curl.x,.32*fold+.053*curl.y);
+  scuff=max(scuff,t*(.31*edge+.35*cut+.062));
+}
+
 // A laminated pane holds together. Radial cracks follow broken, kinked
 // trajectories. Cross-cracks meet at shared joints on the rays, but many
 // sectors have missing links and only a few longer branches reach the edge.
@@ -125,17 +156,17 @@ void applyFracture(vec3 p,vec4 part,vec4 hit,vec2 halfSize,inout vec3 light,inou
     float atEnd=smoothstep(halfSize.y-.83,halfSize.y-.24,abs(hit.y));
     if(side){
       if(hit.x*p.x<.15||atEnd>.89)return;
-      stress=smoothstep(.32,.91,hit.z)*(1.-atEnd);
+      stress=smoothstep(.36,.85,hit.z)*(1.-atEnd);
       // A low pressure point near the beltline. Keep it clear of the thick
       // A/C pillars where a side strike can project outside a tapered window.
       float z=clamp(hit.y*.91,van?-2.10:-1.12,van?1.51:.61);
       float y=van?1.13+.38*rnd.y:1.002+.117*rnd.y;
       delta=vec2(p.z-z,p.y-y);
       tempered=true;
-      extent=.14+.345*stress;
+      extent=.12+.388*stress;
     }else{
       if(atEnd<.10||(front?hit.y<0.:hit.y>0.))return;
-      stress=atEnd*smoothstep(front?.42:.35,.98,hit.z);
+      stress=atEnd*smoothstep(front?.445:.39,.965,hit.z);
       // Use the actual rake of each screen as the vertical coordinate. The
       // van's nearly vertical backlight needs a separate, height-based basis.
       float across=clamp(hit.x*.67+.11*(rnd.x-.5),-.58,.58);
@@ -143,7 +174,7 @@ void applyFracture(vec3 p,vec4 part,vec4 hit,vec2 halfSize,inout vec3 light,inou
                    :(van?p.y-.945:(p.z+(halfSize.x>.94?1.842:1.757))*1.105);
       delta=vec2(p.x-across,v-(.136+.236*rnd.y));
       tempered=!front;
-      extent=.158+(.372+.19*rnd.x)*stress;
+      extent=.155+(.437+.204*rnd.x)*stress;
     }
     if(stress<.006)return;
   }
@@ -155,13 +186,16 @@ void applyFracture(vec3 p,vec4 part,vec4 hit,vec2 halfSize,inout vec3 light,inou
   if(r>1.||px>.052)return;
   float fade=smoothstep(0.,.19,stress)*(1.-smoothstep(.018,.052,px));
   float edge=1.-smoothstep(.68,1.,r);
-  float width=lens?.00086:.00124+.00053*stress;
+  float width=lens?.00096:.00128+.00069*stress;
   float spokes=lens?9.:(tempered?12.:16.);
   float line=ldfStar(delta/extent,seed,spokes,width/extent,px/extent);
-  float grit=lens?.106:(tempered?.49:.148);
+  float grit=lens?.118:(tempered?.44:.148);
   // A granular break grows in patches between stress lines, not a round stamp.
   float cluster=r;
-  if(tempered&&r<.64)cluster+=.18*ldfKink(delta*(6.4/extent)+seed).x+.10*delta.y/extent;
+  if(tempered&&r<.67){
+    vec2 wedge=ldfKink(delta*(5.9/extent)+seed);
+    cluster+=.266*wedge.x+.163*delta.y/extent+.12*abs(delta.x/extent);
+  }
   float core=1.-smoothstep(grit*.4,grit,cluster);
   float chips=0., sheen=0.;
   if(core>0.){

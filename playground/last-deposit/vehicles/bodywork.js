@@ -39,14 +39,16 @@ function press({clean,crushed,moved},marks,{W,L,axle,van}){
   for(const d of marks){
     const side=abs(d.x)===W,dir=sign(side?d.x:d.z);
     const reach=side?.38:van?.74:1.13;
-    const depth=d.depth*(side?.54:1),width=d.span*(side?1.14:1.13);
+    const depth=d.depth*(side?.63:1),width=d.span*(side?1.19:1.13);
+    const buckling=smooth((d.depth-.078)/.26)*(1-.65*d.slide);
+    const plateau=.14+.22*buckling*smooth((d.span-.63)/.56);
     for(let i=0;i<src.length;i+=3){
       const x=src[i],y=src[i+1],z=src[i+2];
       const inward=side?W-x*dir:L-z*dir;
       if(inward>reach||y>1.26)continue;
       const u=side?z-d.z:x-d.x;
       if(abs(u)>=width)continue;
-      const patch=1-smooth((abs(u)/width-.14)/.86);
+      const patch=1-smooth((abs(u)/width-plateau)/(1-plateau));
       const sheet=1-smooth((y-(van?.94:.84))/(van?.32:.27));
       const force=depth*sheet*patch;
       const arch=smooth((abs(x)-W+.47)/.29)*(1-smooth((abs(abs(z)-axle)-.28)/.33))*
@@ -54,25 +56,41 @@ function press({clean,crushed,moved},marks,{W,L,axle,van}){
       if(side){
         // Crush the outer skin toward the intrusion bar, leaving the sills,
         // door frame, wheel arches and seat structure largely intact.
-        const height=smooth((y-.12)/.34)*(1-smooth((y-.61)/.37));
-        const crease=abs(y-.528-.084*u+.013*sin(u*14));
-        const fold=.68+.32*(1-smooth(crease/.115));
+        const height=smooth((y-.135)/.245)*(1-smooth((y-.62)/.342));
+        const crease=y-.525-.097*u+.022*sin(u*7+dir);
+        const crown=1-smooth(abs(crease)/.145);
+        const edge=1-smooth(abs(crease+.147)/.094);
+        const fold=.65+.35*crown-.39*edge+.057*sin(10*u-11*y);
         const amount=force*height*fold*(1-smooth(max(0,inward)/reach))*(1-.95*arch);
-        dst[i]-=dir*min(.232,amount);
-        dst[i+1]+=amount*.106*sin(9*u+7*y);
+        // Door cards are broad, unsplit quads. Keep the deformed sheet
+        // outside their padded backing even under overlapping impacts.
+        const clearance=max(0,abs(x)-W*.822-.052);
+        const stop=clearance*(1-.12*edge);
+        const push=amount*stop/(.0001+max(stop,amount)+.23*min(stop,amount));
+        const room=max(0,dir*dst[i]-W*.822-.052);
+        dst[i]-=dir*min(room,push);
+        dst[i+1]+=push*(.096*sin(9*u+7*y)+.14*buckling*(edge-crown));
+        dst[i+2]+=.11*push*sin(15*y+3*u)*buckling;
       }else{
         // Progressive compression to the chassis rail, with an asymmetric
         // upward fold between the grille and the rear edge of the hood.
         const crush=force*(1-smooth(max(0,inward)/reach))*(1-.91*arch);
-        const ridge=abs(inward-.335-.118*u-.053*sin(7*u+dir));
-        const pleat=1-smooth(ridge/.298);
+        // Two connected folds meet on the shoulder of the bonnet. Their
+        // valley changes side with the hit, keeping a corner strike local.
+        const bend=inward-.341-.103*u-.046*sin(6*u+dir);
+        const pleat=1-smooth(abs(bend)/.288);
+        const valley=1-smooth(abs(bend-.166+.083*u)/.122);
+        const crest=1-smooth(abs(bend+.019+.092*u)/.114);
         const top=smooth((y-(van?.645:.515))/.26);
         const kink=sin(19*u+7*y+dir)*.019+sin(19*y+6*u)*.014;
         const nose=.89+kink+.08*sin(8*y+2*u);
-        dst[i+2]-=dir*crush*nose;
-        dst[i]+=crush*(.097*u+.049*sin(8*y-2*u));
-        const folds=.061*sin(21*u+11*inward+dir)+.035*sin(32*inward-19*u);
-        dst[i+1]+=crush*(top*(.154+(.37+.082*sin(u*12))*pleat+folds)+kink-.062+.054*sin(6*u+dir));
+        const rail=buckling*(.045*sin(10*y-3*u)+.075*top*crest);
+        dst[i+2]-=dir*crush*(nose+rail);
+        dst[i]+=crush*(.106*u+.046*sin(8*y-2*u)+.043*buckling*top*sin(7*u+dir));
+        const folds=.043*sin(17*u+11*inward+dir)+.025*sin(25*inward-16*u);
+        const hinge=buckling*(.142*crest-.089*valley+.097*pleat);
+        dst[i+1]+=crush*(top*(.154+(.37+.079*sin(u*12))*pleat+folds+hinge)
+          +kink-.062+.054*sin(6*u+dir));
       }
     }
   }
@@ -116,7 +134,8 @@ function normals(clean,crushed,moved,p){
 }
 
 export function setBodywork(state,marks){
-  const {uniforms,spec}=state;
+  const {uniforms,spec,bumper}=state;
+  bumper.active=marks.length>0;
   uniforms.hitCount.value=marks.length;
   for(const [i,d] of marks.entries()){
     uniforms.hits.value[i].set(d.x,d.z,d.depth*(1-.33*d.slide)/.42,d.span);
@@ -134,4 +153,18 @@ export function setBodywork(state,marks){
   }
   state.panels??=[state.skin,state.panes,state.distant].map(isolate);
   for(const part of state.panels)press(part,marks,spec);
+  // Measure the repaired or crushed shell only when its vertices change.
+  // Do not pull a surviving corner inward to match a narrow pole dent.
+  const p=state.panels[0].crushed.attributes.position.array;
+  let front=0,rear=0,nose=0,tail=0;
+  for(let i=0;i<p.length;i+=3){
+    const z=p[i+2];
+    if(abs(z)<spec.L-.55)continue;
+    if(abs(p[i])>.31){front=max(front,z);rear=max(rear,-z);}
+    else{nose=max(nose,z);tail=max(tail,-z);}
+  }
+  bumper.front=min(spec.L,max(spec.L-.45,front,nose-.069));
+  bumper.rear=min(spec.L,max(spec.L-.45,rear,tail-.074));
+  bumper.nose=min(.069,max(0,nose-bumper.front));
+  bumper.tail=min(.074,max(0,tail-bumper.rear));
 }

@@ -2,6 +2,7 @@
 // and the articulated grip share a single skinned mesh and one morph channel.
 // Traffic and distant pedestrians retain the original low-detail hands.
 import * as T from 'three';
+import {groom,shadeLocks} from './hair.js';
 import {shadeStandard} from '../street-shadows.js';
 
 const cache=new Map();
@@ -9,6 +10,7 @@ const detailMaterial=new T.MeshStandardMaterial({
   vertexColors:true,roughness:.59,metalness:0,envMapIntensity:.46,side:T.DoubleSide
 });
 const skinGrain={value:null};
+let moisture={value:0};
 detailMaterial.onBeforeCompile=shader=>{
   shader.uniforms.skinGrain=skinGrain;
   shader.vertexShader='varying vec3 bindPoint;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
@@ -24,15 +26,16 @@ detailMaterial.onBeforeCompile=shader=>{
         diffuseColor.rgb*=vec3(.94,.84,.82)*(1.+.107*pores.x+.078*pores.y);
       }
     `);
+  shadeLocks(shader,moisture);
   shadeStandard(shader);
 };
 const skinColors={joon:0xd9a78e,tae:0xd2a088,mina:0xe4b49d,patrol:0xd6a083,elder:0xbc886b,student:0xd49c80};
-const {sin,cos,PI,min,max,abs}=Math;
+const {sin,cos,PI,max,abs}=Math;
 const V=T.Vector3;
 
 function closeGeometry(body,model) {
   const source=body.geometry;
-  const {position,normal,_cloth}=source.attributes;
+  const {position,_cloth}=source.attributes;
   const positions=[],colors=[],normals=[],joints=[],weights=[],indices=[],grip=[],flexNormal=[];
   const wrist=body.skeleton.bones.map(b=>b.name);
   const origin=j=>new V().setFromMatrixPosition(body.skeleton.boneInverses[j].clone().invert());
@@ -128,51 +131,7 @@ function closeGeometry(body,model) {
     bridge(thumb,rows.length,8);
   }
 
-  // Use the actual crown triangles as roots, including their smoothed normals.
-  // Small curved ribbons are sufficient to break the hard polygon silhouette.
-  const head=wrist.indexOf('Head');
-  if(model!=='patrol') {
-    const silver=model==='elder',long=model==='mina';
-    const color=new T.Color(silver?0xbcb7b2:0x292526);
-    const p=new V(),n=new V(),t=new V(),v=new V(),bitangent=new V(),q=new V();
-    const idx=source.index.array;
-    for(let i=0;i<idx.length;i+=3) {
-      const a=idx[i],b=idx[i+1],c=idx[i+2];
-      if(position.getY(a)<1.56)continue;
-      p.fromBufferAttribute(position,a).add(v.fromBufferAttribute(position,b))
-        .add(v.fromBufferAttribute(position,c)).multiplyScalar(1/3);
-      const high=p.y>1.707+.009*sin(p.x*23);
-      const back=p.z<-.063&&p.y>(long?1.56:1.605);
-      if(!high&&!back&&!(p.y>1.661&&p.z<.006))continue;
-      if(random()>.83||p.z>.046&&p.y<1.737)continue;
-      n.fromBufferAttribute(normal,a).add(v.fromBufferAttribute(normal,b))
-        .add(v.fromBufferAttribute(normal,c)).normalize();
-      const length=(.012+random()*.018)*(silver?.62:1);
-      const main=sin(36*p.x+13*p.z+19*p.y);
-      const swept=high?-.68:.24;
-      t.set(main*.46+swept+.21*(random()-.5),-1,high?-.88:-.13);
-      t.addScaledVector(n,-t.dot(n)).normalize();
-      bitangent.crossVectors(t,n).normalize();
-      const rise=.0022+random()*.0046;
-      const width=(.00016+random()*.00056)*(silver?.72:1);
-      const tint=.38+random()*.48+.12*main;
-      const first=positions.length/3;
-      for(let j=0;j<4;j++) {
-        const u=j/3,arc=sin(PI*u);
-        const lift=rise*(.85*arc+u*.53)-u*u*length*length*3.15-.00065;
-        q.copy(p).addScaledVector(t,u*length).addScaledVector(n,lift);
-        for(const side of [-1,1]) {
-          const nn=v.copy(n).addScaledVector(bitangent,.13*side).addScaledVector(t,u*.24).normalize();
-          const pt=offset.copy(q).addScaledVector(bitangent,width*side*(1-u*.98)+main*.002*arc);
-          emit(pt,nn,head,color,tint*(.86+.21*arc));
-        }
-        if(j) {
-          const k=first+2*j;
-          indices.push(k-2,k,k+1,k-2,k+1,k-1);
-        }
-      }
-    }
-  }
+  const hair=groom(source,model,wrist.indexOf('Head'),emit,indices,positions.length/3,random);
   // Ring winding reverses across the mirrored hand. Align triangle normals
   // to the authored surface normals before Three applies its backface flip.
   const u=new V(),v=new V(),w=new V(),nn=new V();
@@ -185,6 +144,9 @@ function closeGeometry(body,model) {
     }
   }
   const geometry=new T.BufferGeometry();
+  // Tangent, side, length and stable phase cost eight bytes per close vertex.
+  geometry.setAttribute('lockDir',new T.Int8BufferAttribute(hair.flow,4,true));
+  geometry.setAttribute('fiberUV',new T.Uint16BufferAttribute(hair.fiber,2,true));
   geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
   geometry.setAttribute('normal',new T.Float32BufferAttribute(normals,3));
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
@@ -218,9 +180,9 @@ function closeGeometry(body,model) {
   close.setIndex(filtered);
   return {geometry,close,far:source};
 }
-const offset=new V();
 
-export function characterDetail(rig,low,surfaceGrain) {
+export function characterDetail(rig,low,surfaceGrain,rainFilm) {
+  if(rainFilm)moisture=rainFilm;
   if(!rig.details&&!low) {
     skinGrain.value ||= surfaceGrain();
     const {model,body}=rig;

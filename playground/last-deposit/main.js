@@ -140,7 +140,10 @@ function dialogue(lines,done){
       '<div class="portrait call">'+who.charAt(0)+'</div>';
     const key=k=>touch()?'':'<kbd>'+k+'</kbd>';
     show('dialogue','<div class="speech" role="dialog" aria-modal="true" aria-label="Story dialogue">'+face+'<div class="words"><strong>'+who+'<span class="mini">'+(idx+1)+' / '+lines.length+'</span></strong><p aria-live="polite">'+text+'</p><footer><button data-skip>Skip scene '+key('Esc')+'</button><button data-next>'+key('Space')+' '+(idx===lines.length-1?'Continue':'Next')+'</button></footer></div></div>',null);
-    next=()=>{if(++idx<lines.length)draw();else done();};skip=done;
+    const inFrame=game.conversation.start(lines,idx);
+    layer.classList.add('cinematic',inFrame?'speaker':'listener');
+    const finish=()=>{game.conversation.end();done();};
+    next=()=>{if(++idx<lines.length)draw();else finish();};skip=finish;
     select(layer.querySelector('[data-next]'));
   };
   draw();

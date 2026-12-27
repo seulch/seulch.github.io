@@ -1,3 +1,4 @@
+import {conversation} from './conversation.js';
 import * as T from 'three';
 import {createCity} from './city.js';
 import {dressStreets} from './streets.js';
@@ -69,6 +70,7 @@ export class Game{
     this.render(0);
     await this.renderer.compileAsync(this.scene,this.camera);
     this.updateHUD();
+    this.conversation=conversation(this);
   }
   configure(){
     this.native=this.ui.prefs.quality===3;this.quality=min(2,this.ui.prefs.quality);this.scale=1;this.resize();
@@ -80,7 +82,7 @@ export class Game{
     this.camera.aspect=innerWidth/innerHeight;this.camera.updateProjectionMatrix();
   }
   input(){
-    addEventListener('resize',()=>{this.resize();if(this.life)this.render(0);});
+    addEventListener('resize',()=>{this.resize();if(this.conversation?.active)this.conversation.resize();else if(this.life)this.render(0);});
     addEventListener('keyup',e=>{
       this.keys.delete(e.code);
       if(e.code==='AltLeft'&&this.freeLook){
@@ -482,7 +484,11 @@ export class Game{
   frame(ms){
     if(this.quit)return;
     requestAnimationFrame(t=>this.frame(t));
-    if(this.ui.mode()!=='play'){this.lastTick=0;return;}
+    if(this.ui.mode()!=='play'){
+      this.lastTick=0;
+      if(this.ui.mode()==='dialogue'&&this.conversation?.active)this.conversation.frame(ms);
+      return;
+    }
     const elapsed=this.lastTick?(ms-this.lastTick)/1000:1/60;this.lastTick=ms;
     const dt=min(.082,elapsed);
     for(let left=dt;left>0;left-=1/60){

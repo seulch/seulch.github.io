@@ -163,7 +163,8 @@ export class Hud{
     const left=clamp((x*.5+.5)*100,edge,100-edge);
     const outer=left<29||left>77;
     way.style.left=left+'%';
-    way.style.top=clamp((.5-y*.5)*100,outer?42:29,outer?54:67)+'%';
+    const besideDial=outer&&x>0&&g.touch.active&&p.car&&innerHeight<366;
+    way.style.top=clamp((.5-y*.5)*100,besideDial?50:outer?42:29,besideDial?51:outer?54:67)+'%';
     const metres=this.remaining||d;
     set('way',metres>999?(metres/1000).toFixed(1)+' km':Math.round(metres)+' m');
   }

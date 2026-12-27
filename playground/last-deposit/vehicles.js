@@ -356,13 +356,22 @@ function carMaterial(uniforms,sport,glazing=false) {
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms,{streetCube,streetStrength,rainFilm,waterMap:{value:waterMap}});
     const panel = 'varying vec4 vPart; varying vec3 vPanel; varying vec3 localSurface; varying float vWheelAO;\n';
-    shader.vertexShader = panel + 'attribute vec3 restPanel; attribute vec4 part; uniform vec4 bladePitch; uniform vec2 sweep;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.vertexShader = panel + 'attribute vec3 restPanel; attribute vec4 part; uniform vec4 bladePitch,mirrorFold; uniform vec2 sweep;\n' +
+      shader.vertexShader.replace('#include <beginnormal_vertex>', `
+        #include <beginnormal_vertex>
+        float wing=position.x>0.?mirrorFold.x:-mirrorFold.y;
+        mat2 hinge=mat2(cos(wing),-sin(wing),sin(wing),cos(wing));
+        if(part.w< -2.5)objectNormal.xz=hinge*objectNormal.xz;
+      `).replace('#include <begin_vertex>', `
         #include <begin_vertex>
         localSurface=normal;
         // Both sprung arms pivot in the raked plane of the windscreen. Keep
         // their mounting bushes fixed and wrap the blade tips around the glass.
-        if(part.w<-.5) {
+        if(part.w< -2.5){
+          vec2 hingePoint=vec2(sign(position.x)*mirrorFold.z,mirrorFold.w);
+          transformed.xz=hingePoint+hinge*(position.xz-hingePoint);
+          localSurface.xz=hinge*localSurface.xz;
+        }else if(part.w<-.5) {
           float pivot=part.w> -1.5?.638:-.036;
           float dx=position.x-pivot;
           float uphill=(bladePitch.z-position.z)/bladePitch.x;
@@ -475,6 +484,7 @@ function carMaterial(uniforms,sport,glazing=false) {
               scuff=max(scuff,wipe*(.52+.46*max(cuts,torn)));
               diffuseColor.rgb=mix(diffuseColor.rgb,pigment,wipe*(.36+.59*max(cuts,torn)));
               slope+=vec2(.16*flake,.18*(wear-.41))*wipe;
+              applyPanelCrease(vPanel,hit,halfSize,drag,flake,diffuseColor.rgb,slope,scuff);
             }
           }
           if(abs(vPart.z-.037)<.004) {
@@ -988,7 +998,7 @@ function greenhouse(b,spec,panes) {
     }
     // Side mirrors with supports, indicator strips and rear-facing glass.
     const z = van ? 1.46 : .814, y = baseY(z)+.104, x = W+.047;
-    const mirrorStart=b.indices.length;
+    const mirrorStart=b.indices.length,mirrorTag=b.parts.length;
     b.line([[s*(W-.119),y-.071,z+.03],[s*x,y,z]],.029,black);
     // Tapered body-colour shell, black gasket, curved glass and LED repeater.
     const pod=(a,radius,d)=>{
@@ -1004,6 +1014,7 @@ function greenhouse(b,spec,panes) {
     b.grid([profile[8],band(.493,-.051),band(.017,-.056)],mirrorGlass,s<0);
     b.line([pod(-.11,.354,.102),pod(-.12,.73,.082),pod(-.13,.938,.052),
       pod(-.147,1,.019),pod(-.153,1,-.021)],.005,brushed);
+    for(let i=mirrorTag+3;i<b.parts.length;i+=4)b.parts[i]=-3;
     if(z<spec.door.front)b.panels.push({side:s,start:mirrorStart,end:b.indices.length});
   }
   // Sprung wiper arms and silicone blades. Follow the double curvature
@@ -1522,6 +1533,7 @@ export function makeCar(type='sedan',color=0x415477) {
     interior: { value:new THREE.Vector4() },
     driveLights: { value:1 },
     sweep: {value:new THREE.Vector2(1,0)},
+    mirrorFold:{value:new THREE.Vector4(0,0,spec.W-.116,spec.van?1.49:.844)},
     bladePitch: {value:spec.van?new THREE.Vector4(.687,.727,2.015,.052):
       spec.sport?new THREE.Vector4(.874,.486,1.182,.062):new THREE.Vector4(.815,.579,1.167,.065)}
   };
@@ -1557,7 +1569,8 @@ export function makeCar(type='sedan',color=0x415477) {
   const distant=new THREE.Mesh(far,material);
   lod.addLevel(near,0).addLevel(distant,34,.12);
   group.add(lod);
-  motion.set(group, {spec,uniforms,tires,skin,panes,distant,near,roll:0,time:0,angle:NaN,lastSpeed:0,
+  const bumper=group.userData.bumper={active:false};
+  motion.set(group, {spec,uniforms,tires,skin,panes,distant,near,bumper,roll:0,time:0,angle:NaN,lastSpeed:0,
     occupants:[],cabin,seated,steering,lastTurn:0,variant:group.id%8,wipeTime:1.25+(group.id%8)*.113,pitchRate:0,heaveRate:0,leanRate:0,travel:0,accel:0});
   updateCar(group,0,0,0,false);
   return group;
@@ -1565,6 +1578,11 @@ export function makeCar(type='sedan',color=0x415477) {
 
 export function groundCar(group,ground,car,dt){
   const state=motion.get(group),{spec,skin}=state;
+  const wing=state.uniforms.mirrorFold.value;
+  // Fold quickly on impact, open again when the car is repaired.
+  const f=dt?1-Math.exp(-dt*47):1;
+  wing.x+=((car.folded&1?1.47:0)-wing.x)*f;
+  wing.y+=((car.folded&2?1.47:0)-wing.y)*f;
   const seat=state.support??={y:.012,pitch:0,lean:0,twist:0};
   const {x,z,yaw,y,pitch,lean,twist}=seat;
   const turn=state.angle||0;

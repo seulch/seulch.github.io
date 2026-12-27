@@ -126,3 +126,27 @@ export function walkAround(a,b,car){
   }
   return next||b;
 }
+
+// Probe short arcs around obstructions at shoulder height. Score the
+// second leg too, so a straight approach into the same wall cannot win.
+export function crewDetour(a,b,blocked){
+  const yaw=heading(a,b);
+  let best=null,score=Infinity;
+  for(const sign of [1,-1])for(const angle of [.56,.97,1.31,1.64,2.08,2.55]){
+    const dir=yaw+sign*angle;
+    for(let n=1;n<=8;n++){
+      const q=offset(a,dir,n*.23);
+      if(blocked(q.x,q.z))break;
+      if(n<4)continue;
+      const ahead=heading(q,b),d=dist(q,b);
+      let reach=0;
+      for(;reach<Math.min(d,2.26);reach+=.23){
+        const t=offset(q,ahead,reach+.12);
+        if(blocked(t.x,t.z))break;
+      }
+      const cost=d+n*.23*.71+angle*.12-reach*.88;
+      if(cost<score){best=q;score=cost;}
+    }
+  }
+  return best;
+}

@@ -16,11 +16,21 @@ function box(p,W,L,kind,out){
 }
 export function carBox(p,out={}){
   const {W,L}=dimensions(p.type);
-  return box(p,W,L,'vehicle',out);
+  const ends=p.model?.userData?.bumper;
+  if(ends?.active){
+    box(p,W,(ends.front+ends.rear)*.5,'vehicle',out);
+    out.shift=(ends.front-ends.rear)*.5;
+    out.x+=out.s*out.shift;out.z+=out.c*out.shift;
+    out.nose=ends.nose;out.tail=ends.tail;
+  }else{
+    box(p,W,L,'vehicle',out);
+    out.shift=0;out.nose=.069;out.tail=.074;
+  }
+  return out;
 }
 export function collider(p){
-  if(p.r)return {x:p.x,z:p.z,r:p.r,dx:p.r,dz:p.r,kind:p.kind};
-  return box(p,p.w*.5,p.l*.5,p.kind||(p.concourse==='garden'?'planter':'wall'),{motion:p.motion});
+  if(p.r)return {x:p.x,z:p.z,r:p.r,dx:p.r,dz:p.r,kind:p.kind,height:p.h};
+  return box(p,p.w*.5,p.l*.5,p.kind||(p.concourse==='garden'?'planter':'wall'),{motion:p.motion,height:p.h});
 }
 // One lookup per moving body. Pad each cell by the largest car's half
 // diagonal, so a bumper crossing into another cell never misses a post.
@@ -104,8 +114,35 @@ export function bodyHit(a,b){
   const reach=radius(a,nx,nz)-depth*.5;
   return {nx,nz,depth,x:a.x-nx*reach+nz*along,z:a.z-nz*reach-nx*along};
 }
+// Foldable wing mirrors have their own footprint. Expanding the whole car
+// to their width would stop the rear quarter in gaps it really fits through.
+export function mirrorBox(a,side){
+  const van=a.W===dimensions('van').W,d=side*(a.W+.091),f=(van?1.486:.840)-a.shift;
+  return {x:a.x+d*a.c+f*a.s,z:a.z-d*a.s+f*a.c,s:a.s,c:a.c,W:.091,L:.091,
+    dx:.091*(abs(a.c)+abs(a.s)),dz:.091*(abs(a.c)+abs(a.s)),bottom:van?1.033:.921};
+}
+// The central plate and mounting bracket project ahead of the curved
+// corners. Their depth belongs only to the middle of each bumper.
+export function bumperBox(a,dir){
+  const length=dir>0?a.nose:a.tail,reach=dir*(a.L-.025);
+  return {x:a.x+reach*a.s,z:a.z+reach*a.c,s:a.s,c:a.c,W:.31,L:.025+length,
+    dx:.31*abs(a.c)+.099*abs(a.s),dz:.31*abs(a.s)+.099*abs(a.c)};
+}
+export function bumperHit(a,q){
+  if(abs(q.x-a.x)>q.dx+a.dx+.075||abs(q.z-a.z)>q.dz+a.dz+.075)return;
+  return bodyHit(bumperBox(a,1),q)||bodyHit(bumperBox(a,-1),q);
+}
+export function vehicleHit(a,b){
+  if(abs(b.x-a.x)>=a.dx+b.dx+.15||abs(b.z-a.z)>=a.dz+b.dz+.15)return;
+  const main=bodyHit(a,b);
+  if(main)return main;
+  const frontA=bumperBox(a,1),rearA=bumperBox(a,-1);
+  const frontB=bumperBox(b,1),rearB=bumperBox(b,-1);
+  return bodyHit(frontA,frontB)||bodyHit(frontA,rearB)||bodyHit(rearA,frontB)||bodyHit(rearA,rearB)||
+    bodyHit(frontA,b)||bodyHit(rearA,b)||bodyHit(a,frontB)||bodyHit(a,rearB);
+}
 export function overlaps(a,b){
-  return abs(a.x-b.x)<5.5&&abs(a.z-b.z)<5.5&&!!bodyHit(carBox(a),carBox(b));
+  return abs(a.x-b.x)<5.5&&abs(a.z-b.z)<5.5&&!!vehicleHit(carBox(a),carBox(b));
 }
 
 function velocity(car){

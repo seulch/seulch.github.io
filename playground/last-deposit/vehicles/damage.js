@@ -30,8 +30,16 @@ export function recordDamage(car,hit){
   else{z=(sign(z)||1)*L;x=clamp(x,-W+.03,W-.03);}
   const drag=clamp((slide-1)/max(9,loss+4),0,1);
   const narrow=/tree|pole|lamp|post|bollard|sign|signal|brace|hydrant/.test(material);
-  const depth=clamp(.009+.0068*Math.pow(max(0,loss-3),1.29),.009,.48);
-  const span=clamp((narrow?.33:material==='vehicle'?.58:.69)+depth*1.37+.41*drag,.35,1.25);
+  // The impulse from a car-to-car collision is shared by both bodies.
+  // At a high delta-v the rails yield and the bumper loads a much wider
+  // section of the skin. A sliding contact still mostly removes paint.
+  const base=clamp(.009+.0068*Math.pow(max(0,loss-3),1.29),.009,.48);
+  const t=clamp((loss-5.8)/9.5,0,1),yielding=t*t*(3-2*t)*(1-.8*drag);
+  const vehicle=material==='vehicle';
+  const depth=base+(.48-base)*yielding*(vehicle?.49:.29);
+  const center=side?1:1-min(1,abs(x)/W);
+  const span=clamp((narrow?.33:vehicle?.58:.69)+depth*(narrow?.81:1.37)
+    +.41*drag+(narrow?0:.199*center*yielding),.35,1.25);
   const marks=car.damage;
   let replace=-1,weakest=depth;
   for(let i=0;i<marks.length;i++){
@@ -39,11 +47,15 @@ export function recordDamage(car,hit){
     if((side?x===d.x:z===d.z)&&abs(x-d.x)+abs(z-d.z)<.47*max(span,d.span)){
       // Repeated impacts at the same spot gradually exhaust the crush zone.
       // A shallow scrape shouldn't pull a large existing dent along the car.
-      const weight=.62*depth/(depth+d.depth);
+      const weight=depth<.16*d.depth?0:.62*depth/(depth+d.depth);
+      const pressure=max(depth*(1-.33*drag),d.depth*(1-.33*d.slide));
       if(side)d.z+=(z-d.z)*weight;
       else d.x+=(x-d.x)*weight;
       d.depth=min(.48,max(depth,d.depth)+.31*min(depth,d.depth));
-      d.span=max(span,d.span);d.slide=max(drag,d.slide);
+      d.span=max(span,d.span);
+      // A subsequent graze cannot re-light broken lamps or heal a cracked
+      // windscreen by replacing the stronger normal strike with abrasion.
+      d.slide=min(max(drag,d.slide),clamp((1-pressure/d.depth)/.33,0,1));
       return true;
     }
     if(d.depth<weakest){weakest=d.depth;replace=i;}

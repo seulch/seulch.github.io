@@ -1,7 +1,7 @@
 // Close-range interiors. Coordinates use the vehicle's centre line, with +Z forward.
 // Paired seat shells, dashboard and door cards bake into the existing opaque draw.
 import * as T from 'three';
-import {makeActor, animateActor, setOutfit} from '../actors.js';
+import {makeActor, animateActor, setOutfit, seatedFace} from '../actors.js';
 
 const {sin,cos,PI,max,min,abs,sqrt}=Math;
 const V=T.Vector3;
@@ -342,6 +342,7 @@ export function steerCabin(state,angle,speed) {
     for(const arm of driver.arms)arm.toChest.copy(parent.matrixWorld).invert().multiply(state.seated.matrixWorld);
   }
   if(moved||abs(a-state.lastTurn)>.002)steerHands(driver,a);
+  seatedFace(driver.model,state.time,angle,state.contact);
   driver.head.rotation.y=angle*.51+.025*sin(state.time*1.4);
   driver.head.rotation.x=.016*sin(state.time*1.75)-state.skin.rotation.x*.38;
   if(state.role==='player'){
@@ -349,6 +350,7 @@ export function steerCabin(state,angle,speed) {
       const guest=state.occupants[i];
       if(guest?.model.visible){
         restrained(guest,i,state.contact);
+        seatedFace(guest.model,state.time+i*1.51,guest.head.rotation.y,state.contact);
         guest.head.rotation.y=.115*sin(state.time*.55+i*4)-.09;
       }
     }

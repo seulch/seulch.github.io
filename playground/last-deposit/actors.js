@@ -2,6 +2,8 @@
 import * as THREE from 'three';
 import {shadeStandard} from './street-shadows.js';
 import { characterDetail } from './actors/details.js';
+import {articulate,expression,updateExpression,faceVertex,faceFragment} from './actors/expression.js';
+import { dressActor } from './actors/garments.js';
 import {carryUmbrella} from './actors/umbrella.js';
 import { moveBody, measureLeg, boardBody } from './actors/locomotion.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -10,9 +12,9 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 const { PI, sin, max, abs } = Math;
 const { clamp } = THREE.MathUtils;
 const models = ['joon', 'mina', 'tae', 'patrol', 'elder', 'student'];
-const assets = new Map(), wardrobes = new Map(), rigs = new WeakMap();
+const assets = new Map(), rigs = new WeakMap();
 let preload, patches, twill, faces, haircuts, profiles, bomber;
-const castClock={value:0};
+
 const streetReflection={value:null},rainFilm={value:0};
 let grain;
 export function setActorEnvironment(texture,wet){
@@ -83,6 +85,7 @@ export async function loadActors() {
       const { scene } = await loader.loadAsync(src);
       const body = scene.getObjectByName('Character');
       body.material.map.anisotropy = 4;
+      articulate(body.geometry,name);
       // Avoid a full CPU skinning pass for bounding volumes when a pose changes.
       body.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, .80, 0), 1.32);
       body.castShadow = body.receiveShadow = true;
@@ -121,7 +124,9 @@ const street = [
   [0xa19786,0x395068], [0x425372,0x4b4241]
 ];
 
-function clothing(model, role, index) {
+const garmentStyle={jackets,rainFilm,streetReflection,get bomber(){return bomber;}};
+function clothing(model, role, index,face) {
+  const wardrobes=face.wardrobes??=new Map();
   index %= role === 'civilian' ? street.length : role === 'player' ? jackets.length : 1;
   const key = [model,role,index].join('/');
   if (wardrobes.has(key)) return wardrobes.get(key);
@@ -145,7 +150,8 @@ function clothing(model, role, index) {
     Object.assign(shader.uniforms, {
       jacket: {value:new THREE.Color(pair[0])}, denim: {value:new THREE.Color(pair[1])},
       fabric: {value:new THREE.Vector4(...garment)}, insignia:{value:patch},
-      patchMap:{value:patchAtlas()}, twillMap:{value:twill},castClock,
+      patchMap:{value:patchAtlas()}, twillMap:{value:twill},
+      mouth:{value:face.mouth},eyelids:{value:face.eyelids},jaw:{value:face.jaw},
       grainMap:{value:surfaceGrain()},streetReflection,rainFilm,
       portrait:{value:new THREE.Vector4(...portraits[model])}, pupilCenter:{value:portraits[model][4]},
       portraitMap:{value:faces},haircutMap:{value:haircuts},profileMap:{value:profiles},outfitMap:{value:bomber}
@@ -153,6 +159,7 @@ function clothing(model, role, index) {
     shader.vertexShader = `
       varying vec3 restPoint;
       varying vec3 restNormal;
+      ${faceVertex}
       attribute vec2 _cloth;
       attribute float _cavity;
       varying float cavity;
@@ -160,6 +167,7 @@ function clothing(model, role, index) {
     ` + shader.vertexShader.replace('#include <begin_vertex>',`
       #include <begin_vertex>
       restPoint = position;
+      flexFace(transformed);
       restNormal = normal;
       clothZone = _cloth;
       cavity = _cavity;
@@ -170,7 +178,7 @@ function clothing(model, role, index) {
       varying vec2 clothZone;
       uniform vec3 jacket, denim;
       uniform vec4 fabric, portrait;
-      uniform float castClock,pupilCenter;
+      uniform float pupilCenter;
       uniform sampler2D portraitMap, haircutMap, profileMap, outfitMap;
       uniform sampler2D patchMap, twillMap;
       uniform sampler2D grainMap;
@@ -178,6 +186,7 @@ function clothing(model, role, index) {
       uniform float rainFilm;
       varying float cavity;
       uniform float insignia;
+      ${faceFragment}
     ` + shader.fragmentShader.replace('#include <map_fragment>',`
       #include <map_fragment>
       vec3 base = diffuseColor.rgb;
@@ -288,7 +297,7 @@ function clothing(model, role, index) {
       }
       float skinValue=dot(diffuseColor.rgb,vec3(.299,.587,.114));
       diffuseColor.rgb*=1.+faceSkin*.19*(skinValue-.42);
-      float eyeMask=0.;
+      float eyeMask=0.,wetLip=0.;
       float glint=0.;
       float surfaceDetail=0.;
       float strands=0.;
@@ -297,30 +306,8 @@ function clothing(model, role, index) {
         vec2 panelXY=vec2(p.x*(1.-2.*back),y-1.638);
         vec2 sheetUV=panelXY/.312+.5;
         vec3 facePigment;
-        // Aperiodic, asymmetric blink. Compress the upper lid towards the
-        // lower lid in the rest pose so that the eye remains fixed in profile.
-        if(back<.5) {
-          float dx=abs(p.x-pupilCenter)-portrait.w;
-          float dy=y-portrait.z;
-          vec2 orbital=vec2(dx/.019,dy/.0085);
-          float lidMask=1.-smoothstep(.56,1.17,length(orbital));
-          float tick=castClock+dot(portrait.xy,vec2(.95,1.67))+fabric.z;
-          float shut=abs(fract(tick*.268+.071*sin(tick*.79))-.5);
-          float closeEye=(1.-smoothstep(.003,.022,shut))*lidMask;
-          sheetUV.y+=closeEye*(.031-.35*dy);
-          facePigment=texture2D(portraitMap,(sheetUV+portrait.xy)/vec2(3.,2.)).rgb;
-          eyeMask=lidMask*(1.-closeEye)*smoothstep(.01,.049,p.z);
-          // A tiny corneal catchlight on the lit side. The footprint fades
-          // with distance and moves with the eyelid instead of glinting through it.
-          vec2 catchPoint=vec2(sign(p.x)*dx+.00165,dy-.00115);
-          float pixels=max(.00012,fwidth(y));
-          glint=eyeMask*(1.-smoothstep(.00025,.00093+.38*pixels,length(catchPoint)))
-            *(1.-smoothstep(.00084,.00295,pixels));
-          float lid=1.-smoothstep(.0003,.0014,abs(dy+.003-.19*dx*dx/.015));
-          facePigment*=1.-.59*closeEye*lid;
-        } else {
-          facePigment=texture2D(haircutMap,(sheetUV+portrait.xy)/vec2(3.,2.)).rgb;
-        }
+        if(back<.5)facePigment=portraitFront(p,sheetUV,eyeMask,glint,wetLip);
+        else facePigment=texture2D(haircutMap,(sheetUV+portrait.xy)/vec2(3.,2.)).rgb;
         float sideArea=smoothstep(.024,.06,abs(p.x))*(1.-smoothstep(.018,.08,abs(p.z+.022)));
         vec2 profileUV=(vec2(p.z,y-1.638)/.312+.5+portrait.xy)/vec2(3.,2.);
         vec3 profilePigment=texture2D(profileMap,profileUV).rgb;
@@ -333,9 +320,12 @@ function clothing(model, role, index) {
         float ch=facePigment.r-facePigment.b;
         float grey=(1.-smoothstep(.006,.024,abs(ch)))*smoothstep(.108,.18,facePigment.r)*(1.-smoothstep(.14,.22,abs(facePigment.r-.216)));
         if(portrait.y>0.||portrait.x<1.5)surfaceMask*=1.-grey*smoothstep(.048,.072,abs(p.x));
-        else if(y<1.672)surfaceMask*=1.-grey;
+        else surfaceMask*=1.-grey*smoothstep(.067,.087,abs(p.x))*(1.-smoothstep(1.631,1.662,y));
         float luminance=dot(facePigment,vec3(.25,.64,.11));
-        float newHair=(1.-smoothstep(.041,.114,luminance))*(1.-eyeMask);
+        float newHair=(1.-smoothstep(.041,.114,luminance))*(1.-eyeMask)*(1.-wetLip);
+        if(oral.x>.5){surfaceMask=1.;newHair=0.;}
+        // The atlas for the uniform cap shows its badge only on the front.
+        if(insignia>1.5&&back>.5&&y>1.655)surfaceMask=1.;
         float headSkin=smoothstep(.019,.087,ch);
         float tone=1.0-.35*skin*(1.-surfaceMask);
         diffuseColor.rgb*=mix(1.,tone,surfaceY);
@@ -423,7 +413,8 @@ function clothing(model, role, index) {
       roughnessFactor=mix(roughnessFactor,.575-.24*min(worn,.64)-.183*wetHide-.13*droplets+.086*leatherNoise,leather);
       roughnessFactor=mix(roughnessFactor,.52+.10*pores-.05*rainFilm*skyFacing,faceSkin);
       roughnessFactor=mix(roughnessFactor,.61+.044*strands-.083*rainFilm,hair);
-      roughnessFactor=mix(roughnessFactor,.295,eyeMask);
+      roughnessFactor=mix(roughnessFactor,.406,wetLip);
+      roughnessFactor=mix(roughnessFactor,.235,eyeMask);
     `).replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
       // Derivatives in view space give folds a changing response to passing lights.
@@ -450,7 +441,7 @@ function clothing(model, role, index) {
           +hair*(.034+.135*sheen)+.072*eyeMask;
         outgoingLight+=reflection*(rainFilm*intensity);
       }
-      outgoingLight+=vec3(.79,.89,1.)*(.53*glint+.033*droplets);
+      outgoingLight+=vec3(.79,.89,1.)*(glint+.033*droplets);
       outgoingLight=(outgoingLight+skinBounce)*mix(.28,1.02,pow(occlusion,1.34))*mix(.53,1.,heightAO);
       #include <opaque_fragment>
     `);
@@ -464,7 +455,7 @@ export function setOutfit(group, index = 0) {
   const rig = rigs.get(group);
   if (!rig) return;
   rig.index = Math.abs(Math.trunc(index) || 0);
-  rig.body.material = clothing(rig.model, rig.role, rig.index);
+  rig.body.material = clothing(rig.model, rig.role, rig.index,rig.face);
 }
 
 export function makeActor(role = 'player', variant = 0) {
@@ -493,13 +484,24 @@ export function makeActor(role = 'player', variant = 0) {
     return leg;
   });
   const rig = {role, model, scale:h, width:person.scale.x, body, bones, sides, y:bones.Pelvis.position.y, z:bones.Pelvis.position.z,
-    cycle:(v*.381966)%1, style:(v*.75487767)%1, time:v*1.711, speed:0, pose:null};
+    face:expression(model),cycle:(v*.381966)%1, style:(v*.75487767)%1,
+    time:v*1.711+(role==='mina'?4.61:role==='tae'?7.42:0), speed:0, pose:null};
   group.userData.weapon = 'pistol';
   group.userData.footstrike=0;
   rigs.set(group,rig);
   setOutfit(group,v);
   animateActor(group,0,0);
   return group;
+}
+
+// Cabin poses have their own shoulder and steering solve. Animate the face
+// independently so a glance cannot reset the driver's hands or lap belt.
+export function seatedFace(group,time,angle,hit){
+  const r=rigs.get(group);if(!r)return;
+  const dt=Math.max(0,Math.min(.082,time-(r.seatTime??time)));
+  const shock=hit?hit.severity*Math.max(0,1-hit.age*3.8):0;
+  updateExpression(r,group.userData,time,dt,angle,shock);
+  r.seatTime=time;
 }
 
 export function trackFootContacts(contacts,group) {
@@ -521,8 +523,8 @@ export function animateActor(group, dt, speed, pose = 'walk') {
   }
   r.pose=pose;
   group.userData.fallen=pose==='down'&&!r.fall;
-  castClock.value=performance.now()*.001;
   r.time+=step;
+  updateExpression(r,group.userData,r.time,step);
   moveBody(group,r,step,target,pose);
   if(r.fall)fallBack(group,r,step);
   if(r.aim>.008&&pose!=='sit'&&pose!=='down') {
@@ -550,7 +552,8 @@ export function animateActor(group, dt, speed, pose = 'walk') {
       r.item.quaternion.premultiply(gripNow);
     }
   } else if(r.item)r.item.visible=false;
-  characterDetail(r,group.userData.lowDetail||(step===0&&r.role==='civilian'&&!r.details),surfaceGrain);
+  characterDetail(r,group.userData.lowDetail||(step===0&&r.role==='civilian'&&!r.details),surfaceGrain,rainFilm);
+  if(r.role==='player')dressActor(r,group.userData.lowDetail,surfaceGrain,garmentStyle);
   if(r.role==='civilian'&&(group.userData.umbrella||r.rainGear))
     carryUmbrella(group,r,step,reachHand,wristPose,surfaceGrain,streetReflection,rainFilm);
 }
@@ -605,6 +608,7 @@ export function boardActor(group,dt,t,side,handle) {
   r.resetFeet=true;
   group.userData.fallen=false;
   if(r.item)r.item.visible=false;
+  updateExpression(r,group.userData,r.time,dt);
   boardBody(r,progress,d);
   if(handle) {
     const weight=THREE.MathUtils.smoothstep(progress,0,.12)*(1-THREE.MathUtils.smoothstep(progress,.82,1));
@@ -617,7 +621,8 @@ export function boardActor(group,dt,t,side,handle) {
     elbow.quaternion.slerp(armRest[1],1-weight);
     hand.quaternion.slerp(armRest[2],1-weight);
   }
-  characterDetail(r,group.userData.lowDetail,surfaceGrain);
+  characterDetail(r,group.userData.lowDetail,surfaceGrain,rainFilm);
+  if(r.role==='player')dressActor(r,group.userData.lowDetail,surfaceGrain,garmentStyle);
   if(r.details)r.details.mesh.morphTargetInfluences[0]=.37+.27*sin(PI*progress);
 }
 
@@ -804,4 +809,24 @@ function carry(group,rig,pose,dt) {
       gripAt(rig.sides[0],item,.035,-.024,.152,-1.52);
     }
   }
+}
+
+// Dialogue uses its own instance of each actor, leaving the player's pose,
+// equipment and locomotion untouched. The right wrist follows the handset
+// in head space while the elbow solves against the breathing chest.
+const phoneGrip=new THREE.Vector3(),phoneAngle=new THREE.Quaternion();
+export function storyPose(group,nod,turn,phone){
+  const rig=rigs.get(group),{Head,Neck,Chest}=rig.bones;
+  Neck.rotation.y=turn*.3;
+  Head.rotation.y=turn*.7;
+  Head.rotation.x+=nod;
+  Head.rotation.z+=(phone?.062:-.013)+turn*.17;
+  if(!phone)return;
+  if(phone.parent!==Head)Head.add(phone);
+  phone.position.set(-.097,.055,.016);
+  phone.rotation.set(-.371,-1.238,-.019,'YXZ');
+  phoneGrip.set(-.141,-.026,.068);
+  Head.localToWorld(phoneGrip);Chest.worldToLocal(phoneGrip);
+  phoneAngle.copy(Neck.quaternion).multiply(Head.quaternion);
+  reachHand(rig.sides[1],phoneGrip.x,phoneGrip.y,phoneGrip.z,-2.645,phoneAngle);
 }

@@ -1,8 +1,9 @@
+import {kick,propPose,standProp} from './loose-props.js';
 import * as T from 'three';
 import {carBox,diskHit,dimensions,markImpact} from './collision.js';
-import {fits,settle,travel,walk,footHit,resetDynamics,tickDebris} from './street-physics.js';
+import {fits,settle,travel,walk,footHit,resetDynamics,tickDebris,advanceProp} from './street-physics.js';
 import {places,limits,streetSamples,rng,snapRoad,offset,road,heading,dist,clamp,route,delta,inside,clear,blend} from './map.js';
-import {approach,advance,passengerRoute,crossesVehicle,walkAround} from './transfer.js';
+import {approach,advance,passengerRoute,crossesVehicle,walkAround,crewDetour} from './transfer.js';
 import {recordDamage} from './vehicles/damage.js';
 import {makeSteam} from './vehicles/steam.js';
 import {makeCar,updateCar,groundCar,setCarDamage,setCarColor,setCarOccupants,poseBoarding,posePassenger,finishBoarding} from './vehicles.js';
@@ -70,15 +71,31 @@ function nextLane(n,walk){
 // cycle then advances by the displacement, not the desired speed.
 function stride(w,a,pace,dt,limit=Infinity,life){
   const turn=delta(w.yaw,a);
-  w.yaw+=turn*(1-Math.exp(-dt*(pace>3?13:9)));
+  const crew=w.role==='mina'||w.role==='tae';
+  if(crew){
+    // A moving car can change the preferred passing side in one tick.
+    // Unwind the old turn before committing to the opposite shoulder.
+    w.turnRate=blend(w.turnRate||0,clamp(turn*9,-4.93,4.93),13,dt);
+    if(!w.aim)w.yaw+=w.turnRate*dt;
+  }else w.yaw+=turn*(1-Math.exp(-dt*(pace>3?13:9)));
   const facing=Math.max(0,cos(delta(w.yaw,a)));
   const wanted=Math.min(pace*(.06+.94*facing),limit/dt);
   const speed=blend(w.speed,wanted,wanted>w.speed?10:18,dt);
   const step=min(limit,speed*dt),x=w.x,z=w.z;
-  const dir=w.yaw+delta(w.yaw,a)*.38;
-  const hit=walk(w,sin(dir)*step,cos(dir)*step,.318,life?.cars,life?.props);
+  const lead=delta(w.yaw,a)*.38;
+  const dir=w.yaw+(crew?clamp(lead,-.66,.66):lead);
+  const hit=walk(w,sin(dir)*step,cos(dir)*step,crew?.322:.318,life?.cars,life?.props);
   w.speed=Math.hypot(w.x-x,w.z-z)/dt;
   return hit;
+}
+// Couple steering to distance travelled. Even at full lock a stopped car
+// cannot pivot in place. Only a physical impact can spin a stationary car.
+function steerCar(c,turn,dt,emergency=false){
+  const speed=abs(c.speed);
+  const limit=min(speed/(c.type==='van'?5.75:4.88),emergency?1.83:1.36);
+  const wanted=clamp(turn*4.6,-limit,limit);
+  c.steer=blend(c.steer,speed>.16?wanted/max(.01,limit):0,emergency?11:7,dt);
+  return c.steer*limit*(c.speed<0?-1:1);
 }
 function steerLane(n,walk,dt,pace,avoid=0,life){
   const d=dist(n,n.goal);
@@ -95,13 +112,13 @@ function steerLane(n,walk,dt,pace,avoid=0,life){
   if(walk)hit=stride(n,a,pace,dt,Infinity,life);
   else{
     const turn=delta(n.yaw,a);
-    const rate=turn*min(1/dt,5.9);
+    const rate=steerCar(n,turn,dt);
     const result=life.moveCar(n,dt,rate);
     hit=result.event||result.blocked;
     if(hit){n.brake=true;n.cool=max(n.cool,.32);}
   }
   n.blocked=hit?n.blocked+dt:0;
-  if(n.blocked>1.2){setLane(n,n.edge,-n.dir,walk);n.blocked=0;}
+  if(n.blocked>1.2&&walk){setLane(n,n.edge,-n.dir,true);n.blocked=0;}
 }
 function streetProp(i){
   const obj=new T.Group();
@@ -130,13 +147,40 @@ const dot=(p,q)=>(q.x-p.x)*sin(p.yaw)+(q.z-p.z)*cos(p.yaw);
 const copyDamage=marks=>marks.map(({x,z,depth,span,slide})=>({x,z,depth,span,slide}));
 function carData(c){
   const data={x:c.x,z:c.z,yaw:c.yaw,type:c.type,hp:c.hp};
+  if(c.folded)data.folded=c.folded;
   if(c.damage.length)data.damage=copyDamage(c.damage);
   return data;
 }
-const injury=loss=>loss>4.1?min(49,.041*(loss-3)**2+.16*(loss-4)):0;
+const injury=loss=>loss>4.1?min(82,.122*(loss-3)**2+.39*(loss-4)):0;
 function place(obj,p){obj.position.set(p.x,.067,p.z);obj.rotation.y=p.yaw;}
 function walkToward(w,to,pace,dt){
   stride(w,heading(w,to),pace,dt,dist(w,to));
+}
+
+// Once the driver stops, let the crew settle into a loose conversation.
+// Mina returns her gaze to Joon more often. Tae also watches the street.
+function lookAround(w,i,p,friend,dt){
+  const data=w.model.userData;
+  w.rest=w.speed<.17&&p.speed<.22&&!w.aim?(w.rest||0)+dt:0;
+  let interest=0;
+  if(w.rest>(i?.67:.38)){
+    const primary=heading(w,p),stance=primary+(i?-.64:.39);
+    w.yaw+=clamp(delta(w.yaw,stance)*2.38,-1.89,1.89)*dt;
+    const phase=w.rest%(i?8.47:7.24);
+    let focus=primary;
+    if(phase>(i?2.58:3.78)&&phase<(i?4.52:5.13)&&friend.active)focus=heading(w,friend);
+    else if(phase>(i?5.61:5.96))focus=stance+(i?-.47:.23);
+    interest=clamp(delta(w.yaw,focus),-.93,.93);
+  }
+  data.attention=w.aim?0:blend(data.attention||0,interest,6.7,dt);
+}
+
+function giveRoom(w,other,life,dt){
+  const dx=w.x-other.x,dz=w.z-other.z,d=Math.hypot(dx,dz);
+  if(d>=.79)return;
+  const push=min(.79-d,dt*8);
+  const x=d>.001?dx/d:cos(other.yaw),z=d>.001?dz/d:-sin(other.yaw);
+  walk(w,push*x,push*z,.32,life.cars,life.props);
 }
 export class StreetLife{
   constructor(scene,s,audio,say,ground,footfall){
@@ -190,6 +234,7 @@ export class StreetLife{
       const n=this.person(i?'tae':'mina');this.crew.push(n);
     }
     this.onProp=(o,c,h,speed)=>this.breakProp(o,c,h,speed);
+    this.onCrash=(c,event)=>this.crash(c,event);
     this.effects();
     this.steam=makeSteam(group);
     this.spawnStep();
@@ -203,12 +248,12 @@ export class StreetLife{
   car(type,loc,task,col){
     const model=makeCar(type,col);this.group.add(model);
     const car={model,type,task,hp:100,speed:0,steer:0,yaw:loc.yaw||0,x:loc.x,z:loc.z,active:true,cool:0};
-    car.damage=copyDamage(loc.damage||[]);
+    car.folded=loc.folded||0;car.damage=copyDamage(loc.damage||[]);
     if(car.damage.length)setCarDamage(model,car.damage);
     this.cars.push(car);return car;
   }
   repair(car){
-    car.hp=100;car.collision=null;
+    car.hp=100;car.collision=null;car.recover=car.folded=0;
     if(!car.damage.length)return;
     car.damage.length=0;
     setCarDamage(car.model,car.damage);
@@ -217,7 +262,7 @@ export class StreetLife{
     const markers=[streetProp(0),streetProp(1)];
     for(let i=0;i<24;i++){
       const m=markers[i%3?1:0].clone();
-      this.group.add(m);this.props.push({model:m,x:0,z:0,life:0,r:i%3?.195:.325,kind:i%3?'cone':'bin'});
+      this.group.add(m);this.props.push({model:m,x:0,z:0,absent:true,life:0,r:i%3?.235:.325,kind:i%3?'cone':'bin'});
     }
     for(let i=0;i<16;i++){
       const m=new T.Mesh(new T.BoxGeometry(.035,.035,1),new T.MeshBasicMaterial({color:0xffca6c}));
@@ -324,6 +369,10 @@ export class StreetLife{
   }
   startTransfer(t,blocked){
     this.boarding=t;
+    this.followYaw=null;
+    for(const w of this.crew){
+      w.rest=w.stalled=w.turnRate=0;w.detour=null;w.model.userData.attention=0;
+    }
     t.passengers=this.crew.map((w,i)=>this.s.crew.includes(w.role)?passengerRoute(t,w,i,blocked):null);
     if(t.entering){
       const longest=Math.max(0,...t.passengers.map(a=>a?a.length:0));
@@ -433,39 +482,51 @@ export class StreetLife{
     walk(this.p,dx,dz,.32,this.cars,this.props);
   }
   moveCar(c,dt,rate){
-    const result=travel(c,dt,rate,this.cars,this.props,this.onProp);
-    const event=result.event,player=this.p.car;
-    if(!event||!player||c!==player&&event.other!==player)return result;
-    const other=c===player?event.other:c;
-    if(c!==player)event.loss*=dimensions(c.type).mass/dimensions(player.type).mass;
-    if(event.approach>2.4&&other?.task==='patrol')this.raise(max(2,this.s.heat));
-    // Parking taps, scrapes and hard impacts should feel different. Use
-    // the change in velocity along the contact normal, not road speed.
-    const last=player.collision;
-    if(event.loss<1.25||last&&last.age<.31&&event.loss<last.severity*23+2)return result;
-    const {severity,material,slide}=markImpact(player,event);
-    if(recordDamage(player,event))setCarDamage(player.model,player.damage);
-    if(event.loss>4.1)this.hurt(injury(event.loss));
-    if(other){
-      // Same impulse, opposite direction. The lighter vehicle takes more damage.
-      const hit={...event,loss:event.loss*dimensions(player.type).mass/dimensions(other.type).mass};
-      markImpact(other,hit);
-      other.hp=max(1,other.hp-injury(hit.loss));
-      if(recordDamage(other,hit))setCarDamage(other.model,other.damage);
-    }
-    this.audio.fx('crash',severity,material,slide);
-    this.impact=.36+severity*.32;
+    const before=c.folded||0;
+    const result=travel(c,dt,rate,this.cars,this.props,this.onProp,this.onCrash);
+    if(c===this.p.car&&c.folded!==undefined&&before!==c.folded)this.audio.fx('crash',.16,'metal',abs(c.speed));
     return result;
+  }
+  crash(c,event){
+    const player=this.p.car,{other}=event;
+    const involved=c===player||other&&other===player;
+    if(!involved&&dist(c,this.p)>70)return;
+    if(involved&&event.approach>2.4&&(c===player?other:c)?.task==='patrol')this.raise(max(2,this.s.heat));
+    // Respond to each contact at its actual point in the sweep. A rear-end
+    // collision may push a second car into a third in the same tick.
+    const apply=(car,hit)=>{
+      const last=car.collision;
+      if(last&&last.age<.31&&Math.hypot(last.x-hit.x,last.z-hit.z)<1.6&&hit.loss<last.severity*23+2)return;
+      const {severity,material,slide}=markImpact(car,hit);
+      if(recordDamage(car,hit))setCarDamage(car.model,car.damage);
+      if(car===player){
+        if(hit.loss>4.1)this.hurt(injury(hit.loss));
+        this.audio.fx('crash',severity,material,slide);
+        this.impact=.36+severity*.32;
+      }else{
+        car.hp=max(1,car.hp-injury(hit.loss));
+        if(hit.loss>3)car.recover=min(car.task==='patrol'?1.1:3.3,.34+hit.loss*.129);
+        if(!involved&&car===c&&hit.loss>4.5){
+          const gain=max(0,1-dist(car,this.p)/28);
+          if(gain>.05)this.audio.fx('crash',severity*gain*.64,material,slide*gain);
+        }
+      }
+    };
+    apply(c,event);
+    if(other)apply(other,{...event,loss:event.loss*dimensions(c.type).mass/dimensions(other.type).mass});
   }
   traffic(dt){
     const p=this.p;
     for(const c of this.cars){
       if(!c.active||c.task!=='traffic')continue;
       c.cool=max(0,c.cool-dt);
+      if(c.recover>0)continue;
       const junction=dist(c,c.goal);
       let stop=(c.end.links.length>2&&junction>4.2&&junction<10&&
         (Math.floor(this.time/8)+c.end.id)%2===Number(abs(cos(c.yaw))>.65))||c.cool>0;
       if(dist(p,c)<(p.car?15:9)&&lateral(c,p)<(p.car?2.3:1.45)&&dot(c,p)>0)stop=true;
+      if(!stop&&!p.car&&!this.boarding)stop=this.crew.some(w=>w.active&&
+        abs(w.x-c.x)<8&&abs(w.z-c.z)<8&&lateral(c,w)<1.41&&dot(c,w)>0);
       if(!this.s.free&&!this.s.chapter&&!this.s.step&&dist(p,places.garage)<48&&
         dist(c,places.garage)<48&&dot(c,places.garage)>0)stop=true;
       if(!stop)stop=this.cars.some(o=>o!==c&&o.active&&abs(o.x-c.x)<8&&abs(o.z-c.z)<8&&
@@ -480,7 +541,7 @@ export class StreetLife{
     // A parked car occupies an oriented rectangle. Do not send crew through its cabin.
     const side=i?1:-1;
     for(const angle of [1.12,1.41,.84,1.79,2.24,-1.37,-.82,-2.12,.18]){
-      const t=forward(p,p.yaw+PI+angle*side,2.29+i*.23);
+      const t=forward(p,(this.followYaw??p.yaw)+PI+angle*side,2.29+i*.23);
       if(inside(t.x,t.z,.36)||footHit(t.x,t.z,.34,this.cars,this.props)||!clear(p,t,.32))continue;
       if(i&&this.crew[0].active&&dist(this.crew[0],t)<1.04)continue;
       return t;
@@ -489,6 +550,53 @@ export class StreetLife{
   }
   blockingCar(q){
     return this.cars.find(c=>c.active&&abs(c.x-q.x)<3.1&&abs(c.z-q.z)<3.1&&diskHit(q.x,q.z,.32,carBox(c)));
+  }
+  follow(w,i,dt){
+    const {p,cars,props}=this,friend=this.crew[1-i];
+    const gap=dist(p,w);
+    // Reserve regrouping for spawn or a discontinuous location change.
+    // Ordinary bumper contact resolves against the nearest edge of the car.
+    if(!w.active||(gap>34&&this.regroup)){
+      Object.assign(w,this.followSpot(p,i),{yaw:p.yaw,speed:0,active:true,detour:null,stalled:0,rest:0,turnRate:0});
+      return;
+    }
+    if(this.blockingCar(w))walk(w,0,0,.32,cars,props);
+    const hold=p.speed<.22&&w.speed<1.05&&gap>1.32&&gap<3.12&&clear(w,p,.29);
+    let target=hold?w:this.followSpot(p,i);
+    // Retrace the player's route around a blind corner instead of heading
+    // straight into a building and having to snap back into formation.
+    if(gap>5.8&&!clear(w,target,.32)){
+      target=this.footpath.find(t=>dist(w,t)>.78&&clear(w,t,.32)&&!footHit(t.x,t.z,.32,cars,props))||target;
+    }
+    const remaining=dist(w,target);
+    if(remaining>.48){
+      const x=w.x,z=w.z;
+      if(w.detour&&(dist(w,w.detour)<.28||this.time>w.until))w.detour=null;
+      const obstacle=cars.find(c=>c.active&&abs(c.x-x)<7&&abs(c.z-z)<7&&crossesVehicle(w,target,c));
+      const next=w.detour||(obstacle?walkAround(w,target,obstacle):target);
+      if(!w.detour&&next!==target){
+        w.detour=next;w.until=this.time+min(.87,dist(w,next)/2.66);
+      }
+      let angle=heading(w,next);
+      for(const o of [p,friend]){
+        if(o===friend&&!o.active)continue;
+        const d=dist(o,w),turn=delta(angle,heading(w,o));
+        if(d<1.44&&abs(turn)<1.29)angle-=(turn>=0?1:-1)*min(1.06,(1.44-d)*1.75);
+      }
+      const pace=clamp((remaining-.38)*2.2,.33,obstacle||w.detour?4.3:7.8);
+      stride(w,angle,pace,dt,dist(w,next),this);
+      // A pole, bin or corner can obstruct a perfectly clear end point.
+      // Only plan a short detour if sliding along it has stopped working.
+      w.stalled=w.speed<.19&&abs(delta(w.yaw,angle))<.88?(w.stalled||0)+dt:0;
+      if(w.stalled>.31){
+        w.stalled=0;w.until=this.time+1.1;
+        w.detour=crewDetour(w,target,(x,z)=>footHit(x,z,.333,cars,props));
+      }
+    }else{
+      w.speed=w.stalled=w.turnRate=0;w.detour=null;
+    }
+    giveRoom(w,p,this,dt);
+    if(friend.active)giveRoom(w,friend,this,dt);
   }
   people(dt){
     const p=this.p,wet=wetness(this.s);
@@ -504,36 +612,32 @@ export class StreetLife{
       if(w.dodge!==null)stride(w,w.dodge,4.65,dt,Infinity,this);
       else steerLane(w,true,dt,pace,w.avoid,this);
     }
-    separateWalkers(this);
+    // The formation follows travel, not a camera pan while standing still.
+    if(!p.car&&!this.boarding&&this.s.crew.length){
+      const path=this.footpath??=[];
+      this.regroup=!path.length||dist(path[0],p)>9;
+      if(this.regroup){path.length=0;this.followYaw=p.yaw;}
+      if(!path.length||dist(path[0],p)>.81){
+        path.unshift({x:p.x,z:p.z});
+        if(path.length>48)path.pop();
+      }
+      if(p.speed>.22)this.followYaw+=clamp(delta(this.followYaw,p.yaw),-3.8*dt,3.8*dt);
+    }else this.footpath=null;
     this.crew.forEach((w,i)=>{
       if(!this.s.crew.includes(w.role)){w.active=false;return;}
       if(this.boarding||p.car){w.aim=false;w.speed=0;return;}
-      const target=this.followSpot(p,i);
-      if(!w.active){w.x=target.x;w.z=target.z;w.yaw=p.yaw;w.active=true;}
-      if(this.blockingCar(w)){w.x=target.x;w.z=target.z;}
-      if(dist(w,p)>34){w.x=target.x;w.z=target.z;w.speed=0;}
-      else if(dist(w,target)>.48){
-        const x=w.x,z=w.z;
-        const obstacle=this.cars.find(c=>c.active&&abs(c.x-x)<7&&abs(c.z-z)<7&&crossesVehicle(w,target,c));
-        const next=obstacle?walkAround(w,target,obstacle):target;
-        const pace=clamp((dist(w,target)-.38)*2.2,.33,7.8);
-        walkToward(w,next,obstacle?min(pace,4.3):pace,dt);
-        const hit=this.blockingCar(w);
-        if(hit){w.x=x;w.z=z;w.speed=0;
-          const slide=forward(hit,hit.yaw+(dot(hit,w)<0?PI:0),3.3);
-          walkToward(w,slide,3.2,dt);
-          if(this.blockingCar(w)){w.x=x;w.z=z;w.speed=0;}
-        }
-      }
-      else w.speed=0;
       w.cool-=dt;
       const enemy=this.guards.find(g=>g.active&&g.hp>0&&dist(w,g)<22&&clear(w,g));
       w.aim=!!enemy&&this.triggered&&!p.car;
+      this.follow(w,i,dt);
+      lookAround(w,i,p,this.crew[1-i],dt);
       if(w.aim){
-        w.yaw=heading(w,enemy);
-        if(w.cool<0){this.trace(w,enemy);enemy.hp-=13;w.cool=2.1;this.audio.fx('pistol');}
+        const turn=delta(w.yaw,heading(w,enemy));
+        w.yaw+=clamp(turn*10,-5.8,5.8)*dt;
+        if(w.cool<0&&abs(turn)<.24){this.trace(w,enemy);enemy.hp-=13;w.cool=2.1;this.audio.fx('pistol');}
       }
     });
+    separateWalkers(this);
   }
   raise(level){
     const s=this.s;const old=s.heat;s.heat=min(5,max(s.heat,level));this.outOfSight=0;
@@ -570,6 +674,7 @@ export class StreetLife{
       if(d<65&&(!this.closest||dist(this.closest,p)>d))this.closest=unit;
       if(sight){watched=true;this.lastSeen={x:p.x,z:p.z};}
       const t=sight?p:this.lastSeen||p;const v=dist(t,unit);
+      if(!c.foot&&c.recover>0)continue;
       if(!c.foot){
         c.wait-=dt;
         if(c.wait<0||!c.target||dist(c,c.target)<3){
@@ -587,9 +692,9 @@ export class StreetLife{
         const desired=goalDistance<2.5?0:min(13+s.heat*2.9,abs(diff)>.8?4:max(2,(goalDistance-2)*1.25));
         c.brake=desired<c.speed;
         c.speed=blend(c.speed,desired,c.brake?6.2:2.7,dt);
-        const {blocked:block}=this.moveCar(c,dt,clamp(diff/dt,-2.8,2.8));
+        const {blocked:block}=this.moveCar(c,dt,steerCar(c,diff,dt,true));
         if(block){
-          c.speed=0;c.brake=true;
+          c.brake=true;
           if(block!==p.car&&c.wait>0){
             const side=index%2?1:-1;
             for(const a of [side,-side]){
@@ -654,7 +759,7 @@ export class StreetLife{
     let target,score=Infinity;
     const enemies=[...this.guards.filter(g=>g.active),...this.cops.filter(c=>c.active).map(c=>c.foot?c.officer:c)];
     for(const n of [...enemies,...this.props,...this.walkers]){
-      if(n.hp<=0||n.life>0)continue;
+      if(n.hp<=0||n.absent||n.crushed||n.life>14.65)continue;
       const d=dist(p,n),angle=abs(delta(yaw,heading(p,n)));
       const hostile=enemies.includes(n),limit=w.clip?(hostile?.26:.048)+.52/max(1,d):1.45;
       const rank=d+angle*24+(hostile?0:36);
@@ -680,18 +785,16 @@ export class StreetLife{
       if(c===this.p.car)this.audio.fx('crash',clamp(speed*.008+o.kg*.0016,.05,.47),o.kind,0);
       return;
     }
-    o.life=15;
-    const yaw=c?c.yaw+(c.speed<0?PI:0):heading(this.p,o);
-    const impulse=min(o.kind==='bin'?5:9,speed*.52);
-    o.vx=impulse*(sin(yaw)-(h?.nx||0)*.32);
-    o.vz=impulse*(cos(yaw)-(h?.nz||0)*.32);
-    o.lift=min(o.kind==='bin'?1.45:3.15,impulse*.48);
+    if(!c){
+      const yaw=heading(this.p,o);
+      kick(o,sin(yaw),cos(yaw),speed);
+    }
     if(!c||c===this.p.car)this.audio.fx('crash',o.kind==='bin'?.16:.065,o.kind,0);
   }
   tickProps(dt){
     for(const o of this.props){
       const p=this.p;
-      if(dist(o,p)>113||(!o.x&&!o.z)||o.life>0&&o.life<=dt){
+      if(o.absent||dist(o,p)>113){
         // Replace knocked-over clutter out of sight, never under a car.
         let placed=false;
         for(let j=0;j<9;j++){
@@ -700,27 +803,16 @@ export class StreetLife{
           const spot=offset(q,q.yaw,0,side*(q.width/2+.45));
           if(road(spot)||inside(spot.x,spot.z,.45)||dist(spot,p)<23||
             footHit(spot.x,spot.z,.43,this.cars)||this.props.some(v=>v!==o&&dist(spot,v)<2.4))continue;
-          Object.assign(o,spot);o.model.rotation.y=q.yaw-side*PI/2;
-          o.life=0;o.model.rotation.z=0;o.model.rotation.x=0;placed=true;break;
+          Object.assign(o,spot);o.absent=false;
+          standProp(o,q.yaw-side*PI/2);placed=true;break;
         }
-        if(!placed){o.life=.001;o.model.visible=false;continue;}
+        if(!placed){o.absent=true;o.model.visible=false;continue;}
       }
-      let y=.069;
       if(o.life>0){
-        o.life-=dt;
-        const t=15-o.life;
-        if(t<1.25){
-          const x=o.x+o.vx*dt,z=o.z+o.vz*dt;
-          if(!footHit(x,z,o.r)&&!inside(x,z,.2)){o.x=x;o.z=z;}
-          else{o.vx*=-.12;o.vz*=-.12;}
-          const drag=Math.exp(-dt*3.35);o.vx*=drag;o.vz*=drag;
-          y+=max(0,o.lift*t-4.905*t*t);
-          const fall=min(1,t*4.5);
-          o.model.rotation.z=fall*1.51+sin(t*21)*fall*Math.exp(-4*t)*.42;
-          y+=sin(o.model.rotation.z)*o.r*.83;
-        }else y+=o.r*.83;
+        o.life=max(.001,o.life-dt);
+        advanceProp(o,dt,this.cars,this.props);
       }
-      o.model.position.set(o.x,y,o.z);o.model.visible=dist(p,o)<66;
+      propPose(o);o.model.visible=dist(p,o)<66;
     }
   }
   tick(dt,indoors){
@@ -733,7 +825,13 @@ export class StreetLife{
     if(indoors)return;
     for(const c of this.cars){
       if(c.collision&&(c.collision.age+=dt)>1.35)c.collision=null;
-      if(!c.active||c.task!=='parked'||!(c.speed||c.slip||c.spin))continue;
+      if(!c.active||c===p.car)continue;
+      if(c.recover>0&&c.task!=='parked'){
+        c.recover=max(0,c.recover-dt);c.brake=true;
+        c.steer=blend(c.steer,0,6,dt);
+        if(c.recover<=0)continue;
+      }else if(c.task!=='parked')continue;
+      if(!(c.speed||c.slip||c.spin))continue;
       // Tire friction and the parking brake dissipate a received impulse.
       c.speed=Math.sign(c.speed)*max(0,abs(c.speed)-dt*7.6);
       if(abs(c.slip||0)+abs(c.spin||0)<.017)c.slip=c.spin=0;

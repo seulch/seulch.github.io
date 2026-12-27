@@ -44,7 +44,7 @@ test('thin streetlamp catches every bumper, including reverse and long frame int
       let event;
       for(let i=0;i<hz&&!event;i++)({event}=travel(c,1/hz,0));
       assert.equal(event?.material,'streetlamp');
-      assert.ok(abs(dist(c,lamp)-dimensions(type).L-.19)<.38);
+      assert.ok(abs(dist(c,lamp)-dimensions(type).L-.19-(dir>0?.069:.074))<.38);
       assert.ok(c.speed*dir<=0&&abs(c.speed)<5.1);
       const hit=markImpact(c,event);
       assert.ok(dir*hit.forward>.93&&abs(hit.side)<.01);
@@ -68,8 +68,8 @@ test('walking stops at posts, benches, scooters and parked vehicles without bloc
   }
   const a=car(center,arterial.yaw),p=at(a,a.yaw,-4);
   walk(p,sin(a.yaw)*5,cos(a.yaw)*5,.32,[a]);
-  assert.ok(abs(dist(a,p)-2.67)<.001);
-  const clear=at(a,a.yaw,-4,1.31);
+  assert.ok(abs(dist(a,p)-(2.35+.074+.32))<.001);
+  const clear=at(a,a.yaw,-4,1.47);
   assert.equal(walk(clear,sin(a.yaw)*6,cos(a.yaw)*6,.32,[a]),false);
 });
 
@@ -115,10 +115,13 @@ test('a pre-update save inside a lamp is separated locally without losing its he
 });
 
 test('a scooter yields once at speed, with all three components sharing one fall',()=>{
-  const q=streetPlan(map).clutter.find(e=>e.scooter).frame;
-  const yaw=places.garage.yaw+PI,c=car(at(q,yaw,-6),yaw,13);
+  // Use the shop's clear side. The garage scooter is pinned from this
+  // direction and must stop the car on the first substep, tested below.
+  const q=streetPlan(map).clutter.filter(e=>e.scooter)[1].frame;
+  const yaw=q.yaw+5*PI/18,c=car(at(q,yaw,-6),yaw,13);
   let hits=0;
-  for(let i=0;i<15;i++)travel(c,1/60,0,[],[],()=>hits++);
+  for(let i=0;i<28&&!hits;i++)travel(c,1/60,0,[],[],()=>hits++);
+  assert.equal(q.motion.hit?.pinned,false);
   assert.equal(hits,1);assert.ok(q.motion.hit);
   assert.ok(c.speed<13&&c.speed>10);
   const {dx,dz,sign,twist}=q.motion.hit;
@@ -142,7 +145,9 @@ test('a scooter pinned against the garage tips after reversing and stays solid o
     }
   }
   try{
-    step(22);
+    step(15);
+    assert.ok(c.speed<=0&&fits(c),'stops on the first contact frame');
+    step(7);
     const impact=q.motion.hit;
     assert.ok(impact.pinned&&impact.t===0);
     assert.ok(c.speed<=0&&hits===1);
@@ -178,4 +183,97 @@ test('a shop crash keeps the menu board, bins and neighboring fixtures separate'
       }
     }finally{tickDebris(places.coex,15,[]);}
   }
+});
+
+test('lamp at the garage folds only the struck mirror without kicking the chassis',()=>{
+  const c=car({x:-1144.877,z:725.455},PI/8);
+  assert.equal(fits(c),false);
+  const {event}=travel(c,1/60,0);
+  assert.equal(event,undefined);
+  assert.equal(c.folded,1);
+  assert.equal(fits(c),true);
+  // Check walking clearance away from the lamp itself.
+  Object.assign(c,center,{yaw:arterial.yaw});
+  const point=at(c,c.yaw,.84,1.37);
+  assert.equal(footHit(point.x,point.z,.32,[c]),undefined);
+  c.folded=0;
+  assert.ok(footHit(point.x,point.z,.32,[c]));
+});
+
+test('all street trees leave space around signal posts across streaming boundaries',()=>{
+  for(const p of streetPlan(map).obstacles)if(p.kind==='tree'){
+    for(const q of near(p.x,p.z))if(q.kind==='signal')assert.ok(dist(p,q)>=1.42);
+  }
+});
+
+test('light objects cannot stop the car as if they were a concrete wall',()=>{
+  for(const [x,z,yaw,first] of [[-1473.87884,392.42034,2.27716,'menu board'],[81.71637,291.87777,4.02468,'refuse']]){
+    const c=car({x,z},yaw,25),hits=[];
+    try{
+      for(let i=0;i<18;i++){
+        const {event}=travel(c,1/60,0,[c],[],o=>hits.push(o.kind));
+        tickDebris(c,1/60,[c]);
+        if(event){
+          assert.ok(!['cardboard','refuse','menu board','recycling bin'].includes(event.material),event.material);
+          break;
+        }
+        assert.ok(c.speed>17);
+      }
+      assert.equal(hits[0],first);
+    }finally{tickDebris({x:1e4,z:1e4},20,[]);}
+  }
+});
+
+test('cones and bins stay solid to people and a second car throughout a fall',async()=>{
+  const {standProp,propBody}=await import('../loose-props.js');
+  const {advanceProp}=await import('../street-physics.js');
+  for(const hz of [12,30,60,120])for(const kind of ['cone','bin']){
+    const yaw=arterial.yaw,o={...center,kind,r:kind==='cone'?.235:.325};
+    standProp(o,yaw);
+    for(const speed of [10,6]){
+      const c=car(at(o,yaw,-4.1),yaw,speed),start={...o};
+      let touched=0;
+      for(let i=0;i<hz*.44;i++){
+        travel(c,1/hz,0,[c],[o],()=>touched++);
+        advanceProp(o,1/hz,[c],[o]);
+        assert.ok(!bodyHit(carBox(c),propBody(o)),kind+' under the car at '+hz+' Hz');
+        assert.ok(footHit(o.x,o.z,.25,[],[o]));
+      }
+      assert.ok(touched);
+      assert.ok(dist(start,o)>1.09);
+      for(let i=0;i<2*hz;i++)advanceProp(o,1/hz,[],[o]);
+      assert.ok(o.sleep&&o.tilt===PI/2);
+    }
+  }
+});
+
+test('folded wings still sweep parked mirrors, and plate brackets cannot pass through each other',()=>{
+  const yaw=arterial.yaw;
+  for(const folded of [2,3]){
+    const c=car(at(center,yaw,-4),yaw,4),b=car(at(center,yaw,0,1.957),yaw,0,'sedan');
+    c.folded=folded;
+    for(let i=0;i<65;i++)travel(c,1/60,0,[c,b]);
+    assert.equal(b.folded,2);
+    assert.ok(c.speed>=3.99);
+  }
+  const a=car(center,yaw),b=car(at(center,yaw,4.685),yaw,0,'sedan');
+  assert.equal(fits(a,[b]),false);
+  Object.assign(b,at(center,yaw,4.818));
+  assert.equal(fits(a,[b]),true);
+});
+
+test('a shortened crumple zone leaves axle position, mirrors and vehicle origin stable',async()=>{
+  const {mirrorBox,bumperBox}=await import('../collision.js');
+  const c=car(center,arterial.yaw);
+  const original=carBox(c),mirror=mirrorBox(original,1);
+  c.model={userData:{bumper:{active:true,front:2.11,rear:2.35,nose:.012,tail:.074}}};
+  const crushed=carBox(c);
+  assert.ok(dist(mirrorBox(crushed,1),mirror)<1e-8);
+  assert.ok(dist(bumperBox(crushed,-1),bumperBox(original,-1))<1e-8);
+  assert.ok(abs(original.L-crushed.L-.12)<1e-8);
+  for(let i=0;i<120;i++)travel(c,1/60,0);
+  assert.ok(dist(c,center)<1e-8);
+  c.speed=6;
+  for(let i=0;i<60;i++)travel(c,1/60,0);
+  assert.ok(abs(dist(c,center)-6)<1e-8);
 });

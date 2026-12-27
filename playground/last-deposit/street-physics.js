@@ -1,6 +1,7 @@
+import {propBody,pushProp,stepProp} from './loose-props.js';
 import * as map from './map.js';
-import {streetObstacles} from './street-obstacles.js';
-import {streetIndex,carBox,bodyHit,diskHit,collider,impact,dimensions,overlaps} from './collision.js';
+import {streetObstacles,loosePose} from './street-obstacles.js';
+import {streetIndex,carBox,bodyHit,diskHit,collider,impact,dimensions,overlaps,vehicleHit,mirrorBox,bumperHit,bumperBox} from './collision.js';
 
 const {abs,sin,cos,min,max,hypot,ceil,exp}=Math;
 const {limits,clamp,inWater}=map;
@@ -12,9 +13,6 @@ export function near(x,z){
   if(!query)query=streetIndex(map.solids.concat(streetObstacles(map)));
   return query(x,z);
 }
-function propBody(p){
-  return {x:p.x,z:p.z,kind:p.kind,r:p.r,dx:p.r,dz:p.r};
-}
 export function footHit(x,z,r,cars=none,props=none,except=null){
   for(const q of near(x,z)){
     if(q.motion?.hit&&!q.motion.hit.pinned)continue;
@@ -22,16 +20,22 @@ export function footHit(x,z,r,cars=none,props=none,except=null){
     if(h)return h;
   }
   for(const m of fallen){
-    if(m.hit.pinned||m.hit.t<.24||m.kg<10)continue;
-    const h=diskHit(x,z,r,m.hit.body);
+    if(m.hit.pinned||m.hit.crushed)continue;
+    const h=diskHit(x,z,r,m.hit.current);
     if(h)return h;
   }
   for(const c of cars){
     if(!c.active||c===except||abs(c.x-x)>3.5||abs(c.z-z)>3.5)continue;
-    const h=diskHit(x,z,r,carBox(c));
+    const a=carBox(c);
+    const h=diskHit(x,z,r,a)||diskHit(x,z,r,bumperBox(a,1))||diskHit(x,z,r,bumperBox(a,-1));
     if(h)return h;
+    for(const side of [-1,1]){
+      if(c.folded&(side>0?1:2))continue;
+      const wing=diskHit(x,z,r,mirrorBox(a,side));
+      if(wing)return wing;
+    }
   }
-  for(const o of props)if(o.life<=0&&abs(o.x-x)<1&&abs(o.z-z)<1){
+  for(const o of props)if(!o.absent&&!o.crushed&&abs(o.x-x)<1.5&&abs(o.z-z)<1.5){
     const h=diskHit(x,z,r,propBody(o));
     if(h)return h;
   }
@@ -76,7 +80,17 @@ export function tickDebris(p,dt,cars){
     // hood. Keep its original colliders until the car backs out of the way.
     if(hit.pinned)hit.pinned=cars.some(c=>c.active!==false&&
       abs(c.x-q.x)<7&&abs(c.z-q.z)<7&&bodyHit(carBox(c),hit.body));
-    if(!hit.pinned)hit.t+=dt;
+    if(hit.crushed)hit.flatten=min(1,hit.flatten+dt*16);
+    else if(!hit.pinned&&hit.t<1.8){
+      const t=hit.t;
+      hit.t+=dt;
+      const shape=movingBody(q);
+      // If a vehicle follows the tipping object, hold the fall at contact
+      // until the body can move again. Never swing the top through a hood.
+      if(cars.some(c=>c.active!==false&&abs(c.x-shape.x)<4.5&&abs(c.z-shape.z)<4.5&&bodyHit(carBox(c),shape))){
+        hit.t=t;
+      }else hit.current=shape;
+    }
     if(hit.age>12&&hypot(p.x-q.x,p.z-q.z)>110&&
       !cars.some(c=>c.active&&abs(c.x-q.x)<4&&abs(c.z-q.z)<4)){
       q.hit=null;fallen.delete(q);
@@ -90,6 +104,14 @@ function landing(m,yaw,sign,x,z){
   const center=map.offset({x:m.x+x,z:m.z+z},yaw,sign*m.height*.5);
   return collider({...center,yaw,w:m.halfWidth*2+.028,l:m.height+.04,kind:m.kind});
 }
+// The horizontal footprint changes continuously as an object tips. Share
+// position, tilt and yaw with the visible mesh, including the rebound.
+function movingBody(m){
+  const {x,z,tilt,yaw}=loosePose(m);
+  const center=map.offset({x,z},yaw,sin(tilt)*m.height*.5);
+  const w=m.halfWidth*2+.028,l=m.depth*2*abs(cos(tilt))+m.height*abs(sin(tilt));
+  return collider({...center,yaw,w,l:max(l,abs(sin(tilt))*(m.height+.04)),kind:m.kind});
+}
 function obstruction(body,m){
   let deepest;
   const check=q=>{
@@ -97,9 +119,9 @@ function obstruction(body,m){
     if(h&&(!deepest||h.depth>deepest.depth))deepest=h;
   };
   for(const q of near(body.x,body.z)){
-    if(q.motion!==m&&!q.motion?.hit)check(q);
+    if(q.motion!==m&&(!q.motion?.hit||q.motion.hit.pinned))check(q);
   }
-  for(const o of fallen)if(o!==m)check(o.hit.body);
+  for(const o of fallen)if(o!==m&&!o.hit.crushed)check(o.hit.current);
   return deepest;
 }
 function displace(c,q,h,onProp){
@@ -154,31 +176,48 @@ function displace(c,q,h,onProp){
     }
   }
   const body=landing(m,m.yaw+twist,sign,dx,dz);
-  const pinned=m.kind==='delivery scooter'&&!!bodyHit(carBox(c),body);
-  m.hit={t:0,age:0,pinned,pressed:pinned?preferred:0,dx,dz,sign,twist,body,
+  const pinned=m.kg>60&&!!bodyHit(carBox(c),body);
+  m.hit={t:0,age:0,pinned,pressed:pinned?preferred:0,dx,dz,sign,twist,body,slideX:0,slideZ:0,
     lift:pinned?0:min(2.1,throwDist*1.6),
     rate:clamp(speed*.25+2.65-m.kg*.009,2.2,7.4)};
+  m.hit.current=movingBody(m);
   fallen.add(m);
   const factor=1/(1+m.kg/(dimensions(c.type).mass*1000));
   c.speed*=factor;c.slip=(c.slip||0)*factor;
   if(onProp)onProp(m,c,h,speed);
-  return true;
+  return !pinned;
 }
-// On a second impact, slide a fallen scooter until the pavement is
-// blocked. Leave the original position untouched for streaming and reset.
-function pushScooter(m,h,car){
-  const {body}=m.hit;
-  const x=-h.nx*(h.depth+.001),z=-h.nz*(h.depth+.001);
-  if(h.depth>.21)return false;
-  body.x+=x;body.z+=z;
-  const shiftX=m.hit.dx+x,shiftZ=m.hit.dz+z;
-  if(hypot(shiftX,shiftZ)>10||inWater(body.x,body.z)||obstruction(body,m)){
-    body.x-=x;body.z-=z;return false;
+// A displaced object stays solid. Move both its current footprint and the
+// reserved landing point by the same distance on subsequent bumper nudges.
+function pushDebris(m,h,car,a){
+  const hit=m.hit,{body,current}=hit;
+  const ox=current.x,oz=current.z;
+  // Clear the bumper, then slide along a wall or adjacent fixture. Check the
+  // actual tipping body here. A reserved landing area isn't a solid object.
+  for(let i=0;i<5;i++){
+    current.x-=h.nx*(h.depth+.001);current.z-=h.nz*(h.depth+.001);
+    const block=obstruction(current,m);
+    if(block){
+      current.x+=block.nx*(block.depth+.001);current.z+=block.nz*(block.depth+.001);
+    }
+    h=bodyHit(a,current);
+    const x=current.x-ox,z=current.z-oz,d=hypot(x,z);
+    if(d>.32||inWater(current.x,current.z))break;
+    if(!h){
+      if(block&&obstruction(current,m))break;
+      body.x+=x;body.z+=z;hit.slideX+=x;hit.slideZ+=z;
+      const drag=exp(-.00096*m.kg*d);
+      car.speed*=drag;car.slip=(car.slip||0)*drag;
+      return true;
+    }
   }
-  m.hit.dx=shiftX;m.hit.dz=shiftZ;
-  // Dissipate rolling momentum by distance, independently of frame rate.
-  const drag=exp(-.11*h.depth);
-  car.speed*=drag;car.slip=(car.slip||0)*drag;
+  current.x=ox;current.z=oz;
+  // Light items caught between metal and masonry buckle under the wheels.
+  // A delivery scooter, on the other hand, can physically pin the vehicle.
+  if(m.kg>60||hypot(car.speed,car.slip||0)<.5+m.kg*.135)return false;
+  hit.crushed=true;hit.flatten=0;
+  const factor=1/(1+2.4*m.kg/(dimensions(car.type).mass*1000));
+  car.speed*=factor;car.slip=(car.slip||0)*factor;
   return true;
 }
 function fixedContact(a,car,onProp){
@@ -187,8 +226,8 @@ function fixedContact(a,car,onProp){
   let best;
   for(const q of near(a.x,a.z)){
     const hit=q.motion?.hit;
-    if(hit&&(!hit.pinned||!hit.age))continue;
-    const h=bodyHit(a,q);
+    if(hit&&!hit.pinned)continue;
+    const h=bodyHit(a,q)||(!q.motion&&a.kind==='vehicle'&&bumperHit(a,q));
     if(h&&!hit&&q.motion&&car&&displace(car,q,h,onProp))continue;
     if(h&&(!best||h.depth>best.depth)){
       best=h;h.kind=q.kind;
@@ -196,15 +235,48 @@ function fixedContact(a,car,onProp){
   }
   if(best)return best;
   for(const m of fallen){
-    if(m.kind!=='delivery scooter'||m.hit.pinned||!m.hit.age)continue;
-    const h=bodyHit(a,m.hit.body);
-    if(!h||car&&m.hit.t>.38&&pushScooter(m,h,car))continue;
+    if(m.hit.pinned||m.hit.crushed)continue;
+    const h=bodyHit(a,m.hit.current)||(m.hit.t>.43&&bodyHit(a,m.hit.body));
+    if(!h||car&&pushDebris(m,h,car,a))continue;
     h.kind=m.kind;return h;
   }
 }
+// A side-swipe folds the struck pod against its own door. Body panels
+// continue along the obstruction until a rigid part actually touches it.
+function wings(a,car,cars,skip=car,fold=false){
+  let mask=0;
+  const left=car.folded&1?null:mirrorBox(a,1),right=car.folded&2?null:mirrorBox(a,-1);
+  if(left||right)for(const q of near(a.x,a.z)){
+    if(q.height<(left||right).bottom||q.motion?.hit&&!q.motion.hit.pinned)continue;
+    if(left&&bodyHit(left,q))mask|=1;
+    if(right&&bodyHit(right,q))mask|=2;
+  }
+  // The other car can be stationary, or already missing its mirrors.
+  // Check both participants even if only one of them is moving.
+  for(const o of cars){
+    if(o===skip||o===car||!o.active||abs(a.x-o.x)>4.9||abs(a.z-o.z)>4.9)continue;
+    const vehicle=carBox(o);
+    if(left&&bodyHit(left,vehicle))mask|=1;
+    if(right&&bodyHit(right,vehicle))mask|=2;
+    if(o.folded===3)continue;
+    for(const dir of [-1,1]){
+      const bit=dir>0?1:2;
+      if(o.folded&bit)continue;
+      const pod=mirrorBox(vehicle,dir);
+      const hitLeft=left&&bodyHit(left,pod),hitRight=right&&bodyHit(right,pod);
+      if(hitLeft)mask|=1;
+      if(hitRight)mask|=2;
+      if(hitLeft||hitRight||bodyHit(a,pod)||bumperHit(a,pod)){
+        if(!fold)return 1;
+        o.folded|=bit;
+      }
+    }
+  }
+  return mask;
+}
 export function fits(car,cars=none,except=car){
   const a=carBox(car);
-  return !fixedContact(a)&&!wet(a)&&!cars.some(c=>c!==except&&c.active&&overlaps(car,c));
+  return !fixedContact(a)&&!wet(a)&&!wings(a,car,cars,except)&&!cars.some(c=>c!==except&&c.active&&overlaps(car,c));
 }
 // An older checkpoint can be inside a street object that used to have no
 // shape. Prefer a short separating move over relocation to another street.
@@ -214,7 +286,7 @@ export function settle(car){
   const origin={x:car.x,z:car.z};
   for(let i=0;i<10;i++){
     const h=fixedContact(at);
-    if(!h&&!wet(at)){car.x=at.x;car.z=at.z;return;}
+    if(!h&&!wet(at)){car.x=at.x-at.s*at.shift;car.z=at.z-at.c*at.shift;return;}
     if(!h)break;
     at.x+=h.nx*(h.depth+.012);at.z+=h.nz*(h.depth+.012);
   }
@@ -226,49 +298,42 @@ export function settle(car){
 export function resetDynamics(car){
   car.spin=car.slip=0;car.collision=null;
 }
-// Props have their own mass. A cone folds well before a bin moves. A slow
-// bumper can nudge either, while a pedestrian cannot simply walk through it.
-function pushProp(a,c,o,props,onProp){
-  if(o.life>0||abs(o.x-a.x)>3.2||abs(o.z-a.z)>3.2)return;
-  const h=bodyHit(a,propBody(o));
-  if(!h)return;
-  const speed=hypot(c.speed,c.slip||0);
-  const force=o.kind==='bin'?2.1:.62;
-  if(speed>force){
-    if(onProp)onProp(o,c,h,speed);
-    c.speed*=o.kind==='bin'?.955:.994;
-    return;
-  }
-  const x=o.x-h.nx*(h.depth+.002),z=o.z-h.nz*(h.depth+.002);
-  if(!footHit(x,z,o.r)&&!inWater(x,z)&&!props.some(p=>p!==o&&p.life<=0&&hypot(p.x-x,p.z-z)<o.r+p.r)){
-    o.x=x;o.z=z;
-  }else{
-    a.x+=h.nx*(h.depth+.001);a.z+=h.nz*(h.depth+.001);
-    impact(c,null,h,o.kind);
-  }
+function propObstruction(a){
+  if(inWater(a.x,a.z))return {nx:0,nz:0,depth:1};
+  return fixedContact(a);
+}
+export function advanceProp(o,dt,cars,props){
+  stepProp(o,dt,cars,props,propObstruction);
 }
 // Integrate the whole rotating body in bounded increments. At 170 km/h
 // this still tests each 16 cm of travel, including the outer bumper arc.
 // Positional projection removes overlap separately from the velocity
 // impulse, so holding the throttle into a wall cannot repeatedly bounce.
-export function travel(c,dt,yawRate,cars=none,props=none,onProp){
+export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash){
   const angular=yawRate+(c.spin||0);
   const steps=max(1,ceil((hypot(c.speed,c.slip||0)+abs(angular)*2.72)*dt/.16));
   const slice=dt/steps,a={},otherBox={};
   let strongest,blocked;
   function resolve(h,other){
     const event=impact(c,other,h,h.kind);
+    if(event&&event.loss>=1.25)onCrash?.(c,event);
     if(event&&(!strongest||strongest.loss<event.loss))strongest=event;
     if(other)blocked=other;
     a.x+=h.nx*(h.depth+.0003);a.z+=h.nz*(h.depth+.0003);
   }
   for(let i=0;i<steps;i++){
     const ox=c.x,oz=c.z,oldYaw=c.yaw;
-    c.yaw+=(yawRate+(c.spin||0))*slice;
+    // Rotate the chassis under its momentum during an impact skid. Steering
+    // changes the path through tyre grip, collision yaw must not do so.
+    const spin=(c.spin||0)*slice;
+    c.yaw+=yawRate*slice+spin;
+    if(spin){
+      const f=c.speed,l=c.slip||0;
+      c.speed=f*cos(spin)+l*sin(spin);c.slip=l*cos(spin)-f*sin(spin);
+    }
     carBox(c,a);
     const dx=(a.s*c.speed+a.c*(c.slip||0))*slice,dz=(a.c*c.speed-a.s*(c.slip||0))*slice;
     a.x+=dx;a.z+=dz;
-    for(const o of props)pushProp(a,c,o,props,onProp);
     let clear=false;
     for(let j=0;j<6;j++){
       const h=fixedContact(a,c,onProp);
@@ -276,9 +341,14 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp){
       let hit=false;
       for(const other of cars){
         if(other===c||!other.active||abs(a.x-other.x)>5.5||abs(a.z-other.z)>5.5)continue;
-        const q=bodyHit(a,carBox(other,otherBox));
+        const q=vehicleHit(a,carBox(other,otherBox));
         if(!q)continue;
         q.kind='vehicle';resolve(q,other);hit=true;break;
+      }
+      if(hit)continue;
+      for(const o of props){
+        const h=pushProp(a,c,o,cars,props,propObstruction,onProp);
+        if(h){resolve(h);hit=true;break;}
       }
       if(!hit){clear=true;break;}
     }
@@ -290,7 +360,8 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp){
       }
       c.spin=0;break;
     }
-    c.x=a.x;c.z=a.z;
+    c.x=a.x-a.s*a.shift;c.z=a.z-a.c*a.shift;
+    c.folded|=wings(a,c,cars,c,true);
     c.slip=(c.slip||0)*exp(-slice*4.7);
     c.spin=(c.spin||0)*exp(-slice*5.5);
   }

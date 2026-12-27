@@ -470,3 +470,30 @@ kbd{border:1px solid #f5f5ef88;padding:3px 7px;border-radius:3px;font:inherit;fo
   .touch-ui .panel .menu-row,.touch-ui .preferences .setting{font-size:14px}
   .touch-ui .panel.preferences .setting{grid-template-columns:98px 1fr 40px}
 }
+
+/* Keep the actor's sight line above the captions. Remote speakers retain
+   their contact photograph, with the listener visible in the scene. */
+#layer.dialogue.cinematic{background:linear-gradient(0deg,#020508fa 0%,#03070dc9 17%,#02050954 32%,transparent 48%)}
+#layer.cinematic .speech{display:flex;width:min(90%,870px);margin-bottom:clamp(10px,4dvh,54px);gap:18px;padding:0;border:0;background:none;box-shadow:none;align-items:flex-start}
+#layer.cinematic .words{flex:1;min-width:0;padding:0;gap:9px;text-shadow:0 1px 5px #000}
+#layer.cinematic .words strong{padding:0;min-height:0;align-items:center;font-size:16px;font-weight:800}
+#layer.cinematic .words p{color:#fff;font-size:clamp(18px,1.48vw,24px);line-height:1.36;text-wrap:balance}
+#layer.cinematic .mini{color:#c9d0d6;font-weight:500}
+#layer.cinematic .words footer{border-top:1px solid #e8f2ff35;padding-top:7px}
+#layer.cinematic .portrait{position:static;align-self:flex-start;flex:none;width:61px;height:61px;min-height:0;border:1px solid #ffffff5c;border-radius:50%;font-size:24px}
+#layer.cinematic.speaker .portrait{display:none}
+@media(max-width:650px),(max-height:490px){
+  #layer.cinematic .speech{gap:10px;margin-bottom:max(5px,env(safe-area-inset-bottom));width:94%}
+  #layer.cinematic .words{gap:5px}
+  #layer.cinematic .words p{font-size:16px}
+  #layer.cinematic .words strong{font-size:15px}
+  #layer.cinematic .portrait{width:43px;height:43px}
+  #layer.cinematic .words footer{padding-top:1px;margin:0}
+}
+@media(max-height:440px) and (orientation:landscape){
+  #layer.dialogue.cinematic{background:linear-gradient(0deg,#010508fa,#010508bb 26%,transparent 54%)}
+  #layer.cinematic .speech{width:96%;margin-bottom:0}
+  #layer.cinematic .words p{font-size:15px;line-height:1.24}
+  #layer.cinematic .words{gap:3px}
+  #layer.cinematic .words footer{font-size:13px;border:0}
+}

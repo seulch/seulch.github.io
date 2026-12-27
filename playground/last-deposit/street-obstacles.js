@@ -88,6 +88,21 @@ function sectors({roads,streetSamples,solids,places,parks,offset,rng,inside,road
       }
     }
   }
+  // Preserve the seeded layout on the rest of the block. A signal can
+  // belong to another streaming tile at a corner, so check both sides.
+  const signals=new Map(),cell=(x,z)=>Math.floor(x/8)*4096+Math.floor(z/8);
+  for(const q of plan.obstacles)if(q.kind==='signal'){
+    const k=cell(q.x,q.z);
+    if(!signals.has(k))signals.set(k,[]);
+    signals.get(k).push(q);
+  }
+  function clearOfSignal(p){
+    const k=cell(p.x,p.z);
+    for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
+      if(signals.get(k+i*4096+j)?.some(q=>dist(p,q)<1.42))return false;
+    }
+    return true;
+  }
   const random=rng(2803);
   for(const poly of parks){
     const x=poly.map(q=>q[0]),z=poly.map(q=>q[1]);
@@ -100,6 +115,7 @@ function sectors({roads,streetSamples,solids,places,parks,offset,rng,inside,road
   for(const q of groups.values()){
     const random=rng(4211+q.x*7+q.z*31),lights=[];
     const tree=(p,h,variant)=>{
+      if(!clearOfSignal(p))return null;
       post(p,Math.min(.32,h*.029),h,'tree');
       return {x:p.x,z:p.z,h,variant};
     };
@@ -116,7 +132,7 @@ function sectors({roads,streetSamples,solids,places,parks,offset,rng,inside,road
       lights.push({p,x,side,transformer,planting});
     }
     q.lights=lights;
-    q.trees=q.trees.map(p=>tree(p,6.4+random()*6,random()>.6));
+    q.trees=q.trees.map(p=>tree(p,6.4+random()*6,random()>.6)).filter(Boolean);
   }
 }
 
@@ -314,10 +330,10 @@ function landmarks({places,solids},plan,box){
 function movable(p,kind,depth,kg,halfWidth,height){
   return {x:p.x,z:p.z,yaw:p.yaw,kind,depth,kg,halfWidth,height,hit:null};
 }
-export function poseLoose(model,shadow,motion,baseY){
+export function loosePose(motion){
   const hit=motion.hit;
   const t=hit?Math.min(hit.t,1.8):0;
-  const travel=hit?1-Math.exp(-3.9*t):0;
+  const travel=hit?1-Math.exp(-hit.rate*1.74*t):0;
   const tip=hit?Math.min(1,t*hit.rate):0;
   const restSide=hit&&motion.rest?.[hit.sign>0?1:0];
   const rest=restSide?.angle??1.54;
@@ -329,7 +345,7 @@ export function poseLoose(model,shadow,motion,baseY){
   const lean=pressure?hit.pressed*pressure*(.31*rock-.126*(1-Math.exp(-9*hit.age))):0;
   const tilt=hit?lean+hit.sign*(rest*tip*tip-.16*abs(sin(elapsed*28))*Math.exp(-6*elapsed)):0;
   const bounce=hit?max(0,hit.lift*t-4.905*t*t):0;
-  const x=motion.x+(hit?hit.dx*travel:0),z=motion.z+(hit?hit.dz*travel:0);
+  const x=motion.x+(hit?hit.dx*travel+hit.slideX:0),z=motion.z+(hit?hit.dz*travel+hit.slideZ:0);
   const yaw=motion.yaw+(hit?hit.twist*travel+.063*rock*pressure:0);
   let lift=motion.depth*abs(sin(tilt));
   const support=motion.rest?.[tilt>0?1:0];
@@ -337,8 +353,18 @@ export function poseLoose(model,shadow,motion,baseY){
     const k=Math.min(24,abs(tilt)*24/support.angle),i=Math.min(23,Math.floor(k));
     lift=support.heights[i]*(1-k+i)+support.heights[i+1]*(k-i);
   }
-  model.position.set(x,baseY+lift+bounce,z);
-  model.rotation.set(tilt,yaw,0,'YXZ');
+  return {x,z,yaw,tilt,lift:lift+bounce};
+}
+export function poseLoose(model,shadow,motion,baseY){
+  const {hit}=motion;
+  const {x,z,yaw,tilt,lift}=loosePose(motion);
+  const squeeze=hit?.flatten||0;
+  const skew=squeeze*sin(motion.x*31+motion.z*7);
+  const fold=squeeze?abs(sin(24*hit.age))*Math.exp(-hit.age*4)*squeeze:0;
+  model.scale.y=model.scale.x*(1-squeeze*(1-(.097+.029*skew)/motion.height)+.14*fold);
+  model.scale.z=model.scale.x*(1-.24*squeeze+.10*skew);
+  model.position.set(x+.049*skew,baseY+lift*(1-squeeze)+squeeze*.042,z);
+  model.rotation.set(tilt*(1-squeeze)+.082*skew,yaw+.29*skew,.079*skew,'YXZ');
   if(shadow){
     shadow.position.set(x,baseY,z);
     shadow.rotation.y=yaw;

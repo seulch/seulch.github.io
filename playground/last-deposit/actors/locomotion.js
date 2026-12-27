@@ -208,7 +208,12 @@ function facing(group,r,step,target,amount) {
     turn=0;
     r.reverse=false;
   }
-  r.heading=lerp(r.heading||0,turn*amount,step?1-exp(-step*17):1);
+  const oldHeading=r.heading||0;
+  const desired=lerp(oldHeading,turn*amount,step?1-exp(-step*17):1);
+  // Sliding past a bumper can reverse the measured lateral velocity in
+  // one tick. Keep the hips turning through the intervening angles.
+  r.heading=step&&(r.role==='mina'||r.role==='tae')?
+    oldHeading+clamp(desired-oldHeading,-4.8*step,4.8*step):desired;
   const dyaw=yaw-(r.lastYaw??yaw);
   r.lastYaw=yaw;
   const turnRate=step?clamp(atan2(sin(dyaw),cos(dyaw))/step,-3.3,3.3):0;
@@ -327,6 +332,16 @@ export function moveBody(group,r,step,target,pose) {
   neck.rotation.set(-.62*bow+.007*breath,-.069*armWave+look*.31-.21*(r.heading-counter),lean*.52);
   head.rotation.set(.016+.013*sin(time*1.56)-.29*bow,-.036*armWave+look*.69-.20*(r.heading-counter),
     .013*sin(time*1.33)+.02*weightShift+lean*.4);
+  if((r.role==='mina'||r.role==='tae')&&!seated&&!down){
+    // Eyes find the subject first. The neck follows, then the shoulders.
+    const target=(controls.attention||0)*(1-k);
+    r.focus=lerp(r.focus||0,target,damp(9));
+    r.shoulder=lerp(r.shoulder||0,r.focus,damp(5));
+    chest.rotation.y+=r.shoulder*.16;
+    neck.rotation.y+=r.focus*.27;
+    head.rotation.y+=r.focus*.47;
+    head.rotation.z-=r.focus*.038;
+  }
   if(r.role==='civilian'&&!seated&&!down){
     // Follow the source of a horn or impact, then recoil at the shoulders.
     const turn=controls.glance||0,brace=controls.flinch||0;
