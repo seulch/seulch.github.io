@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#090f12">
+  <title>Last Deposit — A Gangnam crime thriller</title>
+  <meta name="description" content="One night in Seoul. Three friends, forty-two families and a missing deposit. A single-player 3D heist game by Matt An.">
+  <meta property="og:image" content="https://seulch.github.io/playground/last-deposit/art/cover.webp">
+  <link rel="icon" href="./art/icon.svg">
+  <link rel="preload" href="./art/cover.webp" as="image">
+  <link rel="preload" href="./art/anton.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="./game.css">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <main id="stage">
+    <canvas id="scene" aria-label="Last Deposit 3D game world"></canvas>
+    <div id="veil"></div>
+    <div id="hud" hidden>
+      <div id="damage"></div>
+      <section id="task"><div class="kicker" id="chapter"></div><strong id="objective"></strong><p id="detail"></p><div id="timer"></div></section>
+      <section id="status"><div id="cash"></div><div id="pursuit"></div><div id="loadout"></div></section>
+      <div id="radar"><canvas id="minimap" width="440" height="326"></canvas><div class="location"><div><b id="where"></b><small lang="ko" id="street-name"></small></div><span id="clock"></span></div><div class="bar"><i id="hp"></i></div><div class="bar auto"><i id="carHP"></i></div></div>
+      <div id="speed"></div><div id="way" hidden></div><div id="reticle"></div>
+      <div id="prompt"></div><div id="toast" role="status"></div><div id="quick"></div><div id="fps"></div>
+    </div>
+    <section id="title">
+      <div class="menu-top"><a class="portfolio-link" href="../../#playground"><span>‹</span> Playground</a>
+        <button class="screen" data-action="fullscreen" aria-label="Toggle fullscreen" title="Fullscreen">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+        </button>
+      </div>
+      <div class="lockup">
+        <div class="hangul" lang="ko"><i></i>마지막 보증금</div>
+        <h1>Last<br>Deposit<span>.</span></h1>
+        <div class="strap">Gangnam, Seoul <em></em> 21:30 KST</div>
+        <div id="menu-buttons">
+          <button class="main-action" data-action="story"><span id="start-label">Start story</span><b>↵</b></button>
+          <button data-action="roam">Free roam</button>
+          <button id="new-game" data-action="new" hidden>New story</button>
+          <button data-action="settings">Settings</button>
+          <button data-action="help">How to play</button>
+        </div>
+      </div>
+      <div id="menu-foot"><div id="resume-label">Single player <em></em> Keyboard &amp; mouse</div><button data-action="credits">Credits</button></div>
+    </section>
+    <section id="layer" hidden></section>
+    <div id="loading" hidden><div class="loader"><i></i><h2>Gangnam</h2><p id="progress">Waking up the city</p><div class="load-line"></div></div></div>
+    <input type="file" accept=".json,application/json" id="import" hidden>
+    <noscript>JavaScript and WebGL 2 are needed to launch this game.</noscript>
+  </main>
+</body>
+</html>

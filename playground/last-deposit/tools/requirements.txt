@@ -1,0 +1,5 @@
+mapbox_earcut==2.1.0
+networkx==3.7
+numpy==2.5.5
+osmium==4.4.0
+shapely==2.2.0

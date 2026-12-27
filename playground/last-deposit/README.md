@@ -1,0 +1,45 @@
+# Last Deposit
+
+[Play in a desktop browser](https://seulch.github.io/playground/last-deposit/) · [Matt An’s Playground](https://seulch.github.io/#playground)
+
+Joon is midway through his night shift when his mother calls. The moving truck has arrived, and her ₩180 million housing deposit is missing. He and two childhood friends have until dawn to find it. The nine chapters follow their search through Gangnam, from a receipt in a moving box to a choice on live television.
+
+## Playing
+
+Use a keyboard and mouse with a WebGL 2 browser. Click the expand icon on the title screen for fullscreen. Settings include three graphics levels, adaptive resolution, a frame counter, audio and mouse sensitivity. Performance depends on the device, resolution and browser.
+
+| Input | Action |
+| --- | --- |
+| W A S D | Walk, turn, accelerate, reverse or steer |
+| F | Enter or leave a stopped vehicle |
+| E | Enter a building, use an object or complete an objective |
+| M | Open the district map, Seoul overview and job board |
+| B | Shop, upgrade or use local services at a venue |
+| Shift / Space | Sprint / jump on foot, handbrake while driving |
+| C or right drag | Look around with the mouse |
+| Arrow keys | Look around with the keyboard |
+| X | Crouch and hide |
+| Left click or J / R / 1–7 | Attack / reload / choose equipment |
+| H | Horn |
+| P or Escape | Pause or go back |
+
+The orange line follows your objective. Select a destination in the map to set a mint waypoint. Clear it to return to the story route. The numbered stops include 13 accessible interiors. Free roam unlocks the whole district immediately. Night fares, deliveries, the seven-gate Teheran loop, eight collectible photos and property income fund your garage.
+
+Progress uses one local browser save. Starting a new story or free roam replaces the current checkpoint after confirmation. Use **Settings → Export checkpoint** to download a JSON copy and **Import checkpoint** to load it on another device. A saved game resumes outside if you were in a building. A job in progress restarts from the job board. Completed jobs, unlocks, photos, records, owned properties and story choices persist.
+
+## Development
+
+Serve the **repository root** with `python3 -m http.server 8000 --bind 127.0.0.1`, then visit [the local game](http://127.0.0.1:8000/playground/last-deposit/). No bundler, backend, API key or external tile service is required. The title loads before the 3D engine. Nearby scenery is generated in 114-metre sectors, with distant meshes disposed as the player moves.
+
+Run `npm test` in this directory with Node 22.12 or newer. The tests cover the district scale, roads, all directed journeys between story stops, collisions, chapter structure, time limits and checkpoint validation. For a browser check, drive from the garage to the apartment, try an interior, use both map views, escape a pursuit, switch cars, and export and restore a checkpoint.
+
+The story, vehicles, businesses and characters are fictional. The street network follows real geography. Buildings use simplified footprints, estimated heights where needed and original modular facades. The city has flat terrain, and bridges and tunnels are simplified. The Tancheon footbridge is scenery. The Seoul overview provides context outside the playable district. See [map data and regeneration](MAP.md).
+
+## Credits and licenses
+
+- Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
+- [Three.js r180](https://threejs.org/) and the local loaders, utilities and environment module use the [MIT license](vendor/LICENSE-three.txt).
+- Six optimized, rigged characters use [Mint base meshes](actors/CREDITS.md) released under CC0. The [vehicle models and liveries](vehicles/CREDITS.md) were built for the game.
+- Road and paving textures use Poly Haven’s [Asphalt 02](https://polyhaven.com/a/asphalt_02) and [Concrete Pavement](https://polyhaven.com/a/concrete_pavement) under [CC0](https://polyhaven.com/license). They are converted to WebP.
+- The cover, dialogue portraits, skyline, trees and [storefront artwork](art/facade-credits.md) were generated for this game with OpenAI image tools. The score and ambience were made with OpenAI Sound. The engine, impact, siren and interaction effects use Web Audio synthesis.
+- [Anton](art/anton-LICENSE.txt) and [DM Sans](../../fonts/dm-sans-LICENSE.txt) use the SIL Open Font License.

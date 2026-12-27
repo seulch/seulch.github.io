@@ -1,0 +1,596 @@
+import * as T from 'three';
+import {places,limits,rng,snapRoad,offset,road,heading,dist,clamp,route,move,delta,inside,clear,blend} from './map.js';
+import {makeCar,updateCar,setCarColor} from './vehicles.js';
+import {makeActor,animateActor,setOutfit} from './actors.js';
+import {colors,weapons,mission,names} from './session.js';
+
+const {abs,sin,cos,PI,min,max}=Math;
+const pick=(a,r=Math.random)=>a[Math.floor(r()*a.length)];
+const paint=[0xf3f0e8,0x263844,0x7b878b,0x385e70,0x9c3c31,0xa3aaac,0x252632,0xeee5ed];
+const forward=(p,a,d)=>({x:p.x+sin(a)*d,z:p.z+cos(a)*d});
+// Travel with the right-hand flow. Pavement walkers keep the same side through junctions.
+function lane(edge,dir,walk){
+  return walk?edge.width/2+1.23:edge.oneway?Math.max(0,edge.width/2-2.08):Math.min(3.1,edge.width/4);
+}
+function setLane(n,edge,dir,walk){
+  n.edge=edge;n.dir=dir;n.lane=lane(edge,dir,walk);
+  n.end=dir>0?edge.b:edge.a;n.bearing=edge.yaw+(dir>0?0:PI);
+  n.goal=offset(n.end,n.bearing,0,-n.lane);
+}
+function nextLane(n,walk){
+  const at=n.end;
+  let choice,weight=Infinity,dir;
+  for(const r of at.links){
+    if(r===n.edge||(!walk&&r.oneway&&r.a!==at))continue;
+    const d=r.a===at?1:-1;
+    const turn=abs(delta(n.bearing,r.yaw+(d<0?PI:0)));
+    const score=turn+Math.random()*2.2+(r.kind==='service'&&!walk?1:0);
+    if(score<weight){choice=r;weight=score;dir=d;}
+  }
+  if(choice)setLane(n,choice,dir,walk);
+  else setLane(n,n.edge,-n.dir,walk);
+}
+function steerLane(n,walk,dt){
+  const d=dist(n,n.goal);
+  if(d<(walk?.72:clamp(n.speed*.28,.98,3.2)))nextLane(n,walk);
+  const a=heading(n,n.goal);
+  const turn=delta(n.yaw,a);
+  n.yaw+=turn*min(1,dt*(walk?8:5.9));
+  const distance=dt*n.speed*(walk?1:1-.64*min(1,abs(turn)));
+  const hit=move(n,sin(a)*distance,cos(a)*distance,walk?.34:1);
+  n.blocked=hit?n.blocked+dt:0;
+  if(n.blocked>1.2){setLane(n,n.edge,-n.dir,walk);n.blocked=0;}
+}
+function streetProp(i){
+  const obj=new T.Group();
+  function part(shape,col,y,z=0){
+    const mesh=new T.Mesh(shape,new T.MeshStandardMaterial({color:col,roughness:.66}));
+    mesh.position.set(0,y,z);obj.add(mesh);
+  }
+  if(i%3){
+    part(new T.BoxGeometry(.47,.064,.47),0x252b30,.033);
+    const stripes=[0xe0591d,0xecece0,0xf5722d,0xfff6df,0xd9541c];
+    for(let j=0;j<5;j++)part(new T.CylinderGeometry(.15-.023*(j+1),.15-.023*j,.125,10),stripes[j],.125+j*.124);
+  }else{
+    part(new T.BoxGeometry(.56,.75,.45),0x294341,.415);
+    part(new T.BoxGeometry(.59,.16,.48),0x405b54,.87);
+    part(new T.BoxGeometry(.37,.087,.02),0x101b1e,.85,.247);
+    part(new T.BoxGeometry(.33,.26,.018),0xbbccb4,.52,.231);
+    part(new T.BoxGeometry(.24,.044,.019),0x3f837a,.56,.244);
+    part(new T.BoxGeometry(.14,.027,.019),0x387765,.47,.244);
+    part(new T.BoxGeometry(.59,.07,.48),0x1c262c,.04);
+  }
+  return obj;
+}
+const lateral=(p,q)=>abs((q.x-p.x)*cos(p.yaw)-(q.z-p.z)*sin(p.yaw));
+const dot=(p,q)=>(q.x-p.x)*sin(p.yaw)+(q.z-p.z)*cos(p.yaw);
+function carData(c){return {x:c.x,z:c.z,yaw:c.yaw,type:c.type,hp:c.hp};}
+function place(obj,p){obj.position.set(p.x,.067,p.z);obj.rotation.y=p.yaw;}
+function walkToward(w,to,pace,dt){
+  const a=heading(w,to),d=dist(w,to);
+  const step=min(d,pace*dt);
+  w.yaw+=delta(w.yaw,a)*min(1,dt*9);
+  const ox=w.x,oz=w.z;move(w,sin(a)*step,cos(a)*step,.33);
+  w.speed=Math.hypot(w.x-ox,w.z-oz)/dt;
+}
+const carRadius=1.32;
+const firstTurn=offset(places.garage.parking,places.garage.parking.yaw,23);
+// Test both cars' local axes. This also catches a broadside stop in a narrow alley.
+function overlap(a,b){
+  if(abs(a.x-b.x)>5.5||abs(a.z-b.z)>5.5)return false;
+  const c=abs(cos(a.yaw-b.yaw)),s=abs(sin(a.yaw-b.yaw));
+  const side=.94*(1+c)+2.12*s,end=2.12*(1+c)+.94*s;
+  return lateral(a,b)<side&&lateral(b,a)<side&&abs(dot(a,b))<end&&abs(dot(b,a))<end;
+}
+
+export class StreetLife{
+  constructor(scene,s,audio,say){
+    this.s=s;this.audio=audio;this.say=say;
+    const group=this.group=new T.Group();scene.add(group);
+    this.time=0;this.threatTime=0;this.outOfSight=0;this.caught=0;this.fireDelay=0;this.reload=0;
+    this.damageFlash=0;this.impact=0;this.skid=0;this.lastSeen=null;this.triggered=false;
+    this.cars=[];this.crew=[];this.walkers=[];this.cops=[];this.guards=[];this.props=[];this.trails=[];
+    const p=this.p={...s.checkpoint,speed:0,car:null,y:0,vy:0,model:makeActor(),aim:false};
+    scene.add(p.model);setOutfit(p.model,s.coat);
+    this.footShadow=this.shadow();group.add(this.footShadow);
+    this.ride=this.car(s.car.type,s.car,'parked');
+    this.ride.task=s.driving?'driver':'parked';this.ride.hp=s.car.hp;this.ride.owned=s.ride===s.car.type;
+    if(this.ride.owned)setCarColor(this.ride.model,colors[s.paint]);
+    if(s.required&&!mission(s)?.take){
+      this.required=s.driving&&dist(s.car,s.required)<.3?this.ride:this.car(s.required.type,s.required,'parked');
+      this.required.hp=s.required.hp;this.required.story=true;
+    }
+    if(s.driving){p.car=this.ride;Object.assign(p,{x:this.ride.x,z:this.ride.z,yaw:this.ride.yaw});}
+    const rand=rng(63544);
+    for(const site of Object.values(places)){
+      const spot=site.parking;
+      const anchor={...offset(spot,spot.yaw,8.2),yaw:spot.yaw};
+      if(inside(anchor.x,anchor.z,1.45))continue;
+      if(site.id!=='garage'&&dist(this.ride,anchor)>7&&(!this.required||dist(this.required,anchor)>7)){
+        this.car(pick(['sedan','sedan','hero','van','taxi','tuner'],rand),anchor,'parked',pick(paint,rand));
+      }
+    }
+    for(let i=0;i<17;i++){
+      const type=pick(['sedan','sedan','sedan','taxi','hero','van','tuner'],rand);
+      const c=this.car(type,p,'traffic',type==='taxi'?undefined:pick(paint,rand));this.recycle(c,false,true);
+      for(let k=0;k<8&&dist(c,p)<38;k++)this.recycle(c,false,true);
+    }
+    for(let i=0;i<24;i++){
+      const w=this.person('civilian',i);
+      this.recycle(w,true,true);this.walkers.push(w);
+    }
+    for(let i=0;i<5;i++){
+      const c=this.car('police',p,'patrol');c.active=false;
+      c.officer=this.person('police',i);c.officer.model.visible=false;c.officer.shadow.visible=false;
+      this.cops.push(c);
+    }
+    for(let i=0;i<5;i++)this.guards.push(this.person('civilian',i+1));
+    for(let i=0;i<2;i++){
+      const n=this.person(i?'tae':'mina');this.crew.push(n);
+    }
+    this.effects();
+    this.spawnStep();
+    if(s.heat)this.raise(s.heat);
+  }
+  shadow(){
+    if(!this.shadowMat){
+      const c=document.createElement('canvas');c.width=c.height=64;
+      const ctx=c.getContext('2d'),g=ctx.createRadialGradient(32,32,0,32,32,31.9);
+      g.addColorStop(0,'rgba(0,0,0,.87)');g.addColorStop(.65,'rgba(0,0,0,.38)');g.addColorStop(1,'rgba(0,0,0,0)');
+      ctx.fillStyle=g;ctx.fillRect(0,0,64,64);
+      this.shadowMat=new T.MeshBasicMaterial({map:new T.CanvasTexture(c),transparent:true,depthWrite:false});
+      this.shadowGeo=new T.PlaneGeometry(1.25,.94).rotateX(-PI/2);
+    }
+    return new T.Mesh(this.shadowGeo,this.shadowMat);
+  }
+  person(role,variant=0){
+    const model=makeActor(role,variant),shadow=this.shadow();
+    this.group.add(model,shadow);
+    return {model,role,shadow,x:0,z:0,yaw:0,hp:100,speed:0,flee:0,cool:0,dead:0,active:false};
+  }
+  car(type,loc,task,col){
+    const model=makeCar(type,col);this.group.add(model);
+    const car={model,type,task,hp:100,speed:0,steer:0,yaw:loc.yaw||0,x:loc.x,z:loc.z,active:true,cool:0};
+    this.cars.push(car);return car;
+  }
+  effects(){
+    const markers=[streetProp(0),streetProp(1)];
+    for(let i=0;i<24;i++){
+      const m=markers[i%3?1:0].clone();
+      this.group.add(m);this.props.push({model:m,x:0,z:0,life:0});
+    }
+    for(let i=0;i<16;i++){
+      const m=new T.Mesh(new T.BoxGeometry(.035,.035,1),new T.MeshBasicMaterial({color:0xffca6c}));
+      m.visible=false;this.group.add(m);this.trails.push(m);
+    }
+    this.muzzle=new T.PointLight(0xff9348,0,6);this.group.add(this.muzzle);
+  }
+  trace(from,to){
+    const m=this.trails.shift();this.trails.push(m);
+    m.position.set((from.x+to.x)*.5,1.22,(from.z+to.z)*.5);m.rotation.y=heading(from,to);
+    m.scale.z=dist(from,to);m.userData.expire=this.time+.075;m.visible=true;
+    this.muzzle.position.set(from.x,1.4,from.z);this.muzzle.intensity=20;
+  }
+  recycle(n,walk,initial=false){
+    const p=this.p;
+    for(let attempt=0;attempt<18;attempt++){
+      const angle=attempt<1?p.yaw+(Math.random()<.42?PI:0)+(Math.random()-.5)*.38:Math.random()*2*PI;
+      const distance=initial?9+Math.random()*(walk?63:124):(walk?68:102)+Math.random()*39;
+      const q=snapRoad(forward(p,angle,distance)),edge=q.edge;
+      const dir=edge.oneway&&!walk?1:pick([-1,1]);
+      setLane(n,edge,dir,walk);
+      const pos=offset(q,n.bearing,0,-n.lane);
+      if(attempt<17&&walk&&initial&&!this.s.chapter&&!this.s.step&&!this.s.free&&dist(pos,firstTurn)<15)continue;
+      if(attempt<17&&(dist(p,pos)<(initial?walk?9:43:walk?41:75)||inside(pos.x,pos.z,walk?.39:1.3)||
+        (walk?this.walkers:this.cars).some(c=>c!==n&&dist(c,pos)<(walk?2.2:13))))continue;
+      n.x=pos.x;n.z=pos.z;n.yaw=n.bearing;break;
+    }
+    n.hp=100;n.flee=0;n.dead=0;n.blocked=0;
+    n.cruise=walk?1.1+Math.random()*.56:6+Math.random()*6;n.speed=n.cruise;n.stuck=0;
+  }
+  spawnStep(){
+    const step=mission(this.s);
+    this.guards.forEach(w=>{w.active=false;w.model.visible=w.shadow.visible=false;});
+    this.triggered=false;
+    if(!step)return;
+    const site=places[step.at],spot=site.parking;
+    if(step.take){
+      if(this.required&&this.required!==this.p.car)this.required.story=false;
+      for(const c of this.cars)if(c.active&&c.task!=='patrol'&&dist(c,spot)<4){
+        const q=offset(spot,spot.yaw,7);
+        if(!inside(q.x,q.z,1.35))Object.assign(c,q);
+        else Object.assign(c,offset(spot,spot.yaw,-7));
+        if(c===this.p.car)Object.assign(this.p,{x:c.x,z:c.z});
+      }
+      this.required=this.car(step.take,spot,'parked');this.required.story=true;
+    }else if(!step.keep&&this.required){
+      this.required.story=false;this.required=null;
+    }
+    if(step.seconds&&!this.s.timeLeft)this.s.timeLeft=step.seconds;
+    if(step.ambush&&!this.s.done.includes(this.s.chapter*10+this.s.step)){
+      for(let i=0;i<step.ambush;i++){
+        const w=this.guards[i];w.active=true;w.hp=75;const q=offset(site,site.yaw,i%2?1:.1,(i%2?-1:1)*(2+i*1.9));
+        Object.assign(w,inside(q.x,q.z,.35)?offset(site,site.yaw,i+1):q);
+        w.yaw=site.yaw;w.cool=1.8+i*.45;
+      }
+    }
+  }
+  nearestCar(){
+    return this.cars.filter(c=>c.active&&c.task!=='patrol'&&abs(c.speed)<4&&c.hp>0&&dist(this.p,c)<5.1)
+      .sort((a,b)=>Number(!!b.story)-Number(!!a.story)||dist(this.p,a)-dist(this.p,b))[0];
+  }
+  switchCar(){
+    const p=this.p;
+    if(p.car){
+      const c=p.car;
+      if(abs(c.speed)>10){this.say('Slow down to get out');return;}
+      let q;
+      const stop=places[this.s.waypoint||mission(this.s)?.at];
+      const nearby=stop&&dist(stop,c)<20;
+      const side=nearby&&(stop.x-c.x)*cos(c.yaw)-(stop.z-c.z)*sin(c.yaw)<0?-1:1;
+      for(const angle of [side*PI/2,-side*PI/2,PI,0]){
+        const a=forward(c,c.yaw+angle,angle===PI||!angle?3:1.74);
+        if(!inside(a.x,a.z,.39)&&!this.blockingCar(a)&&a.x>limits.x1&&a.x<limits.x2&&a.z>limits.z1&&a.z<limits.z2){q=a;break;}
+      }
+      if(!q){this.say('Move the car away from the wall');return;}
+      p.x=q.x;p.z=q.z;p.yaw=nearby?heading(q,stop):c.yaw;p.car=null;p.speed=0;c.speed=0;c.task='parked';c.roll=0;c.brake=false;updateCar(c.model,0,0,c.steer,false);
+      this.crew.forEach((w,i)=>{
+        const a=this.followSpot(p,i);w.x=a.x;w.z=a.z;w.yaw=p.yaw;w.speed=0;
+      });
+      this.audio.fx('door');return 'exit';
+    }
+    const car=this.nearestCar();
+    if(!car){this.say('Stand beside a stopped car, then press F');return;}
+    if(car.task==='traffic'&&!car.story)this.raise(1);
+    if(this.s.heat&&!this.seen){this.outOfSight+=5;this.say('Vehicle changed · keep out of sight');}
+    this.ride=p.car=car;car.task='driver';car.speed=0;p.y=0;p.x=car.x;p.z=car.z;p.yaw=car.yaw;
+    this.audio.fx('door');return car;
+  }
+  snapshot(){
+    const {p,s}=this;
+    s.checkpoint={x:p.x,z:p.z,yaw:p.yaw};s.driving=!!p.car;
+    s.car=carData(this.ride);s.required=this.required?carData(this.required):null;
+  }
+  hurt(amount){
+    if(this.p.car){
+      this.p.car.hp=max(0,this.p.car.hp-amount*(1-.14*this.s.armor));
+      if(this.p.car.hp===0)this.failure='Vehicle wrecked';
+    }else{
+      this.s.hp=max(0,this.s.hp-amount);if(this.s.hp===0)this.failure='Knocked out';
+    }
+    this.damageFlash=.35;
+  }
+  drive(dt,keys){
+    const c=this.p.car,s=this.s;
+    const brake=keys.has('Space'),turn=Number(keys.has('KeyA'))-Number(keys.has('KeyD'));
+    const throttle=Number(keys.has('KeyW'))-Number(keys.has('KeyS'));
+    const stopping=c.speed*throttle<0;
+    const factor=c.type==='van'?.72:c.type==='tuner'?1.19:1;
+    const top=(31+s.engine*3)*factor;
+    c.steer=blend(c.steer,turn,10,dt);
+    if(brake||!throttle){
+      const drag=brake?23:2.25+abs(c.speed)*.095;
+      c.speed=Math.sign(c.speed)*max(0,abs(c.speed)-drag*dt);
+    }else{
+      c.speed+=throttle*dt*(stopping?20:(10+s.engine*1.7)*factor*(1-.63*abs(c.speed)/top));
+      c.speed=clamp(c.speed,-10,top);
+    }
+    if(brake&&abs(c.speed)>7&&this.skid<=0){this.audio.fx('brake');this.skid=.5;}
+    c.yaw+=c.steer*clamp(c.speed/5,-1,1)*(1.92-abs(c.speed)*.022)*(brake?1.6:1)*dt;
+    const dx=sin(c.yaw)*c.speed*dt,dz=cos(c.yaw)*c.speed*dt;
+    const nose=forward(c,c.yaw,Math.sign(c.speed)*1.4);
+    let crash=!!inside(nose.x+dx,nose.z+dz,.98);
+    if(!crash)crash=move(c,dx,dz,carRadius);
+    for(const car of this.cars){
+      if(!car.active||car===c||dist(c,car)>4.5)continue;
+      if(lateral(c,car)>1.84||abs(dot(c,car))>3.96||lateral(car,c)>2.7)continue;
+      if(dot(c,car)*c.speed<=0)continue;
+      if(car.task==='patrol')this.raise(max(2,s.heat));
+      const push=heading(c,car);
+      move(car,sin(push)*.72,cos(push)*.72,carRadius);
+      crash=true;car.speed*=.25;car.cool=1.2;break;
+    }
+    if(crash){
+      if(abs(c.speed)>5&&this.impact<=0){
+        this.hurt(min(22,abs(c.speed)*.68));this.audio.fx('crash');this.impact=.68;
+      }
+      c.speed*=-.24;
+    }
+    c.brake=brake||stopping;c.roll=blend(c.roll||0,c.steer*c.speed*.0015,8,dt);
+    this.p.x=c.x;this.p.z=c.z;this.p.yaw=c.yaw;this.p.speed=c.speed;
+  }
+  traffic(dt){
+    const p=this.p;
+    for(const c of this.cars){
+      if(!c.active||c.task!=='traffic')continue;
+      c.cool=max(0,c.cool-dt);
+      const junction=dist(c,c.goal);
+      let stop=(c.end.links.length>2&&junction>4.2&&junction<10&&
+        (Math.floor(this.time/8)+c.end.id)%2===Number(abs(cos(c.yaw))>.65))||c.cool>0;
+      if(dist(p,c)<(p.car?15:9)&&lateral(c,p)<(p.car?2.3:1.45)&&dot(c,p)>0)stop=true;
+      if(!this.s.free&&!this.s.chapter&&!this.s.step&&dist(p,places.garage)<48&&
+        dist(c,places.garage)<48&&dot(c,places.garage)>0)stop=true;
+      if(!stop)stop=this.cars.some(o=>o!==c&&o.active&&abs(o.x-c.x)<8&&abs(o.z-c.z)<8&&
+        lateral(c,o)<1.72&&dot(c,o)>0&&dot(c,o)<6.6);
+      c.brake=stop;c.speed=blend(c.speed,stop?0:c.cruise,stop?6:1.3,dt);
+      c.stuck=stop?c.stuck+dt:0;
+      const ox=c.x,oz=c.z,oy=c.yaw;
+      steerLane(c,false,dt);
+      if(this.cars.some(o=>o!==c&&o.active&&overlap(c,o)&&!overlap({x:ox,z:oz,yaw:oy},o))){
+        c.x=ox;c.z=oz;c.yaw=oy;c.brake=true;c.speed=0;c.cool=.46;
+      }
+      if(dist(c,p)>165||c.stuck>10&&dist(c,p)>28)this.recycle(c,false);
+    }
+  }
+  followSpot(p,i){
+    // A parked car occupies an oriented rectangle. Do not send crew through its cabin.
+    const side=i?1:-1;
+    for(const angle of [.76,1.18,1.59,2.06,2.64,.18,-.82]){
+      const t=forward(p,p.yaw+PI+angle*side,2.6+i*.25);
+      if(inside(t.x,t.z,.36)||!clear(p,t,.32)||this.blockingCar(t))continue;
+      return t;
+    }
+    return {x:p.x,z:p.z};
+  }
+  blockingCar(q){
+    return this.cars.find(c=>c.active&&abs(c.x-q.x)<3&&abs(c.z-q.z)<3&&
+      lateral(c,q)<1.31&&abs(dot(c,q))<2.7);
+  }
+  people(dt){
+    const p=this.p;
+    for(const w of this.walkers){
+      let d=dist(w,p);
+      if(w.hp<=0){w.dead+=dt;if(w.dead>13||d>72)this.recycle(w,true);continue;}
+      if(d>100){this.recycle(w,true);continue;}
+      if(p.car&&abs(p.speed)>7.5&&d<2.08&&lateral(p,w)<1.05){
+        w.hp=0;this.raise(2);this.audio.fx('punch');p.car.speed*=.75;continue;
+      }
+      // Wait at the curb and clear a moving car's path before a crossing.
+      const crossing=p.car&&d<20&&p.speed>1&&dot(p,w)>0;
+      const approaching=crossing&&lateral(p,w)<3.35;
+      if(crossing&&!road(w)&&!w.flee&&road(forward(w,w.yaw,2.5))){w.speed=0;continue;}
+      if(approaching&&w.flee<=0&&this.fireDelay<=.04){
+        if(!road(w)){w.speed=0;continue;}
+        const side=(w.x-p.x)*cos(p.yaw)-(w.z-p.z)*sin(p.yaw)>=0?1:-1;
+        const a=p.yaw+side*PI/2;
+        w.speed=4.9;w.yaw+=delta(w.yaw,a)*min(1,dt*12);
+        move(w,sin(a)*dt*w.speed,cos(a)*dt*w.speed,.32);continue;
+      }
+      if(d<18&&(this.fireDelay>.04||this.impact>.33||this.horn>0||p.car&&abs(p.speed)>9&&d<7)){
+        w.flee=4.6;if(dot(w,p)>0)setLane(w,w.edge,-w.dir,true);
+      }
+      w.flee-=dt;w.speed=w.flee>0?4.35:w.cruise;
+      steerLane(w,true,dt);
+    }
+    this.crew.forEach((w,i)=>{
+      if(!this.s.crew.includes(w.role)){w.active=false;return;}
+      if(!w.active){w.x=p.x;w.z=p.z;w.active=true;}
+      const target=this.followSpot(p,i);
+      if(!p.car&&this.blockingCar(w)){w.x=target.x;w.z=target.z;}
+      if(dist(w,p)>34||p.car){w.x=p.x;w.z=p.z;w.speed=0;}
+      else if(dist(w,target)>.75){
+        const x=w.x,z=w.z;
+        walkToward(w,target,clamp(dist(w,target)*1.9,1,7.8),dt);
+        const hit=this.blockingCar(w);
+        if(hit){w.x=x;w.z=z;w.speed=0;
+          const slide=forward(hit,hit.yaw+(dot(hit,w)<0?PI:0),3.3);
+          walkToward(w,slide,3.2,dt);
+          if(this.blockingCar(w)){w.x=x;w.z=z;}
+        }
+      }
+      else w.speed=0;
+      w.cool-=dt;
+      const enemy=this.guards.find(g=>g.active&&g.hp>0&&dist(w,g)<22&&clear(w,g));
+      w.aim=!!enemy&&this.triggered&&!p.car;
+      if(w.aim){
+        w.yaw=heading(w,enemy);
+        if(w.cool<0){this.trace(w,enemy);enemy.hp-=13;w.cool=2.1;this.audio.fx('pistol');}
+      }
+    });
+  }
+  raise(level){
+    const s=this.s;const old=s.heat;s.heat=min(5,max(s.heat,level));this.outOfSight=0;
+    this.lastSeen={x:this.p.x,z:this.p.z};this.seen=true;
+    if(old<s.heat){this.say('Police alert · break line of sight');this.audio.fx('alert');}
+    for(let i=0;i<s.heat;i++){
+      const c=this.cops[i];if(c.active)continue;
+      const p=this.p;
+      let pos;
+      for(let n=0;n<6;n++){
+        const q=snapRoad(forward(p,p.yaw+PI*(1-i%2)+n*.87,46+i*11));
+        pos=offset(q,q.yaw,0,-min(1.55,q.width/4));
+        if(dist(p,pos)>29&&!inside(pos.x,pos.z,1.2)&&!this.blockingCar(pos))break;
+      }
+      Object.assign(c,pos);
+      c.active=true;c.hp=105;c.yaw=heading(c,p);c.speed=5;c.wait=0;c.foot=false;c.target=null;c.cool=2;
+      c.officer.hp=90;c.officer.active=false;c.officer.cool=1.5;
+    }
+  }
+  clearHeat(){
+    this.s.heat=0;this.caught=this.outOfSight=0;this.seen=false;
+    for(const c of this.cops){c.active=c.officer.active=false;}
+  }
+  enforcement(dt,indoor){
+    const {p,s}=this;
+    this.closest=null;
+    if(!s.heat)return;
+    let watched=false,arrest=false;
+    for(const c of this.cops){
+      if(!c.active||c.hp<=0)continue;
+      const unit=c.foot?c.officer:c,d=dist(unit,p);
+      if(unit.hp<=0)continue;
+      const sight=!indoor&&d<(p.hide?8:p.car?69:42)&&clear(unit,p,.1);
+      if(d<65&&(!this.closest||dist(this.closest,p)>d))this.closest=unit;
+      if(sight){watched=true;this.lastSeen={x:p.x,z:p.z};}
+      const t=sight?p:this.lastSeen||p;const v=dist(t,unit);
+      if(!c.foot){
+        c.wait-=dt;
+        if(c.wait<0||!c.target||dist(c,c.target)<3){
+          c.wait=.6;
+          c.target=clear(c,t,1.3)?t:route(c,t).find(q=>dist(c,q)>4)||t;
+        }
+        const index=this.cops.indexOf(c);
+        let intercept=c.target;
+        if(sight&&p.car&&index>0&&d<26){
+          const lane=offset(p,p.yaw,index>=3?-4:3.2,index%2?3.3:-3.3);
+          if(!inside(lane.x,lane.z,1.3)&&clear(c,lane,1.1))intercept=lane;
+        }
+        const diff=delta(c.yaw,heading(c,intercept));
+        const goalDistance=dist(c,intercept);
+        const desired=goalDistance<2.5?0:min(13+s.heat*2.9,abs(diff)>.8?4:max(2,(goalDistance-2)*1.25));
+        c.brake=desired<c.speed;
+        c.speed=blend(c.speed,desired,c.brake?6.2:2.7,dt);
+        const next={x:c.x,z:c.z,yaw:c.yaw+clamp(diff,-2.8*dt,2.8*dt)};
+        move(next,sin(next.yaw)*c.speed*dt,cos(next.yaw)*c.speed*dt,1.05);
+        const block=this.cars.find(o=>o.active&&o!==c&&overlap(next,o));
+        if(block){
+          c.speed=0;c.brake=true;
+          if(block!==p.car&&c.wait>0){
+            const side=index%2?1:-1;
+            for(const a of [side,-side]){
+              const bypass=offset(block,c.yaw,2.2,3.45*a);
+              if(!inside(bypass.x,bypass.z,1.25)&&clear(c,bypass,1.1)){c.target=bypass;break;}
+            }
+          }
+        }else Object.assign(c,next);
+        if(sight&&!p.car&&d<14){
+          c.foot=true;c.officer.active=true;c.officer.x=c.x;c.officer.z=c.z;c.speed=0;
+        }
+        if(sight&&p.car&&block===p.car&&abs(p.speed)>5&&dot(p,c)*p.speed>0&&this.impact<=0){
+          this.hurt(4);p.car.speed*=.88;this.impact=.64;this.audio.fx('crash');
+        }
+      }else{
+        const w=c.officer;
+        if(v>1.36)walkToward(w,t,3.25+s.heat*.22,dt);else w.speed=0;
+        w.aim=sight&&d<16;
+        if(p.car&&d>22){c.foot=false;w.active=false;}
+        if(p.car&&d<2&&abs(p.speed)>6){w.hp=0;this.raise(min(5,s.heat+1));}
+      }
+      c.cool-=dt;
+      if(sight&&s.heat>=3&&c.cool<=0&&d<26){
+        c.cool=3.4-s.heat*.26;this.trace(unit,p);this.hurt(3+s.heat);this.audio.fx('pistol');
+      }
+      if(sight&&d<(c.foot?1.9:4.9)&&abs(p.speed)<2.5)arrest=true;
+    }
+    this.seen=watched;
+    this.caught=arrest?this.caught+dt:max(0,this.caught-2*dt);
+    if(this.caught>3.6)this.failure='Arrested';
+    this.outOfSight=watched?0:this.outOfSight+dt*(indoor?1.7:p.hide?1.4:1);
+    if(this.outOfSight>=this.escapeTime){this.clearHeat();this.say('Clear · police search called off');this.audio.fx('win');}
+  }
+  get escapeTime(){return 7+2*this.s.heat;}
+  fight(dt){
+    const p=this.p;
+    for(const w of this.guards)if(w.active&&w.hp>0){
+      const d=dist(w,p);
+      if(d<24&&clear(w,p))this.triggered=true;
+      if(!this.triggered)continue;
+      w.cool-=dt;w.yaw=heading(w,p);
+      if(d>8)walkToward(w,p,2.35,dt);else w.speed=0;
+      w.aim=d<29&&clear(w,p);
+      if(w.aim&&w.cool<0){
+        w.cool=2.45+Math.random();this.trace(w,p);this.audio.fx('pistol');this.hurt(6);
+      }
+      if(p.car&&d<2.2&&abs(p.speed)>4){w.hp=0;this.audio.fx('punch');}
+    }
+  }
+  refill(){
+    const i=this.s.gun,w=weapons[i];
+    if(!w.clip||this.reload||this.s.ammo[i]===w.clip||!this.s.stock[i])return;
+    this.reload=1.15;this.audio.fx('reload');
+  }
+  shoot(yaw){
+    if(this.fireDelay>0||this.reload||this.p.car)return;
+    const s=this.s,p=this.p,i=s.gun,w=weapons[i];
+    if(w.clip&&!s.ammo[i]){
+      if(s.stock[i])this.refill();else this.say('Empty · switch weapon or visit the garage');
+      return;
+    }
+    this.fireDelay=w.rate;p.yaw=yaw;
+    this.audio.fx(w.clip?w.id:'punch');
+    if(w.clip)s.ammo[i]--;
+    let target,score=Infinity;
+    const enemies=[...this.guards.filter(g=>g.active),...this.cops.filter(c=>c.active).map(c=>c.foot?c.officer:c)];
+    for(const n of [...enemies,...this.props,...this.walkers]){
+      if(n.hp<=0||n.life>0)continue;
+      const d=dist(p,n),angle=abs(delta(yaw,heading(p,n)));
+      const hostile=enemies.includes(n),limit=w.clip?(hostile?.26:.048)+.52/max(1,d):1.45;
+      const rank=d+angle*24+(hostile?0:36);
+      if(d>w.range||angle>limit||rank>=score||!clear(p,n))continue;
+      target=n;score=rank;
+    }
+    if(w.clip)this.trace(p,target||forward(p,yaw,w.range));
+    if(target){
+      const civilian=this.walkers.includes(target);
+      if(this.props.includes(target))this.breakProp(target);
+      else{
+        target.hp-=w.power;this.hitMarker=.16;
+        if(civilian)this.raise(3);
+        else if(!this.guards.includes(target))this.raise(min(5,max(3,s.heat+1)));
+        else this.triggered=true;
+      }
+    }else if(w.clip&&!this.activeGuards&&this.walkers.some(w=>dist(p,w)<24))this.raise(1);
+    if(w.clip&&!s.ammo[i])this.refill();
+  }
+  get activeGuards(){return this.guards.filter(w=>w.active&&w.hp>0).length;}
+  breakProp(o){
+    o.life=15;this.audio.fx('glass');
+    if(this.impact<=0)this.impact=.15;
+  }
+  tick(dt,indoors){
+    const {p,s}=this;this.time+=dt;
+    for(const k of ['impact','skid','damageFlash','fireDelay','hitMarker','horn'])this[k]=max(0,(this[k]||0)-dt);
+    if(this.reload>0&&(this.reload-=dt)<=0){
+      const i=s.gun,n=min((weapons[i].clip||0)-s.ammo[i],s.stock[i]);s.ammo[i]+=n;s.stock[i]-=n;this.reload=0;
+    }
+    this.enforcement(dt,indoors);
+    if(indoors)return;
+    this.traffic(dt);this.people(dt);this.fight(dt);
+    for(const o of this.props){
+      if(dist(o,p)>113||(!o.x&&!o.z)){
+        for(let j=0;j<6;j++){
+          const q=snapRoad(forward(p,Math.random()*2*PI,21+Math.random()*79));
+          const side=q.oneway?-1:pick([-1,1]);
+          const spot=offset(q,q.yaw,0,side*(q.width/2+.45));
+          if(j<5&&(road(spot)||inside(spot.x,spot.z,.45)||dist(spot,p)<10||this.props.some(v=>dist(spot,v)<2.4)))continue;
+          Object.assign(o,spot);o.model.rotation.y=q.yaw-side*PI/2;
+          o.life=road(spot)||inside(spot.x,spot.z,.45)||dist(spot,p)<7?8:0;
+          o.model.position.set(o.x,.069,o.z);break;
+        }
+      }
+      if(o.life>0)o.life-=dt;
+      else if(p.car&&abs(p.speed)>4&&dist(p,o)<1.7)this.breakProp(o);
+      o.model.visible=(o.life<=0||o.life>14.48)&&dist(p,o)<66;
+      o.model.rotation.z=clamp((15-o.life)*4,0,1.46)*(o.life>14.48?1:0);
+      o.model.position.y=o.life>14.48?.07+sin((15-o.life)*6)*.95:.069;
+    }
+  }
+  show(dt,indoors,quality){
+    const {p,s}=this;
+    this.group.visible=!indoors;
+    p.model.visible=!p.car;place(p.model,p);p.model.position.y+=p.y;
+    const pose=p.car?'sit':s.gun===0||s.gun===6?(this.fireDelay?'punch':'walk'):p.aim||this.fireDelay?'aim':'walk';
+    p.model.userData.weapon=weapons[s.gun].id;p.model.userData.crouching=p.hide;
+    if(!p.car)animateActor(p.model,dt,p.speed,pose);
+    if(indoors)return;
+    this.footShadow.visible=!p.car;this.footShadow.position.set(p.x,.082,p.z);
+    for(const c of this.cars){
+      c.model.visible=c.active&&dist(c,p)<[85,119,165][quality];
+      if(!c.model.visible)continue;
+      place(c.model,c);c.model.rotation.order='YXZ';c.model.rotation.z=c.roll||0;
+      if(c.task!=='parked')updateCar(c.model,dt,c.speed,c.steer,c.brake,c.task==='patrol');
+    }
+    const show=(w,visible)=>{
+      w.model.visible=w.shadow.visible=visible;
+      if(!visible)return;
+      place(w.model,w);w.shadow.position.set(w.x,.081,w.z);
+      animateActor(w.model,dt,w.speed,w.hp<=0?'down':w.aim?'aim':'walk');
+    };
+    for(const w of this.walkers)show(w,dist(w,p)<[29,44,65][quality]);
+    for(const w of this.guards)show(w,w.active&&dist(w,p)<65);
+    for(const c of this.cops)show(c.officer,c.active&&c.foot);
+    for(const w of this.crew)show(w,w.active&&!p.car);
+    for(const f of this.trails)if(this.time>=f.userData.expire)f.visible=false;
+    this.muzzle.intensity*=.52;
+  }
+}
