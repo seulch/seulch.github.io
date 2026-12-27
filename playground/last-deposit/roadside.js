@@ -1,8 +1,9 @@
 // Street furniture is generated in each road's own coordinate frame.
 // All opaque pieces are baked into the same mesh as the block.
 import * as T from 'three';
-import {offset,inside,road,dist,places,rng,stationStairs as stairs} from './map.js';
-const {sin,cos,PI,ceil,floor}=Math;
+import {edgeCell} from './street-edges.js';
+import {offset,inside,road,dist,places,rng,streetSamples,stationStairs as stairs} from './map.js';
+const {sin,cos,PI,floor}=Math;
 const TAU=PI*2;
 function touchesStairs(p,extent){
   const dx=p.x-stairs.x,dz=p.z-stairs.z;
@@ -19,71 +20,146 @@ function barrel(b,x,z,y,lo,hi,h,c,n=8){
     if(hi>0.12)b.quad(point(a,y+h,hi),point(d,y+h,hi),[x,y+h,z],[x,y+h,z],c);
   }
 }
-function curbDetail(b,x,z,side,rnd){
-  const ox=x-side*.295;
-  // Slotted cast-iron drain on the gutter side.
-  b.flat(ox,z,.038,.44,.788,'#222628');
-  for(let j=-5;j<6;j++)b.flat(ox,z+j*.065,.043,.37,.024,'#71746d');
-  b.flat(ox,z,.048,.031,.72,'#616861');
-  for(const sign of [-1,1])b.flat(ox+.2*sign,z,.05,.026,.78,'#555b5a');
-  // Debris gathers against the curb instead of being uniformly distributed.
-  for(let j=0;j<15;j++){
-    const px=ox+(.17-rnd()*.64)*side,pz=z+(rnd()-.5)*5;
-    const a=TAU*rnd(),l=.04+rnd()*.078,w=l*.38;
-    b.quad([px+l*cos(a),.042,pz+l*sin(a)],[px+w*sin(a),.054,pz-w*cos(a)],
-      [px-l*cos(a),.052,pz-l*sin(a)],[px-w*sin(a),.045,pz+w*cos(a)],
-      ['#825530','#ba8c43','#483221','#787135','#9a8b74'][floor(rnd()*5)]);
+// The block renderer reuses the normal city batch. UVs beyond the facade
+// sheet identify the road atlas, including the cutouts around the castings.
+export const granite=[0,1024].map(x=>({
+  cap:edgeCell(x,0,1024,128),face:edgeCell(x,128,1024,80),
+  gutter:edgeCell(x,208,1024,176),back:edgeCell(x,384,1024,128),
+  guide:edgeCell(x,1024,1024,170),warning:edgeCell(x,1195,1024,341),
+  patch:edgeCell(x,1536,1024,512)
+}));
+const grates=[edgeCell(1024,512,512,290),edgeCell(1536,512,512,290)];
+const access=edgeCell(1024,802,1024,222);
+const lids=[edgeCell(0,512,512,512,1),edgeCell(512,512,512,512,1)];
+const stones=['#f7f6f4','#ebe9e4','#dedfdc','#efece8','#efefed'];
+const plain='#ffffff';
+const shortGuide=edgeCell(0,1024,342,170);
+const poleSites=new Map();
+for(const p of streetSamples){
+  const id=p.edge.id;
+  if(!poleSites.has(id))poleSites.set(id,[]);
+  poleSites.get(id).push(p);
+}
+
+function drain(b,x,z,side){
+  // A shallow recessed tray, a stepped iron lip, and raised cross braces
+  // above the cut slots. The curb stripe passes underneath the casting.
+  const center=x-side*.252,w=.456,d=.808;
+  // Bevel down to the pavement so the frame never appears to hover.
+  const rim=(s,t,lip)=>[center+s*(w*.5+lip),lip ? .016 : .037,z+t*(d*.5+lip)];
+  for(const s of [-1,1]){
+    b.quad(rim(s,-1,0),rim(s,1,0),rim(s,1,.019),rim(s,-1,.019),'#34342f',granite[1].face);
+    b.quad(rim(-1,s,0),rim(1,s,0),rim(1,s,.019),rim(-1,s,.019),'#393a37',granite[1].face);
+  }
+  b.quad([center+w/2,.037,z-d/2],[center+w/2,.037,z+d/2],
+    [center-w/2,.037,z+d/2],[center-w/2,.037,z-d/2],plain,grates[floor(z)&1]);
+  for(const sign of [-1,1]){
+    b.flat(center+sign*.065,z,.042,.011,d-.082,'#676864');
   }
 }
+
+function roadWorks(b,width,lo,span,rnd){
+  if(span<21)return;
+  const count=Math.max(2,Math.round(width/3.26));
+  const x=((.5+floor(rnd()*count))/count-.5)*width;
+  const z=lo+span*(.34+rnd()*.31);
+  const repaired=rnd()<.56,casting=rnd()<.69;
+  if(repaired){
+    const reach=.75+rnd()*.94,depth=.44+rnd()*.21;
+    b.quad([x-depth,.013,z-reach],[x-depth,.013,z+reach],
+      [x+depth,.013,z+reach],[x+depth,.013,z-reach],plain,granite[rnd()<.5?0:1].patch);
+  }
+  if(casting){
+    const radius=.362,angle=rnd()*PI;
+    const pt=(u,v)=>[x+radius*(cos(angle)*u+sin(angle)*v),.022,z+radius*(cos(angle)*v-sin(angle)*u)];
+    b.quad(pt(-1,1),pt(1,1),pt(1,-1),pt(-1,-1),plain,lids[rnd()<.73?0:1]);
+  }
+}
+
 export function dressRoad(b,r,begin,finish){
-  const {width:w,len,oneway,id}=r,rnd=rng(13+id*1998);
-  const lo=begin?.86+begin:0,hi=finish?len-finish-.86:len;
-  if(hi-lo<1.5)return;
-  const n=ceil((hi-lo)/2.05),step=(hi-lo)/n;
+  const {width:w,len,oneway,id}=r;
+  const lo=begin?begin+.31:0,hi=finish?len-finish-.31:len,span=hi-lo;
+  if(span<1.5)return;
+  // Deterministic even for long boulevards split across streaming sectors.
+  const rnd=rng(13+id*1998+Math.round(27*r.a.x+17*r.a.z));
+  const marks=[];
+  if(w>=7&&len-begin-finish>=11){
+    if(begin>=3.8)marks.push(begin+2.26);
+    if(finish>=3.8&&len-begin-finish>=19)marks.push(len-finish-2.26);
+  }
+  // Match the dropped curbs to the exact extent of the painted zebra, then
+  // slope each end up to the adjacent full-height granite block.
+  const breaks=[lo,hi];
+  for(const z of marks)for(const d of [-2.5,-1.8,0,1.8,2.5]){
+    const t=z+d;
+    if(t>lo+.04&&t<hi-.04)breaks.push(t);
+  }
+  breaks.sort((a,b)=>a-b);
+  const level=z=>{
+    let rise=1;
+    for(const m of marks)rise=Math.min(rise,Math.max(0,(Math.abs(z-m)-1.8)/.7));
+    return .068+.062*rise;
+  };
   for(const side of oneway?[-1]:[-1,1]){
     const x=w*.5*side;
-    if(road(offset(r.a,r.yaw,(lo+hi)/2,x+side*.13),r))continue;
-    const span=hi-lo,mid=lo+span*.5;
-    b.flat(x-side*.134,mid,.012,.272,span,'#43494a');
-    for(let j=0;j<n;j++){
-      const z=lo+step*(j+.5);
-      if(insidePoint(r,z,x,side))continue;
-      // Drop the granite edge at the actual stripe positions in roadPaint.
-      const start=begin>=3.8&&w>=7&&len-begin-finish>=11;
-      const end=finish>=3.8&&w>=7&&len-begin-finish>=19;
-      const crossing=(start&&Math.abs(z-begin-2.26)<1.97)||(end&&Math.abs(len-finish-2.26-z)<1.97);
-      const y=(crossing?.067:.128)+(rnd()-.5)*.009;
-      const color=['#93918a','#898d8c','#989996','#908c83'][floor(rnd()*4)];
-      b.flat(x+side*.104,z,y,.211,step-.016,color);
-      b.face(x,z,.011,step-.018,y-.011,0,side,'#575551');
-      b.flat(x+side*.221,z,.079,.025,step,'#303d41');
-      if(w>=10&&!touchesStairs(offset(r.a,r.yaw,z,x+side*1.58),step*.52+1.3)&&
-        !inside(offset(r.a,r.yaw,z,x+side*1.58).x,offset(r.a,r.yaw,z,x+side*1.58).z,.23)){
-        if(crossing){
-          b.flat(x+side*.622,z,.074,.72,step-.02,'#c19637');
-          for(let k=0;k<5;k++)b.flat(x+side*.622,z+(k-2)*step/5,.079,.65,.028,'#d5a943');
-          continue;
+    const point=(z,d)=>offset(r.a,r.yaw,z,x+side*d);
+    if(road(point((lo+hi)/2,.13),r))continue;
+    const clearAt=(z,d,reach)=>{
+      const p=point(z,d);
+      return !touchesStairs(p,reach)&&!inside(p.x,p.z,.25)&&!road(p,r);
+    };
+    const strip=(a,v,u,d,y,t,color,cell)=>{
+      b.quad([x+side*u,y,a],[x+side*u,t,v],[x+side*d,t,v],[x+side*d,y,a],color,cell);
+    };
+    for(let k=1;k<breaks.length;k++){
+      const start=breaks[k-1],length=breaks[k]-start;
+      const count=Math.max(1,Math.round(length/2.04)),step=length/count;
+      for(let i=0;i<count;i++){
+        const a=start+i*step,v=a+step,z=(a+v)*.5;
+        if(road(point(z,.09),r))continue;
+        const color=stones[floor(rnd()*stones.length)],tex=granite[rnd()<.5?0:1];
+        const y=level(a),t=level(v),front=x+side*.018,back=x+side*.214;
+        const lower=y-.015,upper=t-.015;
+        // Deliberate dark joints in the texture continue across the chamfer.
+        strip(a,v,0,-.175,.014,.014,plain,tex.gutter);
+        b.quad([x,.013,a],[x,.013,v],[x,upper,v],[x,lower,a],color,tex.face);
+        b.quad([x,lower,a],[x,upper,v],[front,t,v],[front,y,a],plain,tex.cap);
+        strip(a,v,.018,.214,y,t,color,tex.cap);
+        b.quad([back,.059,a],[back,.059,v],[back,t,v],[back,y,a],'#a4a4a1',tex.face);
+        const crossing=marks.some(m=>Math.abs(z-m)<1.8);
+        if(w>=7&&step>.5&&!touchesStairs(point(z,.38),step*.55+.3))
+          strip(a,v,.214,.40,.067,.067,plain,tex.back);
+        if(crossing&&clearAt(z,.88,1.36)){
+          strip(a,v,.448,1.048,.075,.075,plain,tex.warning);
+        }else if(w>=10&&!crossing&&step>.4&&clearAt(z,1.58,step*.6+.32)){
+          strip(a,v,1.425,1.735,.075,.075,plain,step<1?shortGuide:tex.guide);
         }
-        if(j===0||j===n-1)continue;
-        b.flat(x+side*1.58,z,.071,.315,step-.008,'#b99a4b');
-        for(const h of [-1,0,1])b.flat(x+side*(1.58+h*.086),z,.075,.029,step-.046,'#d3b455');
       }
     }
-    if(span>14)curbDetail(b,x,lo+span*(.26+rnd()*.48),side,rnd);
-  }
-  if(hi-lo>27&&rnd()>.39){
-    const z=lo+(hi-lo)*(.22+rnd()*.5),x=(rnd()-.5)*w*.46;
-    barrel(b,x,z,.025,.359,.359,.013,'#222828',18);
-    barrel(b,x,z,.038,.322,.322,.008,'#525651',18);
-    for(let i=-4;i<=4;i++){
-      const size=.55*Math.sqrt(1-(i*.062/.3)**2);
-      b.flat(x,z+i*.062,.049,size,.024,'#252f32');
+    if(w>=10)for(const z of marks){
+      if(!clearAt(z,1.58,1.08))continue;
+      // Uninterrupted path behind the warning field. A ribbed spur points
+      // across the roadway, with a studded decision tile at the junction.
+      strip(z-1.8,z-.16,1.425,1.735,.075,.075,plain,granite[0].guide);
+      strip(z+.16,z+1.8,1.425,1.735,.075,.075,plain,granite[1].guide);
+      strip(z-.16,z+.16,1.425,1.735,.075,.075,plain,edgeCell(0,1195,170,170));
+      b.flat(x+side*1.236,z,.075,.377,.312,plain,edgeCell(0,1024,171,170));
+    }
+    if(span>14){
+      const n=1+floor(span/44);
+      for(let i=0;i<n;i++){
+        const z=lo+span*(i+.36+rnd()*.28)/n;
+        if(!road(point(z,.06),r)&&!marks.some(m=>Math.abs(z-m)<3))drain(b,x,z,side);
+      }
+      if(span>22&&rnd()<.56){
+        const z=lo+span*(.3+rnd()*.4);
+        const nearTree=offset(r.a,r.yaw,z-4.2);
+        if(!poleSites.get(id)?.some(p=>dist(nearTree,p)<1.9)&&clearAt(z,.94,1)&&clearAt(z-.85,.94,1)&&clearAt(z+.85,.94,1))
+          strip(z-.88,z+.88,.717,1.165,.074,.074,plain,access);
+      }
     }
   }
-}
-function insidePoint(r,z,x,side){
-  const p=offset(r.a,r.yaw,z,x+side*.09);
-  return road(p,r);
+  roadWorks(b,w,lo,span,rnd);
 }
 export function streetlamp(b,p,side,rnd){
   const x=side*(p.width/2+.5),power=side===1&&p.width<=9;

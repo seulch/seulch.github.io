@@ -31,13 +31,16 @@ function validPosition(p){
 // Only whitelist save fields. A malformed import never replaces a working checkpoint.
 export function validate(s){
   const f=fresh();
-  // Older versions had walkable pavement where the new stairs descend.
+  // Older versions had open pavement at the stairs and on the COEX forecourt.
   // Only relocate checkpoints in that specific newly occupied space.
   if(s?.version===1){
     for(const key of ['checkpoint','car','required']){
       const p=s[key];
-      if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.z)||inside(p.x,p.z,.24)!==stationStairs)continue;
-      const {x,z}=key==='checkpoint'&&!s.driving?places.station:places.station.parking;
+      if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.z))continue;
+      const obstacle=inside(p.x,p.z,.24);
+      const site=obstacle===stationStairs?places.station:obstacle?.concourse?places.coex:null;
+      if(!site)continue;
+      const {x,z}=key==='checkpoint'&&!s.driving?site:site.parking;
       s={...s,[key]:{...p,x,z}};
     }
   }

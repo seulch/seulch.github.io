@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {places,limits,rng,snapRoad,offset,road,heading,dist,clamp,route,move,delta,inside,clear,blend} from './map.js';
+import {places,limits,streetSamples,rng,snapRoad,offset,road,heading,dist,clamp,route,move,delta,inside,clear,blend} from './map.js';
 import {approach,advance,passengerRoute,crossesVehicle,walkAround} from './transfer.js';
 import {makeCar,updateCar,setCarColor,setCarOccupants,poseBoarding,posePassenger,finishBoarding} from './vehicles.js';
 import {makeActor,animateActor,setOutfit,trackFootContacts} from './actors.js';
@@ -10,22 +10,46 @@ const {abs,sin,cos,PI,min,max}=Math;
 const pick=(a,r=Math.random)=>a[Math.floor(r()*a.length)];
 const paint=[0xf3f0e8,0x263844,0x7b878b,0x385e70,0x9c3c31,0xa3aaac,0x252632,0xeee5ed];
 const forward=(p,a,d)=>({x:p.x+sin(a)*d,z:p.z+cos(a)*d});
-// Travel with the right-hand flow. Pavement walkers keep the same side through junctions.
-function lane(edge,dir,walk){
-  return walk?edge.width/2+1.23:edge.oneway?Math.max(0,edge.width/2-2.08):Math.min(3.1,edge.width/4);
+// On paired one-way roads the sidewalk is at the right-hand curb in the
+// mapped direction, even when a pedestrian is walking against traffic.
+const arterial=r=>r.oneway&&r.width>=9;
+function footway(r){
+  if(r.oneway&&r.width<6.8&&r.kind==='primary')return false;
+  // Short links between the two carriageways are crossings, not blocks
+  // where a walker can spawn or pace back and forth along the median.
+  if(r.len>43)return true;
+  const divided=q=>arterial(q)&&abs(sin(q.yaw-r.yaw))>.52;
+  return !r.a.links.some(divided)||!r.b.links.some(divided);
 }
-function setLane(n,edge,dir,walk){
-  n.edge=edge;n.dir=dir;n.lane=lane(edge,dir,walk);
-  n.end=dir>0?edge.b:edge.a;n.bearing=edge.yaw+(dir>0?0:PI);
-  n.goal=offset(n.end,n.bearing,0,-n.lane);
+function setLane(n,edge,dir,walk,fresh=false){
+  let lane=edge.oneway?max(0,edge.width/2-2.08):min(3.1,edge.width/4);
+  const end=dir>0?edge.b:edge.a;
+  let setback=0,widen=0;
+  if(walk){
+    const reverse=!fresh&&n.edge===edge&&n.dir!==dir;
+    lane=reverse?-n.lane:(arterial(edge)?dir:1)*(edge.width/2+1.23);
+    // Side streets end at the near curb, not on a divided road's centerline.
+    for(const r of end.links){
+      if(!arterial(r)||r===edge)continue;
+      const angle=abs(sin(r.yaw-edge.yaw));
+      if(!arterial(edge)&&angle>.52)setback=max(setback,(r.width/2+1.23)/angle);
+      // On a widening boulevard, move to the new curb before entering it.
+      if(arterial(edge)&&cos(r.yaw-edge.yaw)>.84)widen=max(widen,(r.width-edge.width)/2);
+    }
+  }
+  n.edge=edge;n.dir=dir;n.lane=lane;n.end=end;n.bearing=edge.yaw+(dir>0?0:PI);
+  n.turnBack=setback>0;n.widen=widen*dir;
+  n.goal=offset(end,n.bearing,-min(setback,edge.len*.85),-lane-n.widen);
 }
 function nextLane(n,walk){
   const at=n.end;
+  if(walk&&n.turnBack)return setLane(n,n.edge,-n.dir,true);
   let choice,weight=Infinity,dir;
   for(const r of at.links){
     if(r===n.edge||(!walk&&r.oneway&&r.a!==at))continue;
     const d=r.a===at?1:-1;
     const turn=abs(delta(n.bearing,r.yaw+(d<0?PI:0)));
+    if(walk&&(!footway(r)||arterial(n.edge)&&(!arterial(r)||turn>.73)))continue;
     const score=turn+Math.random()*2.2+(r.kind==='service'&&!walk?1:0);
     if(score<weight){choice=r;weight=score;dir=d;}
   }
@@ -50,7 +74,14 @@ function stride(w,a,pace,dt,limit=Infinity){
 function steerLane(n,walk,dt,pace,avoid=0){
   const d=dist(n,n.goal);
   if(d<(walk?.72:clamp(n.speed*.28,.98,3.2)))nextLane(n,walk);
-  const a=heading(n,n.goal)+avoid;
+  // Rejoin a sidewalk promptly after yielding or changing street width.
+  // Aiming directly at the distant end would cut across an entire block.
+  let target=n.goal;
+  if(walk){
+    const along=(n.goal.x-n.x)*sin(n.bearing)+(n.goal.z-n.z)*cos(n.bearing);
+    if(along>2.2)target=offset(n.goal,n.bearing,2.2-along,n.widen*clamp((along-2.2)/5,0,1));
+  }
+  const a=heading(n,target)+avoid;
   let hit;
   if(walk)hit=stride(n,a,pace,dt);
   else{
@@ -180,17 +211,35 @@ export class StreetLife{
   }
   recycle(n,walk,initial=false){
     const p=this.p;
+    let placed=false;
     for(let attempt=0;attempt<18;attempt++){
       const angle=attempt<1?p.yaw+(Math.random()<.42?PI:0)+(Math.random()-.5)*.38:Math.random()*2*PI;
       const distance=initial?9+Math.random()*(walk?63:124):(walk?68:102)+Math.random()*39;
       const q=snapRoad(forward(p,angle,distance)),edge=q.edge;
       const dir=edge.oneway&&!walk?1:pick([-1,1]);
-      setLane(n,edge,dir,walk);
+      if(walk&&!footway(edge))continue;
+      setLane(n,edge,dir,walk,true);
       const pos=offset(q,n.bearing,0,-n.lane);
-      if(attempt<17&&walk&&initial&&!this.s.chapter&&!this.s.step&&!this.s.free&&dist(pos,firstTurn)<15)continue;
-      if(attempt<17&&(dist(p,pos)<(initial?walk?9:43:walk?41:75)||inside(pos.x,pos.z,walk?.39:1.3)||
+      if(walk&&(road(pos)||dist(p,pos)>98))continue;
+      if(walk&&initial&&!this.s.chapter&&!this.s.step&&!this.s.free&&dist(pos,firstTurn)<15)continue;
+      if((walk||attempt<17)&&(dist(p,pos)<(initial?walk?9:43:walk?41:75)||inside(pos.x,pos.z,walk?.39:1.3)||
         (walk?this.walkers:this.cars).some(c=>c!==n&&dist(c,pos)<(walk?2.2:13))))continue;
-      n.x=pos.x;n.z=pos.z;n.yaw=n.bearing;break;
+      n.x=pos.x;n.z=pos.z;n.yaw=n.bearing;placed=true;break;
+    }
+    // Dense junctions can exhaust random candidates. Use a checked block
+    // midpoint rather than forcing the last sample into a traffic lane.
+    if(walk&&!placed){
+      let best=Infinity;
+      for(const q of streetSamples){
+        if(!footway(q.edge))continue;
+        const score=abs(dist(q,p)-(initial?38:74));
+        if(score>=best)continue;
+        const pos=offset(q,q.yaw,0,-q.width/2-1.23);
+        if(road(pos)||inside(pos.x,pos.z,.39)||this.walkers.some(w=>w!==n&&dist(w,pos)<2.2))continue;
+        if(initial&&!this.s.chapter&&!this.s.step&&!this.s.free&&dist(pos,firstTurn)<15)continue;
+        setLane(n,q.edge,1,true,true);
+        n.x=pos.x;n.z=pos.z;n.yaw=n.bearing;best=score;
+      }
     }
     n.hp=100;n.flee=0;n.dead=0;n.blocked=0;n.avoid=0;n.passSide=null;
     n.cruise=walk?1.1+Math.random()*.56:6+Math.random()*6;n.speed=n.cruise;n.stuck=0;
@@ -378,8 +427,8 @@ export class StreetLife{
   followSpot(p,i){
     // A parked car occupies an oriented rectangle. Do not send crew through its cabin.
     const side=i?1:-1;
-    for(const angle of [.76,1.18,1.59,2.06,2.64,-1.37,-.82,-2.12,.18]){
-      const t=forward(p,p.yaw+PI+angle*side,2.6+i*.25);
+    for(const angle of [1.12,1.41,.84,1.79,2.24,-1.37,-.82,-2.12,.18]){
+      const t=forward(p,p.yaw+PI+angle*side,2.29+i*.23);
       if(inside(t.x,t.z,.36)||!clear(p,t,.32)||this.blockingCar(t))continue;
       if(i&&this.crew[0].active&&dist(this.crew[0],t)<1.04)continue;
       return t;

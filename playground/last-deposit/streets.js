@@ -221,10 +221,11 @@ function lampBatch(){
   }
   return {glow,build};
 }
-function lampMaterial(){
+function lampMaterial(day){
   return new T.ShaderMaterial({
-    transparent:true,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
+    uniforms:{day},transparent:true,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
     vertexShader:`
+      uniform float day;
       attribute vec3 center;
       attribute float extent;
       attribute vec4 tint;
@@ -233,7 +234,7 @@ function lampMaterial(){
       void main(){
         vec4 p=modelViewMatrix*vec4(center,1.);
         float fade=1.-smoothstep(88.,178.,-p.z);
-        vUv=position.xy;vColor=vec4(tint.rgb,tint.a*fade);
+        vUv=position.xy;vColor=vec4(tint.rgb,tint.a*fade*(1.-.955*day));
         if(extent>0.) {
           p.xy+=position.xy*extent*fade;
           p.z+=.09;
@@ -256,12 +257,13 @@ function lampMaterial(){
 
 // The structural steel has a brushed finish. Stainless highlights track the
 // camera while translucent sign faces retain their own backlighting.
-function civicMaterial(){
+function civicMaterial({day,lightField,solarAxis}){
   const mat=new T.MeshBasicMaterial({map:paintAtlas(),vertexColors:true,side:T.DoubleSide});
   mat.onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,{day,lightField,solarAxis});
     shader.vertexShader='varying vec3 civicWorld;\n'+shader.vertexShader.replace('#include <worldpos_vertex>',
       '#include <worldpos_vertex>\n civicWorld=(modelMatrix*vec4(position,1.)).xyz;');
-    shader.fragmentShader='varying vec3 civicWorld;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+    shader.fragmentShader='uniform float day;uniform vec3 solarAxis;uniform sampler2D lightField;varying vec3 civicWorld;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
       #include <color_fragment>
       vec2 atlasPixel=vec2(vMapUv.x,1.-vMapUv.y)*vec2(2048.,1024.);
       vec3 p=civicWorld;
@@ -296,6 +298,12 @@ function civicMaterial(){
         float glow=1.04+.47*smoothstep(.32,.91,brightness);
         diffuseColor.rgb=base*glow*wash*(.92+.09*grain*fine);
       }
+      vec2 lookup=(p.xz+vec2(2260.,1760.))/vec2(4860.,3330.);
+      vec4 sky=texture2D(lightField,vec2(lookup.x,1.-lookup.y));
+      float selfLight=(screen||windowPane)?.89:smoothstep(.44,.84,brightness);
+      vec3 bounce=.25*vec3(.6,.81,1.3)+sky.rgb*sky.rgb*.86;
+      vec3 sunlit=vec3(.62,.77,.95)*(.53+sky.a)+vec3(1.,.86,.68)*max(0.,dot(n,solarAxis))*1.15;
+      diffuseColor.rgb*=mix(mix(bounce,sunlit,day),vec3(1.-.31*day),selfLight);
     `);
   };
   return mat;
@@ -1009,16 +1017,6 @@ function waterfront(b,lights){
   lights.glow(0,3.45,.18,1.28,[.53,.92,1],.31);
 }
 
-function laneArrows(b,p){
-  const count=Math.round((p.width-.6)/3.22),w=p.width/count;
-  const y=.031,paint='#b4bfc2';
-  for(let lane=0;lane<count;lane++){
-    const z=(lane+.5-count*.5)*w;
-    b.flat(-.72,z,3.5,.22,y,paint);
-    b.quad([.91,y,z-.62],[2.51,y,z],[.91,y,z+.62],[.91,y,z],paint);
-  }
-}
-
 // Use the station order along Teheran-ro for the signed direction of travel.
 function destination(p){
   const east=Math.sin(p.yaw)>0;
@@ -1036,9 +1034,9 @@ function destination(p){
   return p.x>-1440?0:6;
 }
 
-export async function dressStreets(world){
-  const material=civicMaterial();
-  const glowMaterial=lampMaterial(),sections=new Map(),street=new T.Group();
+export async function dressStreets(world,environment){
+  const material=civicMaterial(environment);
+  const glowMaterial=lampMaterial(environment.day),sections=new Map(),street=new T.Group();
   street.name='Station, street furniture and civic lighting';
   function sector(p){
     const key=Math.floor(p.x/340)+100*Math.floor(p.z/340);
@@ -1070,7 +1068,6 @@ export async function dressStreets(world){
     if(!p.oneway||p.width<11||p.kind!=='primary')continue;
     const yaw=p.yaw-Math.PI/2;
     if(p.name==='테헤란로'){
-      laneArrows(at(p,yaw)[0],p);
       if(placed.some(q=>Math.sin(q.yaw)*Math.sin(p.yaw)>0&&dist(p,q)<330))continue;
       // Center between the lamp poles rather than attaching a second pole to one.
       const q=place(p,10,0,yaw);
@@ -1107,7 +1104,7 @@ export async function dressStreets(world){
   });
   for(const {mesh,shadow} of clutter.values()){
     const group=mesh.build(painted);
-    polish(group.geometry);
+    group.layers.enable(2);polish(group.geometry);
     for(const item of [group,shadow.build(ambientOcclusion)]){
       item.userData.near=true;item.name='Parked scooters and recycling';
       geometry.push(item);street.add(item);
@@ -1115,6 +1112,7 @@ export async function dressStreets(world){
   }
   for(const {mesh,lamps} of sections.values()){
     const surfaces=mesh.indices.length?mesh.build(material):null;
+    if(surfaces)surfaces.layers.enable(2);
     const halos=lamps.build(glowMaterial);
     for(const item of [surfaces,halos])if(item){geometry.push(item);street.add(item);}
   }

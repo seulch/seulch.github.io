@@ -1278,7 +1278,7 @@ export function makeShopGlass(uniforms){
         vec3 reflected=textureLod(streetProbe,projected,.53+mist*2.2).rgb;
         reflected/=1.+.93*reflected;
         vec3 light=reflected*(1.34+.39*fresnel)+tintGlass*(.078+.15*day+mist);
-        float alpha=(.246+.46*fresnel+mist)*(1.-smoothstep(33.,66.,d));
+        float alpha=(.246+.16*day+.46*fresnel+mist)*(1.-smoothstep(33.,66.,d));
         gl_FragColor=vec4(mix(light,haze,smoothstep(18.,64.,d)*.36),alpha);
         #include <colorspace_fragment>
       }`

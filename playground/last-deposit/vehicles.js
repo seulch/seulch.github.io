@@ -1,3 +1,4 @@
+import {shadeStandard} from './street-shadows.js';
 // Original, metre-scale bodywork for Last Deposit. Local +Z is the nose.
 // Static panels and details share a single indexed mesh. Four wheels are instanced.
 import * as THREE from 'three';
@@ -629,6 +630,7 @@ function carMaterial(uniforms,sport,glazing=false) {
           }
           #include <opaque_fragment>
         `);
+    shadeStandard(shader);
   };
   return m;
 }

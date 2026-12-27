@@ -10,3 +10,9 @@ export const isMobile=typeof window!=='undefined'&&detectMobile(navigator,q=>win
 export function usesTouch(pref='auto',mobile=isMobile){
   return pref==='touch'||(pref!=='keyboard'&&mobile);
 }
+
+// Load one matched pair for this device. Changing input methods should not
+// download a second set or replace the textures during a drive.
+export function districtMaps(maxTextureSize,mobile=isMobile){
+  return mobile||maxTextureSize<3240?['irradiance-mobile','verges-mobile']:['irradiance','verges'];
+}

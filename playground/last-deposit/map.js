@@ -1,3 +1,4 @@
+import {hotelFootprint,gardens} from './concourse.js';
 export const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
 export const dist = (p,q) => Math.hypot(p.x-q.x,p.z-q.z);
 export const heading = (p,q) => Math.atan2(q.x-p.x,q.z-p.z);
@@ -154,6 +155,21 @@ export let stationStairs;
     const reach=Math.hypot(w,l)*.5+5;
     solids.push(building);index(spatial,building,x-reach,z-reach,x+reach,z+reach);
   }
+}
+// The atlas, city geometry, obstacle tests and old-save migration all use
+// these same COEX outlines. Do not add obstructions on mapped carriageways.
+export const concourse=[];
+{
+  const place=places.coex;
+  function register(name,right,forward,w,l,h,turn=0){
+    const p=offset(place,place.yaw,forward,right),yaw=place.yaw+turn*Math.PI/2;
+    const reach=Math.hypot(w,l)*.5+5;
+    const lot={...p,yaw,c:cos(yaw),sn:sin(yaw),w,l,h,special:true,concourse:name};
+    solids.push(lot);concourse.push(lot);
+    index(spatial,lot,p.x-reach,p.z-reach,p.x+reach,p.z+reach);
+  }
+  register('podium',...hotelFootprint);
+  for(const [x,z,turn] of gardens)register('garden',x,z,6.46,1.76,.55,turn);
 }
 const districts=[
   [-1562,604,'Gangnam Station','강남역'],[-1960,-420,'Sinnonhyeon','신논현'],[-730,375,'Yeoksam','역삼'],

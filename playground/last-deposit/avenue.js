@@ -35,7 +35,7 @@ async function buildTrees(world,u){
     fetch(new URL('clusters.bin',root)).then(r=>{if(!r.ok)throw Error('Missing canopy');return r.arrayBuffer()})]);
   leaf.colorSpace=T.SRGBColorSpace;
   const mat=new T.ShaderMaterial({
-    uniforms:{leaf:{value:leaf},alpha:{value:alpha},day:u.day,lightField:u.lightField,clock:u.clock},
+    uniforms:{leaf:{value:leaf},alpha:{value:alpha},day:u.day,lightField:u.lightField,clock:u.clock,solarAxis:u.solarAxis},
     side:T.DoubleSide,alphaToCoverage:true,
     vertexShader:`
       attribute vec2 sprig;
@@ -43,17 +43,22 @@ async function buildTrees(world,u){
       varying vec3 radiance;
       uniform sampler2D lightField;
       uniform float day,clock;
+      uniform vec3 solarAxis;
       void main(){
         vec3 point=(instanceMatrix*vec4(position,1.)).xyz;
         float wind=sin(point.x*.81+clock*1.84)+.56*sin(point.z*1.4+clock*2.92);
         point.x+=wind*sprig.y*sprig.y*.074;
         point.y+=sin(clock*4.27+point.x*3.26)*.018*sprig.y;
         vec2 q=(point.xz+vec2(2260.,1760.))/vec2(4860.,3330.);
-        vec3 light=texture2D(lightField,vec2(q.x,1.-q.y)).rgb;
+        vec4 field=texture2D(lightField,vec2(q.x,1.-q.y));
+        vec3 light=field.rgb;
         float h=smoothstep(5.,19.,position.y);
         float edge=smoothstep(3.1,10.,length(position.xz));
-        radiance=(.38+.62*sprig.x)*(.47+.71*h+.46*edge)*
-          (vec3(.14,.22,.30)+light*light*1.53+day*vec3(1.07,1.05,1.23));
+        vec3 outward=normalize(mat3(instanceMatrix)*(position-vec3(0.,10.,0.)));
+        float lit=max(.0,dot(outward,solarAxis))*(.29+.71*field.a);
+        radiance=(.24+.76*sprig.x)*(.37+.74*h+.48*edge)*
+          (vec3(.106,.178,.254)+light*light*(1.52-1.39*day)+
+           day*(vec3(.64,.79,1.04)+lit*vec3(2.61,2.18,1.47)));
         st=uv;
         gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
       }`,
@@ -69,17 +74,20 @@ async function buildTrees(world,u){
         #include <colorspace_fragment>
       }`
   });
+  // Preserve alpha-tested silhouettes in the depth pass. The default
+  // surface override would turn every sprig into an opaque rectangle.
+  mat.allowOverride=false;
   const objects=[];
-  function append(g,m,matrix,shadow){
+  function append(g,m,matrix){
     const object=new T.InstancedMesh(g,m,slots);
     object.count=0;object.frustumCulled=false;
     object.instanceMatrix.setUsage(T.DynamicDrawUsage);
-    if(shadow)object.layers.enable(2);
+    object.layers.enable(2);
     world.add(object);objects.push({object,matrix});
   }
   tree.updateMatrixWorld(true);
-  tree.traverse(o=>{if(o.isMesh)append(o.geometry,o.material,o.matrixWorld.clone(),true);});
-  append(crownGeometry(new Uint8Array(bytes)),mat,new T.Matrix4(),false);
+  tree.traverse(o=>{if(o.isMesh)append(o.geometry,o.material,o.matrixWorld.clone());});
+  append(crownGeometry(new Uint8Array(bytes)),mat,new T.Matrix4());
   return objects;
 }
 export function avenue(world,u){

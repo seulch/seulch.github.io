@@ -1,5 +1,6 @@
 // Last Deposit — character rigs, clothing and grounded locomotion. Units are metres.
 import * as THREE from 'three';
+import {shadeStandard} from './street-shadows.js';
 import { characterDetail } from './actors/details.js';
 import { moveBody, measureLeg, boardBody } from './actors/locomotion.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -11,11 +12,53 @@ const models = ['joon', 'mina', 'tae', 'patrol', 'elder', 'student'];
 const assets = new Map(), wardrobes = new Map(), rigs = new WeakMap();
 let preload, patches, twill, faces, haircuts, profiles, bomber;
 const castClock={value:0};
+const streetReflection={value:null},rainFilm={value:0};
+let grain;
+export function setActorEnvironment(texture,wet){
+  streetReflection.value=texture;
+  rainFilm.value=texture?clamp(wet,0,1):0;
+}
+
+// One small repeating height field in bind space. Grain, pores and rounded
+// beads use distinct channels so water can dry without erasing the leather.
+function surfaceGrain(){
+  if(grain)return grain;
+  const n=256,data=new Uint8Array(n*n*4),grid=32;
+  let seed=47025;
+  const rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
+  const points=Array.from({length:grid*grid},()=>[rand(),rand()]);
+  for(let j=0,k=0;j<n;j++)for(let i=0;i<n;i++,k+=4){
+    const x=i*grid/n,y=j*grid/n;
+    let first=9,second=9;
+    for(let r=Math.floor(y)-1;r<=Math.floor(y)+1;r++)for(let c=Math.floor(x)-1;c<=Math.floor(x)+1;c++){
+      const q=points[(r&(grid-1))*grid+(c&(grid-1))],dx=x-c-q[0],dy=y-r-q[1];
+      const dist=dx*dx+dy*dy;
+      if(dist<first){second=first;first=dist;}else if(dist<second)second=dist;
+    }
+    data[k]=255*(.35*rand()+.65*(1-Math.exp(-6*(second-first))));
+    data[k+1]=255*rand();
+    data[k+3]=255;
+  }
+  for(let count=0;count<610;count++){
+    const x=rand()*n,y=rand()*n,r=.55+2.6*rand()**3,h=r*(1.03+rand()**6*2.1);
+    for(let j=Math.floor(y-h);j<=y+h;j++)for(let i=Math.floor(x-r);i<=x+r;i++){
+      const u=(x-i)/r,v=(y-j)/h,d=1-u*u-v*v;
+      if(d<=0)continue;
+      const k=4*((j&(n-1))*n+(i&(n-1)))+2;
+      data[k]=max(data[k],255*Math.sqrt(d));
+    }
+  }
+  grain=new THREE.DataTexture(data,n,n);
+  grain.wrapS=grain.wrapT=THREE.RepeatWrapping;
+  grain.minFilter=THREE.LinearMipmapLinearFilter;grain.magFilter=THREE.LinearFilter;
+  grain.generateMipmaps=grain.needsUpdate=true;
+  return grain;
+}
 // Orthographic pigment projections share the six original head silhouettes.
-// Column, row (bottom up), pupil height and interpupillary half-width in metres.
+// Column, row (bottom up), pupil height and half-spacing, then center offset.
 const portraits={
-  joon:[0,1,1.6467,.032],mina:[1,1,1.639,.034],tae:[2,1,1.64,.0323],
-  patrol:[0,0,1.625,.0335],student:[1,0,1.65,.032],elder:[2,0,1.647,.0343]
+  joon:[0,1,1.6483,.0323,.0023],mina:[1,1,1.6411,.035,.00065],tae:[2,1,1.6408,.0325,.0002],
+  patrol:[0,0,1.6268,.0337,0],student:[1,0,1.6506,.0323,.0007],elder:[2,0,1.648,.0348,.0015]
 };
 
 // All variants share geometry, textures, and shader programs. Only the joint transforms
@@ -102,7 +145,8 @@ function clothing(model, role, index) {
       jacket: {value:new THREE.Color(pair[0])}, denim: {value:new THREE.Color(pair[1])},
       fabric: {value:new THREE.Vector4(...garment)}, insignia:{value:patch},
       patchMap:{value:patchAtlas()}, twillMap:{value:twill},castClock,
-      portrait:{value:new THREE.Vector4(...portraits[model])},
+      grainMap:{value:surfaceGrain()},streetReflection,rainFilm,
+      portrait:{value:new THREE.Vector4(...portraits[model])}, pupilCenter:{value:portraits[model][4]},
       portraitMap:{value:faces},haircutMap:{value:haircuts},profileMap:{value:profiles},outfitMap:{value:bomber}
     });
     shader.vertexShader = `
@@ -125,9 +169,12 @@ function clothing(model, role, index) {
       varying vec2 clothZone;
       uniform vec3 jacket, denim;
       uniform vec4 fabric, portrait;
-      uniform float castClock;
+      uniform float castClock,pupilCenter;
       uniform sampler2D portraitMap, haircutMap, profileMap, outfitMap;
       uniform sampler2D patchMap, twillMap;
+      uniform sampler2D grainMap;
+      uniform samplerCube streetReflection;
+      uniform float rainFilm;
       varying float cavity;
       uniform float insignia;
     ` + shader.fragmentShader.replace('#include <map_fragment>',`
@@ -148,13 +195,13 @@ function clothing(model, role, index) {
           * smoothstep(.42,.79,lightness);
       }
       float skin = smoothstep(.019,.082,base.r-base.b) * smoothstep(.05,.17,base.r);
-      float faceSkin = skin * max(smoothstep(1.435,1.535,y),sleeve*(1.-smoothstep(fabric.z-.025,fabric.z+.01,y)));
+      // The open collar exposes the throat well below the bottom of the
+      // portrait atlas. A garment projection here used to emboss the zipper on skin.
+      float neckMask=(1.-smoothstep(.061,.094,abs(p.x)))*smoothstep(1.328,1.402,y);
+      float faceSkin = skin * max(max(smoothstep(1.435,1.515,y),neckMask),sleeve*(1.-smoothstep(fabric.z-.025,fabric.z+.01,y)));
       float hair = smoothstep(1.48,1.59,y)*(1.-smoothstep(.016,.086,lightness));
       if (sleeve>.5 && y<fabric.z+.04) jacketArea *= 1.-skin;
-      if (y>1.408) {
-        float neck = 1.-smoothstep(.055,.086,abs(p.x));
-        jacketArea *= 1. - skin*neck*smoothstep(1.441,1.479,y);
-      }
+      jacketArea*=1.-neckMask*skin;
       float textile = clamp(lightness/fabric.x,.18,1.9);
       float twill = clamp(lightness/fabric.y,.18,1.9);
       vec3 top = jacket * textile * (.72 + .3 * textile);
@@ -241,6 +288,7 @@ function clothing(model, role, index) {
       float skinValue=dot(diffuseColor.rgb,vec3(.299,.587,.114));
       diffuseColor.rgb*=1.+faceSkin*.19*(skinValue-.42);
       float eyeMask=0.;
+      float glint=0.;
       float surfaceDetail=0.;
       float strands=0.;
       if(y>1.476) {
@@ -251,7 +299,7 @@ function clothing(model, role, index) {
         // Aperiodic, asymmetric blink. Compress the upper lid towards the
         // lower lid in the rest pose so that the eye remains fixed in profile.
         if(back<.5) {
-          float dx=abs(p.x)-portrait.w;
+          float dx=abs(p.x-pupilCenter)-portrait.w;
           float dy=y-portrait.z;
           vec2 orbital=vec2(dx/.019,dy/.0085);
           float lidMask=1.-smoothstep(.56,1.17,length(orbital));
@@ -261,6 +309,12 @@ function clothing(model, role, index) {
           sheetUV.y+=closeEye*(.031-.35*dy);
           facePigment=texture2D(portraitMap,(sheetUV+portrait.xy)/vec2(3.,2.)).rgb;
           eyeMask=lidMask*(1.-closeEye)*smoothstep(.01,.049,p.z);
+          // A tiny corneal catchlight on the lit side. The footprint fades
+          // with distance and moves with the eyelid instead of glinting through it.
+          vec2 catchPoint=vec2(sign(p.x)*dx+.00165,dy-.00115);
+          float pixels=max(.00012,fwidth(y));
+          glint=eyeMask*(1.-smoothstep(.00025,.00093+.38*pixels,length(catchPoint)))
+            *(1.-smoothstep(.00084,.00295,pixels));
           float lid=1.-smoothstep(.0003,.0014,abs(dy+.003-.19*dx*dx/.015));
           facePigment*=1.-.59*closeEye*lid;
         } else {
@@ -284,14 +338,14 @@ function clothing(model, role, index) {
         float headSkin=smoothstep(.019,.087,ch);
         float tone=1.0-.35*skin*(1.-surfaceMask);
         diffuseColor.rgb*=mix(1.,tone,surfaceY);
-        diffuseColor.rgb=mix(diffuseColor.rgb,facePigment*vec3(.993,.93,.90),surfaceMask);
+        diffuseColor.rgb=mix(diffuseColor.rgb,facePigment*vec3(.925,.858,.845),surfaceMask);
         faceSkin=mix(faceSkin,headSkin,surfaceMask);
         hair=mix(hair,newHair,surfaceMask);
         // Fine comb marks on the sidewalls where the two projections meet.
         float strand=p.x*1310.+sin(p.y*21.+p.z*12.)*14.+p.z*317.;
-        strands=sin(strand)*sin(strand*.53)*(1.-smoothstep(1.,4.,fwidth(strand)));
+        strands=sin(strand)*sin(strand*.53)*(1.-smoothstep(1.,4.,fwidth(strand)))*hair;
         diffuseColor.rgb*=1.+strands*.29*hair*(1.-surfaceMask);
-        surfaceDetail=surfaceMask*(sqrt(luminance)*(.25*faceSkin+hair*.91)+.017*strands);
+        surfaceDetail=surfaceMask*(sqrt(luminance)*(.25*faceSkin+hair*.91)+.022*strands);
       }
       if(insignia>1.5&&p.z<-.04&&sleeve<.5) {
         vec2 uvp=vec2(.5-p.x/.254,.5+(y-1.30)/.122);
@@ -321,7 +375,7 @@ function clothing(model, role, index) {
         float grey=1.-smoothstep(.008,.046,length(rgb-vec3(.215)));
         float shoe=1.-smoothstep(.099,.144,y);
         float upper=smoothstep(.862,.886,y);
-        float chestSkin=smoothstep(1.415,1.49,y)*skin;
+        float chestSkin=faceSkin*smoothstep(1.30,1.368,y);
         float mark=(1.-sleeve*(1.-smoothstep(.851,.872,y)))*(1.-chestSkin);
         float shirtPrint=step(.29,rgb.g)*upper;
         vec3 coatTint=jacket/vec3(.02956,.02843,.02732);
@@ -333,15 +387,42 @@ function clothing(model, role, index) {
       }
       float occlusion=clamp(cavity,.0,1.);
       float heightAO=smoothstep(.015,.45,y);
+      float leather=insignia==1.?jacketArea*(1.-shirt)*(1.-faceSkin)*smoothstep(.92,.965,y):0.;
+      float skyFacing=smoothstep(-.23,.74,restNormal.y);
+      float wetHide=rainFilm*leather*(.36+.64*skyFacing);
+      // A single projection stretches drops into lines over the shoulder.
+      // Cross-fade front, flank and top on leather. Other roles only need pores.
+      vec3 grain=texture2D(grainMap,p.xy*4.85).rgb;
+      if(insignia==1.&&y>.895&&y<1.55){
+        vec3 sides=restNormal*restNormal;
+        sides*=sides;
+        sides/=max(.001,sides.x+sides.y+sides.z);
+        grain=grain*sides.z+texture2D(grainMap,p.zy*4.85).rgb*sides.x+
+          texture2D(grainMap,p.xz*4.85).rgb*sides.y;
+      }
+      float leatherNoise=grain.r-.57;
+      float droplets=grain.b*wetHide;
+      float pores=(grain.g-.5)*faceSkin;
+      diffuseColor.rgb*=1.+.125*leatherNoise*leather-.28*wetHide-.18*droplets+.044*pores;
+      // Chin and collar both cut off light falling onto the throat.
+      float shade=neckMask*faceSkin*(1.-smoothstep(1.48,1.561,y));
+      diffuseColor.rgb=mix(diffuseColor.rgb,base*vec3(.9,.78,.71),.82*shade);
+      diffuseColor.rgb*=1.-shade*(.19+.14*smoothstep(-.01,.07,p.z));
+      if(insignia==1.&&sleeve>.5&&y<.898){
+        float cuff=smoothstep(.828,.847,y)*(1.-smoothstep(.872,.89,y));
+        diffuseColor.rgb=mix(diffuseColor.rgb,jacket*(.56+.062*sin((p.x+p.z)*490.)),cuff);
+        faceSkin*=1.-cuff;
+      }
       float fibreHeight=relief*cloth*(1.-smoothstep(1.412,1.523,y))*(insignia==1.?.32:1.)
-        +.69*worn + lightness*faceSkin*.07+surfaceDetail;
+        +.72*worn + lightness*faceSkin*.032+surfaceDetail+.027*pores
+        +.034*leather*leatherNoise+.149*droplets;
     `).replace('#include <roughnessmap_fragment>',`
       #include <roughnessmap_fragment>
       roughnessFactor=mix(.79, .66+.18*(.5-relief),cloth);
-      if(insignia==1.)roughnessFactor=mix(roughnessFactor,.62-.29*clamp(worn,0.,.83),jacketArea);
-      roughnessFactor=mix(roughnessFactor,.52,faceSkin);
-      roughnessFactor=mix(roughnessFactor,.67+.074*strands,hair);
-      roughnessFactor=mix(roughnessFactor,.25,eyeMask);
+      roughnessFactor=mix(roughnessFactor,.575-.24*min(worn,.64)-.183*wetHide-.13*droplets+.086*leatherNoise,leather);
+      roughnessFactor=mix(roughnessFactor,.52+.10*pores-.05*rainFilm*skyFacing,faceSkin);
+      roughnessFactor=mix(roughnessFactor,.61+.044*strands-.083*rainFilm,hair);
+      roughnessFactor=mix(roughnessFactor,.295,eyeMask);
     `).replace('#include <normal_fragment_maps>',`
       #include <normal_fragment_maps>
       // Derivatives in view space give folds a changing response to passing lights.
@@ -352,11 +433,27 @@ function clothing(model, role, index) {
       normal=normalize(max(1.e-10,abs(determinantUV))*normal-grad*.0035);
     `).replace('#include <opaque_fragment>',`
       // Soft red transport on the skin, cavity shading in garment and hair folds.
-      outgoingLight*=1.-.19*hair;
-      vec3 skinBounce=diffuseColor.rgb*vec3(.029,.012,.008)*faceSkin*(1.-abs(dot(normal,normalize(vViewPosition))));
+      vec3 toEye=normalize(vViewPosition);
+      float edge=1.-clamp(dot(normal,toEye),0.,1.);
+      float sheen=edge*edge*edge;
+      outgoingLight*=1.-(.22+.12*rainFilm)*hair;
+      vec3 skinBounce=diffuseColor.rgb*vec3(.095,.029,.018)*faceSkin*edge;
+      // Use the same scene-linear frontage reflection as parked cars. A
+      // broad lobe on the hide becomes sharp only on the convex water beads.
+      if(rainFilm>.001 && (leather+hair+eyeMask)>.08){
+        vec3 ray=inverseTransformDirection(reflect(-toEye,normal),viewMatrix);
+        float mip=clamp(3.33-1.64*wetHide-1.36*droplets-2.8*eyeMask,.55,3.5);
+        vec3 reflection=textureLod(streetReflection,ray,mip).rgb;
+        reflection/=1.+max(0.,max(reflection.r,max(reflection.g,reflection.b))-.27)*.81;
+        float intensity=leather*(.048+.148*wetHide+.37*sheen+.17*droplets)
+          +hair*(.034+.135*sheen)+.072*eyeMask;
+        outgoingLight+=reflection*(rainFilm*intensity);
+      }
+      outgoingLight+=vec3(.79,.89,1.)*(.53*glint+.033*droplets);
       outgoingLight=(outgoingLight+skinBounce)*mix(.28,1.02,pow(occlusion,1.34))*mix(.53,1.,heightAO);
       #include <opaque_fragment>
     `);
+    shadeStandard(shader);
   };
   wardrobes.set(key,material);
   return material;
@@ -452,7 +549,7 @@ export function animateActor(group, dt, speed, pose = 'walk') {
       r.item.quaternion.premultiply(gripNow);
     }
   } else if(r.item)r.item.visible=false;
-  characterDetail(r,group.userData.lowDetail||(step===0&&r.role==='civilian'&&!r.details));
+  characterDetail(r,group.userData.lowDetail||(step===0&&r.role==='civilian'&&!r.details),surfaceGrain);
 }
 
 const gripOrigin=new THREE.Vector3(),gripHere=new THREE.Vector3();
@@ -517,7 +614,7 @@ export function boardActor(group,dt,t,side,handle) {
     elbow.quaternion.slerp(armRest[1],1-weight);
     hand.quaternion.slerp(armRest[2],1-weight);
   }
-  characterDetail(r,group.userData.lowDetail);
+  characterDetail(r,group.userData.lowDetail,surfaceGrain);
   if(r.details)r.details.mesh.morphTargetInfluences[0]=.37+.27*sin(PI*progress);
 }
 

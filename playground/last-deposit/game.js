@@ -36,7 +36,7 @@ export class Game{
     const [city]=await Promise.all([createCity(this.renderer,this.scene),loadActors(),loadCars()]);
     this.city=city;
     this.ui.progress('Opening the streets of Gangnam');
-    this.dress=await dressStreets(city.world);
+    this.dress=await dressStreets(city.world,city.mat.uniforms);
     this.rooms=await createInteriors(this.scene,city);
     this.life=new StreetLife(this.scene,this.s,this.audio,t=>this.say(t));
     this.gigs=new Gigs(this);this.navigation=new Navigation(this);this.hud=new Hud(this);

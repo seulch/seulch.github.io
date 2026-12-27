@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {detectMobile,usesTouch} from '../platform.js';
+import {detectMobile,usesTouch,districtMaps} from '../platform.js';
 import {stickAxis} from '../touch-input.js';
 import {TouchControls} from '../touch.js';
 
@@ -64,4 +64,11 @@ test('a secondary tap acts once and cancellation releases every held input',()=>
   pad.reset();
   assert.deepEqual(calls,['jump']);
   assert.ok(!pad.pointers.size&&!pad.x&&!pad.gas&&!pad.sprint&&!pad.aim&&!pad.fire);
+});
+
+test('phones and small GPUs request only the compact district textures',()=>{
+  const compact=['irradiance-mobile','verges-mobile'];
+  assert.deepEqual(districtMaps(8192,true),compact);
+  assert.deepEqual(districtMaps(2048,false),compact);
+  assert.deepEqual(districtMaps(4096,false),['irradiance','verges']);
 });

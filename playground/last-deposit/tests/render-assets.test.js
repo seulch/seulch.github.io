@@ -49,7 +49,7 @@ test('all placed props have local, decodable geometry and source credits',async(
 
 test('shipped pavement, canopy, cast and interior atlases are WebP',()=>{
   const paths=['art/asphalt_02_ard','art/paver-normal','art/sky-day','art/sky-dawn','art/canopy/leaf','art/canopy/alpha','art/facade-retail','art/facade-floors',
-    'actors/bomber','actors/faces','actors/hair','actors/profiles'];
+    'art/verges','art/irradiance','art/verges-mobile','art/irradiance-mobile','art/coex-hotel','actors/bomber','actors/faces','actors/hair','actors/profiles'];
   const rooms=readdirSync(new URL('interiors/',root)).filter(n=>n.endsWith('-light.webp'));
   assert.equal(rooms.length,13);
   assert.equal(read('art/canopy/clusters.bin').length,2580*3);

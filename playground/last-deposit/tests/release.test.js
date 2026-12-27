@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {places,roads,solids,streetSamples,route,inside,move,offset,road,clear,dist,limits} from '../map.js';
+import {places,roads,solids,concourse,streetSamples,route,inside,move,offset,road,clear,dist,limits} from '../map.js';
 import {fresh,validate,restore,mission,save,readSave,storageKey} from '../session.js';
 import {chapters,endings} from '../story.js';
 import seoul from '../seoul.json' with {type:'json'};
@@ -96,4 +96,38 @@ test('a legacy checkpoint over the new station stairs recovers to safe pavement'
   assert.equal(dist(driving.checkpoint,st.parking),0);
   assert.equal(dist(driving.car,st.parking),0);
   assert.throws(()=>validate({...s,checkpoint:{...hole,yaw:null}}));
+});
+
+test('the COEX hotel and planted seats leave the mapped roadways clear',()=>{
+  assert.equal(concourse.filter(q=>q.concourse==='podium').length,1);
+  assert.ok(concourse.some(q=>q.concourse==='garden'));
+  for(const q of concourse){
+    assert.equal(inside(q.x,q.z),q);
+    const nx=Math.ceil(q.w/.6),nz=Math.ceil(q.l/.6);
+    for(let i=0;i<=nx;i++)for(let j=0;j<=nz;j++){
+      const p=offset(q,q.yaw,(j/nz-.5)*q.l,(i/nx-.5)*q.w);
+      assert.ok(!road(p),'COEX obstruction at '+p.x+', '+p.z);
+    }
+  }
+});
+
+test('old COEX saves recover the player and cars without changing progress',()=>{
+  for(const {x,z} of concourse){
+    const s=fresh(true);
+    s.cash=161000;s.waypoint='coex';s.picked=[1,6];
+    Object.assign(s.checkpoint,{x,z});
+    const onFoot=validate(s);
+    assert.equal(dist(onFoot.checkpoint,places.coex),0);
+    assert.deepEqual({...onFoot,checkpoint:s.checkpoint},s);
+    assert.equal(s.checkpoint.x,x);
+    s.driving=true;Object.assign(s.car,{x,z});
+    s.required={...s.car,type:'van'};
+    const driving=validate(s);
+    for(const k of ['checkpoint','car','required']){
+      assert.equal(dist(driving[k],places.coex.parking),0);
+      assert.equal(s[k].x,x);
+    }
+    assert.equal(driving.required.type,'van');
+    assert.deepEqual(validate(driving),driving);
+  }
 });
