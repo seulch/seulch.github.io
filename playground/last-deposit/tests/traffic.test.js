@@ -117,3 +117,49 @@ test('motorists predict a crossing from actual lateral movement, even while the 
     assert.ok(c.speed>3);
   }
 });
+
+function parkTraffic(quality){
+  const life=scene({x:517.99,z:-542.93,yaw:0}),flow=life.flow;
+  life.time=80;
+  for(let i=0;i<40;i++){
+    const c={type:i%4?'sedan':'van',task:'traffic',active:false,pending:true,model:{},serial:i};
+    flow.pool.push(c);life.cars.push(c);
+  }
+  flow.allocate(life,quality);flow.refresh(life,true);
+  const tried=[],place=flow.place.bind(flow);
+  flow.place=(l,c,initial)=>{tried.push(c.serial);return place(l,c,initial);};
+  const tick=()=>{life.time+=dt;flow.frame++;flow.refresh(life);};
+  const count=()=>flow.pool.filter(c=>c.active).length;
+  return {life,flow,tick,tried,count};
+}
+
+test('an empty park sleeps until movement or a wider traffic radius makes a road reachable',()=>{
+  const {life,flow,tick,tried,count}=parkTraffic(0);
+  assert.equal(count(),0);
+  for(let i=0;i<600;i++){life.p.yaw+=.02;tick();}
+  assert.equal(tried.length,0);
+  flow.allocate(life,2);tick();
+  assert.ok(count()>0);
+  assert.ok(tried.length<=2);
+});
+
+test('sparse roads share retries across cars and fill promptly on returning to the avenue',()=>{
+  const to=location(roads[1443],1,53);
+  for(const quality of [0,1,2]){
+    const {life,flow,tick,tried,count}=parkTraffic(quality);
+    const pending=flow.pool.filter(c=>c.serial<flow.limit&&c.pending);
+    for(let i=0;i<600;i++)tick();
+    assert.ok(tried.length<65);
+    if(quality)for(const c of pending)assert.ok(tried.includes(c.serial));
+    const from={...life.p},steps=Math.ceil(dist(from,to)/3.5);
+    for(let i=1;i<=steps;i++){
+      const before=tried.length;
+      life.p.x=from.x+(to.x-from.x)*i/steps;life.p.z=from.z+(to.z-from.z)*i/steps;
+      tick();
+      assert.ok(tried.length-before<=2);
+    }
+    for(let i=0;i<24;i++)tick();
+    assert.equal(count(),flow.limit);
+    for(const c of flow.pool)if(c.active)assert.ok(dist(c,life.p)<[124,164,187][quality]);
+  }
+});

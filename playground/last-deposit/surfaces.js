@@ -4,6 +4,7 @@ import {visibilityGLSL} from './street-shadows.js';
 import * as T from 'three';
 import {carUniforms,beams} from './road-light.js';
 import {elevationBays} from './facades.js';
+import {parkFloor} from './parkland.js';
 
 // The textures store measured quantities. Light is encoded in square-root
 // space and the alpha plane records visibility of the sky above each point.
@@ -288,7 +289,16 @@ const blockFS=common+skylineGLSL+`
       c=base*(.17+.65*wear)*(.29+lighting*.72)*shadowing*(.52+.56*rubbed);
       c+=reflection(wp,n*vec2(.021,.052),.005)*wet*.24;
     }else if(px.x>1024.&&px.y>1024.){
-      c=base*(.91+.20*lighting+1.3*smoothstep(.1,.84,high))*(1.-.47*day)+.67*base*base*(1.-day);
+      if(px.x>1758.&&px.y>1792.){
+        // Printed menus are lit by the ceiling. Street signs have backlights.
+        float signBox=1.-step(1969.,px.y);
+        c=base*(.76+.14*lighting+(.68+.73*signBox)*smoothstep(.13,.84,high))*(1.-.41*day);
+        c+=base*base*signBox*(1.19-.99*day);
+      }else{
+        float shelf=.57+.43*smoothstep(.09,.72,wp.y);
+        c=base*(.89+.17*lighting+1.27*smoothstep(.1,.84,high))*(1.-.42*day)+.64*base*base*(1.-day);
+        c*=shelf;
+      }
     }else if(px.y<1026.&&px.x>832.){
       // Shop windows. Preserve the interior visible behind the glass and
       // add street reflections only at grazing angles and in dark panes.
@@ -469,9 +479,6 @@ const deckFS=common+`
         float stripe=smoothstep(.451,.464,max(band.x,band.y))*(1.-smoothstep(28.,78.,d));
         base*=mix(vec3(1.39,1.46,1.52),vec3(.41,.55,.68),stripe);
       }
-    }else if(kind==2.){
-      base=vec3(.063,.12,.074)*(.46+2.8*field+1.8*mottling);
-      varnish=.016;
     }else if(kind==3.){
       base=vec3(.008,.034,.043);varnish=.96;
       vec2 swell=texture2D(normalField,p*vec2(.065,.31)+clock*.018).rg-.5;
@@ -527,6 +534,6 @@ export function makeSurfaces(textures,mirror,shadows){
   Object.assign(uniforms,shadows);
   const facade=new T.ShaderMaterial({uniforms,vertexShader:blockVS,fragmentShader:blockFS,side:T.DoubleSide});
   const ground=kind=>new T.ShaderMaterial({uniforms:{...uniforms,kind:{value:kind}},
-    vertexShader:vertex,fragmentShader:deckFS,side:T.DoubleSide});
+    vertexShader:vertex,fragmentShader:kind===2?common+parkFloor:deckFS,side:T.DoubleSide});
   return {facade,ground,uniforms};
 }

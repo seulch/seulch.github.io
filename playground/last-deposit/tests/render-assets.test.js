@@ -47,8 +47,22 @@ test('all placed props have local, decodable geometry and source credits',async(
   }
 });
 
+test('lower-detail trees use the installed branch and trunk vertices',()=>{
+  const glb=read('props/jacaranda_tree.glb');
+  const doc=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)));
+  const bin=read('art/canopy/branches.bin');
+  let offset=4;
+  for(const [i,part] of doc.meshes[0].primitives.entries()){
+    const size=bin.readUInt16LE(i*2),count=doc.accessors[part.attributes.POSITION].count;
+    assert.ok(size>0&&size%3===0&&size<doc.accessors[part.indices].count/10);
+    for(let k=0;k<size;k++,offset+=2)assert.ok(bin.readUInt16LE(offset)<count);
+  }
+  assert.equal(offset,bin.length);
+});
+
 test('shipped pavement, canopy, cast and interior atlases are WebP',()=>{
-  const paths=['art/asphalt_02_ard','art/paver-normal','art/sky-day','art/sky-dawn','art/canopy/leaf','art/canopy/alpha','art/facade-retail','art/facade-floors',
+  const paths=['art/grass_path_2','art/leafy_grass','art/leaf-normal','art/parkland',
+    'art/asphalt_02_ard','art/paver-normal','art/sky-day','art/sky-dawn','art/canopy/leaf','art/canopy/alpha','art/facade-retail','art/facade-floors',
     'art/verges','art/irradiance','art/verges-mobile','art/irradiance-mobile','art/coex-hotel','actors/bomber','actors/faces','actors/hair','actors/profiles'];
   const rooms=readdirSync(new URL('interiors/',root)).filter(n=>n.endsWith('-light.webp'));
   assert.equal(rooms.length,13);

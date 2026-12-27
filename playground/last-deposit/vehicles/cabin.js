@@ -99,7 +99,7 @@ function squab(b,x,z,y,back,van,sport) {
 export function trimCabin(b,spec) {
   const {van,sport,W,roof}=spec;
   const {front,rear,rise,track,wheelY,wheelZ}=cabinLayout(spec);
-  const deck=van?-2.343:-1.527, foot=van?1.856:1.072;
+  const deck=spec.deck??(van?-2.343:-1.527), foot=van?1.856:1.072;
   const y=.81+(van?.144:0),dash=front+.563;
   const tint=spec.type==='tuner'?amber:cyan;
   // Floor, back wall and package shelf conceal the wheel tubs and axle openings.

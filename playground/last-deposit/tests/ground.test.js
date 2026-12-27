@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {wheelGround,support} from '../vehicles/ground.js';
+import {wheelGround,support,footHeight} from '../vehicles/ground.js';
 import terrain from '../terrain.json' with {type:'json'};
 
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,a+' != '+b);
@@ -9,6 +9,16 @@ const ground=wheelGround({
   parks:[[[2,-10,4,10,2,10],[0,1,2]]]
 });
 ground.curb({a:{x:0,z:0},yaw:0},0,.116,.098,3,.13,.13);
+
+test('boots follow grass, pavement, curb and road without inheriting tire reach',()=>{
+  const shoe=(x,yaw=0)=>footHeight(ground,{x,z:0,yaw});
+  close(shoe(2.6),.025);
+  close(shoe(.8),.067);
+  close(shoe(.1),.136);
+  close(shoe(-.13,Math.PI/2),.012);
+  close(shoe(-.06),.012);
+  assert.ok(shoe(-.06,Math.PI/2)>.012);
+});
 
 test('each axle clears a curb independently, in both travel directions',()=>{
   // A round tire rolls up the curb before the hub crosses its edge.

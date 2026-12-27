@@ -38,7 +38,7 @@ These models and textures come from [Poly Haven](https://polyhaven.com/). The [C
 
 The game uses static, simplified versions of the source glTF scenes. Materials are resized and packed as WebP. Vertex data is quantized and compressed with meshoptimizer. The local [decoder](../vendor/meshopt_decoder.mjs) uses the [MIT license](../vendor/LICENSE-meshoptimizer.md). The bench vise is fixed in its rest pose. The public telephone uses recomputed vertex normals.
 
-The jacaranda trunk and limbs use a simplified mesh. The nearby canopy uses 2,580 sampled locations, packed into three bytes per spray, and the leaf and alpha images from the same model. Distant foliage uses the original tree atlas.
+The jacaranda trunk and limbs use a simplified mesh. The nearby canopy uses 2,580 sampled locations, packed into three bytes per spray, and the leaf and alpha images from the same model. The next ring of trees reuses the same vertices and materials with [1,728 triangles for the wood](../art/canopy/branches.bin) and 430 leaf sprays. Distant foliage uses the original tree atlas.
 
 The [baker](../interiors/tools/furnishings.mjs) decodes the same optimized geometry used in the browser. Keep [the placements](../placements.js) synchronized with the room layouts and rebake after moving furniture.
 
@@ -49,6 +49,8 @@ To regenerate a model, download its **1K glTF** and the referenced buffers and t
 ```sh
 npm install --no-save --no-package-lock sharp@0.35.6 @gltf-transform/core@4.5.1 @gltf-transform/extensions@4.5.1 @gltf-transform/functions@4.5.1 meshoptimizer@1.3.0
 node tools/pack-props.mjs /path/to/tool_cart/mesh.gltf
+# Rebuild the second ring whenever jacaranda_tree.glb changes.
+node tools/tree-indices.mjs
 node interiors/tools/bake.mjs garage
 npm test
 ```

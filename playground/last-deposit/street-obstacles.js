@@ -1,5 +1,6 @@
 // Static outdoor layout, shared by the renderer and the physical map.
-// No graphics library, DOM, map import or mutable random state is required.
+// No graphics library, DOM or mutable random state is required.
+import {parkClearing} from './parkways.js';
 import {planForecourts} from './forecourts.js';
 const plans=new WeakMap();
 const {sin,cos,abs,max,ceil,PI}=Math;
@@ -136,7 +137,12 @@ function sectors({roads,streetSamples,solids,places,parks,offset,rng,inside,road
       lights.push({p,x,side,transformer,planting,foot});
     }
     q.lights=lights;
-    q.trees=q.trees.map(p=>tree(p,6.4+random()*6,random()>.6)).filter(Boolean);
+    q.trees=q.trees.map(p=>{
+      // Consume the original draws even for a gap, keeping all other
+      // tree sizes and collision radii stable for old checkpoints.
+      const h=6.4+random()*6,variant=random()>.6;
+      return parkClearing(p.x,p.z)?null:tree(p,h,variant);
+    }).filter(Boolean);
   }
 }
 
@@ -276,6 +282,21 @@ function parcels({places,offset,inside,road,dist},plan,box){
 }
 
 
+// Glazing and concrete are flat in the building map. Only these projecting
+// metal stiles and structural piers need extra collision shapes. Feed the
+// renderer and the registry the same boxes in each landmark's local frame.
+export function coexDoorFrames(emit){
+  for(let i=-2;i<=2;i++){
+    emit(i*1.88,-9.803,.13,.14,.08,4.26,false);
+    emit(i*1.88,-9.726,.055,.06,.11,4.16,true);
+  }
+}
+export function freightPiers(emit){
+  for(const s of [-1,1])for(let k=-11;k<=11;k++){
+    emit(k*7.2-3.56,-79+s*59.024,.205,.43,.06,23.66);
+  }
+}
+
 // The main landmark shells, COEX planters, station opening and bridge ramps
 // are already registered in the map. Use only their exposed furniture here.
 function landmarks({places,solids},plan,box){
@@ -298,6 +319,8 @@ function landmarks({places,solids},plan,box){
   box(stairs,-3.287,0,.16,2.82,1.13,'stair railing');
   box(stairs,3.67,1.4,.18,.16,4.84,'station sign');
   box(coex,-10.6,-2.2,3.7,2.99,.64,'sculpture plinth');
+  coexDoorFrames((u,v,w,l,y,h)=>box(coex,u,v,w,l,y+h,'lobby frame'));
+  freightPiers((u,v,w,l,y,h)=>box(loading,u,v,w,l,y+h,'hall pier'));
   box(river,4.1,-.08,.15,.18,3.65,'river sign');
   for(const site of [loading,parking]){
     const x=site===loading?0:.48,w=site===loading?16.8:13.9;

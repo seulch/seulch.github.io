@@ -69,7 +69,8 @@ export function tireMarks(batch,world,u,random){
       at.xy+=mat2(cos(a),sin(a),-sin(a),cos(a))*local*size;
       float h=(p.y-birth.y)+at.y-(viewMatrix*vec4(p,1.)).y;
       plume=vec3(density.x,f,density.y*pow(1.-f,1.48)*smoothstep(-.07,.19,h)*smoothstep(.46,1.9,-at.z));
-      tint=vec3(.12,.14,.163)+day*vec3(.37,.373,.363)+density.w*vec3(.215,.021,.008);
+      tint=vec3(.12,.14,.163)+day*vec3(.37,.373,.363)+max(0.,density.w)*vec3(.215,.021,.008);
+      if(density.w<0.)tint=mix(vec3(.046,.038,.029),vec3(.56,.405,.227),day);
       gl_Position=projectionMatrix*at;
     }`,grain+`
     varying vec2 local;
@@ -100,14 +101,16 @@ export function tireMarks(batch,world,u,random){
         const x=c.x+sn*front*axle+cs*side*track,z=c.z+cs*front*axle-sn*side*track;
         const y=max(.028,plane.y-front*axle*plane.pitch+side*(track*plane.lean+front*plane.twist)+.005);
         const dt=time-o.t,prev=o.length;
-        const intensity=(wheel.scrub||0)*(.83-.39*wet);
+        const soil=(c.softWheels&(1<<k))!==0;
+        const intensity=soil?.2+.13*wet+(wheel.scrub||0)*.34:(wheel.scrub||0)*(.83-.39*wet);
         trace(o,x,y,z,time,frame,intensity,width*1.07);
         if(!o.write)continue;
         const i=road.next(time);
         a.setXYZW(i,o.x0,o.y0,o.z0,prev);b.setXYZW(i,x,y,z,o.length);
         ends.setXYZW(i,o.dx0,o.dz0,o.dx1,o.dz1);
-        load.setXYZW(i,o.p0,o.p1,time,66-43*wet);
-        const heat=intensity*(1-wet*.91)*min(1,max(0,(wheel.slip-3.2)/8));
+        load.setXYZW(i,o.p0,o.p1,time,soil?19:66-43*wet);
+        const heat=soil?(1-wet)*min(.52,max(0,(wheel.speed-4)*.017+wheel.slip*.062)):
+          intensity*(1-wet*.91)*min(1,max(0,(wheel.slip-3.2)/8));
         if(heat<.025)continue;
         o.carry+=dt*heat*(tier===0?15:tier===1?27:42);
         while(o.carry>=1){
@@ -116,7 +119,7 @@ export function tireMarks(batch,world,u,random){
           birth.setXYZW(j,o.x0+(x-o.x0)*u,y+.07,o.z0+(z-o.z0)*u,time-(1-u)*dt);
           drift.setXYZW(j,.11*(x-o.x0)*speed+(random()-.5)*.87,.54+random()*.64,
             .11*(z-o.z0)*speed+(random()-.5)*1.3,1.1+random()*.76);
-          density.setXYZW(j,roll,(tier===0?.35:.21)*(.47+heat*.67),random(),front<0&&c.brake?.8:0);
+          density.setXYZW(j,roll,(tier===0?.35:.21)*(.47+heat*.67),random(),soil?-1:front<0&&c.brake?.8:0);
         }
       }
     }

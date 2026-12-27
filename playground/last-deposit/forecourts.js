@@ -43,7 +43,7 @@ export function planForecourts(world,plan,size){
     plan.obstacles.push(q);
     reserve(q,q.kind==='kiosk'?7.9:q.kind==='planter'?5.1:3.23);
     if(q.treeHeight){
-      const tree={...offset(q,yaw,0,q.treeOffset),h:q.treeHeight,variant:q.finish%2};
+      const tree={...offset(q,yaw,0,q.treeOffset),h:q.treeHeight,variant:q.finish%2,bed:.456};
       tile.trees.push(tree);
       plan.obstacles.push({...tree,kind:'tree',r:Math.min(.32,tree.h*.029)});
     }

@@ -1,6 +1,6 @@
 # Gangnam and Seoul map data
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The downloadable adapted databases [district.json](district.json), [frontages.json](frontages.json), [terrain.json](terrain.json), [skyline.json](skyline.json) and [seoul.json](seoul.json) are available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The data is provided without warranty. These files are game assets and are unsuitable for real-world navigation.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The downloadable adapted databases [district.json](district.json), [frontages.json](frontages.json), [terrain.json](terrain.json), [parkways.json](parkways.json), [skyline.json](skyline.json) and [seoul.json](seoul.json) are available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The data is provided without warranty. These files are game assets and are unsuitable for real-world navigation.
 
 The source is the [Seoul extract from BBBike](https://download.bbbike.org/osm/bbbike/Seoul/). The projection is centred at 127.045° E, 37.504° N. Local coordinates use metres, with east along X and south along Z. Around this origin the conversion uses 88,420 metres per degree of longitude and 110,990 per degree of latitude.
 
@@ -9,6 +9,12 @@ The playable rectangle is 4.86 × 3.33 km. Its 7,085 road segments total 358.5 k
 The bake fits oriented rectangles to building footprints and reduces their size where needed for road clearance. Heights come from mapping tags or seeded estimates. Open spaces are reserved for interactive landmarks. The 11,074 original lots keep their indices so that the game can identify mission doors. The COEX forecourt also has [a custom hotel exterior and 41 planted seats](concourse.js). The tower occupies part of the mapped hotel site. Its 112-metre height, facades and landscaping are artistic approximations. Story businesses and interior layouts are invented. The full city overview uses the municipal boundary, waterways, vegetation and major roads. Only the highlighted district is playable.
 
 The [second pass](tools/frontages.py) adds 741 structures. It recovers 162 small building footprints by fitting an offset rectangle within the original outline. Another 579 are estimates around mapped indoor businesses or other building points where the source lacks an outline. Their size, orientation and appearance are artistic approximations. Each row of frontages.json contains centre X and Z, width, depth, yaw in radians, height, facade style, a residential flag and a final flag that distinguishes estimates (1) from recovered outlines (0). The same footprints drive the street meshes, map, lighting and collisions. The generator reserves space for sidewalks, water, parks, station entrances and mission approaches.
+
+## Park paths and tree clearance
+
+The [park layout](parkways.json) includes 132 sections of mapped paths totaling 14,591 metres inside the district’s parks. The [generator](tools/parkland.py) clips pedestrian and cycle routes to each park. Widths come from the map where available and otherwise use estimates by route type. The 20 mapped lawn, playground and sports areas are kept clear of generated park trees. Individual trees, ground materials and worn edges are visual approximations.
+
+Both the renderer and collision system read the same layout. The [ground texture](art/parkland.webp) uses 24-metre tiles to store the park boundary, distance to a path edge and shade beneath each remaining tree. Each tile includes samples from its neighbours to avoid seams. To reproduce it, install Node.js and cwebp before running the commands below. Regenerate it if tree placement changes.
 
 ## Horizon and riverfront
 
@@ -40,6 +46,7 @@ python3 -m venv .venv
 curl --fail --location https://download.bbbike.org/osm/bbbike/Seoul/Seoul.osm.pbf -o Seoul.osm.pbf
 .venv/bin/python tools/prepare_map.py Seoul.osm.pbf
 .venv/bin/python tools/frontages.py Seoul.osm.pbf
+.venv/bin/python tools/parkland.py Seoul.osm.pbf
 for tile in N37E126 N37E127; do
   curl --fail --location "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N37/$tile.hgt.gz" -o "$tile.hgt.gz"
 done

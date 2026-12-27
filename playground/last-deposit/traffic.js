@@ -184,13 +184,14 @@ function sampleRoads(p,rand){
   return options;
 }
 
-const budget=[23,34,40];
+const budget=[23,34,40],spawnRadius=[108,147,173],retireRadius=[124,164,187];
 export class TrafficFlow{
   constructor(){
     this.rand=world.rng(592031);
     this.frame=0;this.quality=1;this.pool=[];
   }
   allocate(life,quality){
+    this.retry=null;this.cursor=0;
     this.quality=quality;
     const size=budget[quality];
     for(const c of this.pool){
@@ -209,7 +210,7 @@ export class TrafficFlow{
     const rand=this.rand,opening=!life.s.free&&!life.s.chapter&&!life.s.step;
     const nearGarage=dist(p,places.garage)<48;
     let best=0,choice=null;
-    const radius=[108,147,173][this.quality];
+    const radius=spawnRadius[this.quality];
     const sn=sin(p.yaw),cs=cos(p.yaw);
     const start=floor(rand()*this.options.length);
     const slots=this.options;
@@ -269,13 +270,39 @@ export class TrafficFlow{
     this.footZ=walking?clamp((p.z-this.last.z)/dt,-9,9):0;
     this.sampleTime=life.time;
     this.last??={};this.last.x=p.x;this.last.z=p.z;
-    if(warp)for(const c of this.pool)if(c.task==='traffic')c.active=false;
-    let available=warp?this.limit:2;
-    for(const c of this.pool){
+    if(warp){
+      this.cursor=0;this.retry=null;
+      for(const c of this.pool)if(c.task==='traffic')c.active=false;
+    }
+    // In a park, every traffic slot can fail the same search. A blocked
+    // road may clear with time, but an empty radius needs player movement.
+    const pause=this.retry;
+    const waiting=pause&&life.time<pause.until&&dist(pause,p)<3&&
+      (pause.empty||abs(delta(pause.yaw,p.yaw))<.22);
+    const start=this.cursor,range=retireRadius[this.quality];
+    let tried=0,added=0;
+    for(let i=0;i<this.pool.length;i++){
+      const slot=(start+i)%this.pool.length,c=this.pool[slot];
       if(c.serial>=this.limit||c.task!=='traffic')continue;
-      if(!warp&&(!c.active&&!c.pending||c.active&&dist(c,p)<[124,164,187][this.quality]))continue;
-      if(!available--)break;
-      this.place(life,c,warp);
+      if(!warp&&(c.active?dist(c,p)<range:!c.pending))continue;
+      if(waiting||!warp&&tried>=2){
+        // Still retire distant cars even when the spawn budget is blocked.
+        if(c.active){c.active=c.model.visible=false;c.pending=true;}
+        continue;
+      }
+      // Advance on failure too. A van that cannot fit a narrow side street
+      // must not prevent the smaller vehicles behind it from being tried.
+      this.cursor=(slot+1)%this.pool.length;
+      tried++;
+      if(this.place(life,c,warp))added++;
+    }
+    if(tried){
+      this.retry=null;
+      if(!added){
+        const radius=spawnRadius[this.quality];
+        const empty=!this.options.some(q=>dist(q,p)<=radius);
+        this.retry={x:p.x,z:p.z,yaw:p.yaw,empty,until:empty?Infinity:life.time+.36};
+      }
     }
   }
 }

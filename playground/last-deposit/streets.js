@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {places,rng} from './map.js';
 import * as streetMap from './map.js';
-import {streetPlan,poseLoose} from './street-obstacles.js';
+import {streetPlan,poseLoose,coexDoorFrames,freightPiers} from './street-obstacles.js';
 
 // All the printed surfaces, from street blades to the wraparound media wall,
 // share one small atlas. Keep a margin around each cell for mip filtering.
@@ -476,12 +476,15 @@ function plazaLobby(b,lights){
     lights.glow(s*4.07,4.6,front+.65,2.14,[1,.71,.37],.27);
   }
   b.wall(0,front+.023,7.6,0,.18,5.14,'#f4fcff',lobbySection(.346,.308));
-  for(let i=-2;i<=2;i++){
-    const u=i*1.88;
-    b.box(u,front+.097,.13,.14,.08,4.26,dark,steel);
-    b.box(u,front+.174,.055,.06,.11,4.16,steel,dark);
-    if(i===0)continue;
-    b.box(u-Math.sign(u)*.27,front+.266,.064,.065,.97,.76,'#dfc998',metal);
+  coexDoorFrames((u,v,w,d,y,h,trim)=>{
+    b.box(u,v,w,d,y,h,trim?steel:dark,trim?dark:steel);
+  });
+  // Short glass-mounted pulls sit inside the frame depth. There is no
+  // chest-height handle collider to snag a passing ankle or a bumper.
+  for(const i of [-2,-1,1,2]){
+    const u=i*1.88-Math.sign(i)*.183;
+    b.box(u,front+.099,.039,.036,.97,.76,'#dfc998',metal);
+    for(const y of [1.015,1.662])b.box(u,front+.054,.031,.065,y,.029,metal);
   }
   b.box(0,front+.22,8.36,.47,4.24,.28,dark,metal);
   b.box(0,front+.43,8.38,.077,4.255,.047,'#d7fff8');
@@ -551,6 +554,7 @@ function plazaScreen(b,lights){
 // All the shutters and roof details share the existing street material.
 function freightHall(b,lights){
   const blue='#1e3445',shell='#4a5c6b';
+  freightPiers((x,z,w,d,y,h)=>b.box(x,z,w,d,y,h,'#566777',metal));
   b.box(0,-79,166,118,.025,23.84,shell,'#354858','#354856');
   b.box(0,-79,166.8,118.8,23.8,.62,steel,metal,'#172533');
   b.box(0,-79,166.8,118.8,8.2,.56,'#192a38',dark);
@@ -564,7 +568,6 @@ function freightHall(b,lights){
       b.wall(x,z+s*.036,7.04*s,0,15.22,3.97,k%4?'#325367':'#587278');
       b.wall(x,z+s*.061,6.86*s,0,17.25,.063,'#a5c8c3');
       for(const i of [-1,0,1])b.wall(x+i*2.36,z+s*.072,.087*s,0,9,10.68,'#5b717d');
-      b.box(x-3.56,z,.205,.43,.06,23.66,'#566777',metal);
       b.wall(x,z+s*.05,7*s,0,20.55,2.84,'#445d6c');
       b.wall(x,z+s*.08,7*s,0,21.56,.076,'#203443');
       if(Math.abs(k)>8){

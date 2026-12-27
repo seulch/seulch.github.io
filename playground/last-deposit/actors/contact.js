@@ -2,12 +2,13 @@
 // animated character is already in the planar reflection. Only attenuate
 // the light close to the shoe, leaving room for that reflected silhouette.
 import * as T from 'three';
+import {footHeight} from '../vehicles/ground.js';
 
 const {sin,cos,max,min,hypot}=Math;
 const heel=new T.Vector3(),ball=new T.Vector3();
 const centre=new T.Vector3();
 
-export function makeContacts(scene,footfall) {
+export function makeContacts(scene,footfall,terrain) {
   const plane=new T.PlaneGeometry(1,1);
   const geometry=new T.InstancedBufferGeometry();
   geometry.setAttribute('position',plane.getAttribute('position'));
@@ -65,6 +66,9 @@ export function makeContacts(scene,footfall) {
     stamp(p,deck,u,v,width+spread,length+spread,amount);
   }
 
+  // Lane markings sit above the asphalt. Elsewhere stay just above the
+  // sampled deck, including the sloping ends of raised stone curbs.
+  const padHeight=y=>y<.02?.030:y+.006;
   function register(model,legs,bones) {
     // Existing camera and encounter code can hide a companion's shadow.
     const handle={model,legs,bones,visible:true};
@@ -80,7 +84,7 @@ export function makeContacts(scene,footfall) {
       const jump=model.userData.jumpHeight||0;
       const ground=model.position.y-jump;
       // The road is at zero, lane paint at .026 and paving at .06.
-      const deck=indoor?.012:ground>.04?.073:.030;
+      const deck=indoor?.012:padHeight(ground);
       const a=model.rotation.y;
       const down=model.userData.fallen,fall=model.userData.fallPose;
       if(fall&&!indoor){
@@ -125,12 +129,17 @@ export function makeContacts(scene,footfall) {
         ball.set(front*x,-ankle.y,front*z).applyMatrix4(foot.matrixWorld);
         const dx=ball.x-heel.x,dz=ball.z-heel.z;
         const len=max(.001,hypot(dx,dz)),u=dx/len,v=dz/len;
+        const sample=terrain&&!indoor;
+        const backY=sample?footHeight(terrain,heel,u,v):ground;
+        const frontY=sample?footHeight(terrain,ball,u,v):ground;
+        const heelDeck=sample?padHeight(backY):deck;
+        const toeDeck=sample?padHeight(frontY):deck;
         if(landed&&!jump&&(!data.strikeSide||sign===data.strikeSide)){
-          footfall?.strike(heel,ball,deck,u,v,data.strikeSpeed);
+          footfall?.strike(heel,ball,max(heelDeck,toeDeck),u,v,data.strikeSpeed);
         }
         const alpha=indoor?.59:.86;
-        sole(heel,ground,deck,u,v,.251,.302,alpha);
-        sole(ball,ground,deck,u,v,.269,.345,alpha);
+        sole(heel,backY,heelDeck,u,v,.251,.302,alpha);
+        sole(ball,frontY,toeDeck,u,v,.269,.345,alpha);
       }
     }
     footfall?.finish();

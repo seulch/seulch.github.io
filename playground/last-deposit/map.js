@@ -37,6 +37,40 @@ function project(p,r) {
   const t=clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/(len*len),0,1);
   return {x:a.x+t*dx,z:a.z+t*dz};
 }
+// In parks or along the river, an empty lane cell used to force a scan
+// of the entire district per spawn attempt. Search outward once per cell.
+// Each road's bounds have a 28 m apron, so after ring n an unseen road
+// is at least 28 + n*48 metres from any point in the starting cell.
+const distantLanes=new Map();
+function nearestCandidates(p){
+  if(p.x<x1-300||p.x>x2+300||p.z<z1-300||p.z>z2+300)return roads;
+  const id=key(p.x,p.z);
+  if(distantLanes.has(id))return distantLanes.get(id);
+  const x=floor(p.x/48),z=floor(p.z/48),center={x:x*48+24,z:z*48+24};
+  const seen=new Set(),radius=Math.hypot(24,24);
+  let best=Infinity;
+  function scan(i,j){
+    for(const r of laneIndex.get(i*1000+j)||empty){
+      if(seen.has(r))continue;
+      seen.add(r);
+      best=min(best,dist(center,project(center,r)));
+    }
+  }
+  scan(x,z);
+  for(let n=1;best+radius>=28+(n-1)*48;n++){
+    if(n>32)return roads;
+    for(let k=-n;k<=n;k++){
+      scan(x+k,z-n);scan(x+k,z+n);
+      if(abs(k)<n){scan(x-n,z+k);scan(x+n,z+k);}
+    }
+  }
+  // Preserve input order at intersections. Moving anywhere in the cell
+  // can change a pair of distances by at most one cell diagonal.
+  const candidates=[...seen].filter(r=>dist(center,project(center,r))<=best+2*radius)
+    .sort((a,b)=>a.id-b.id);
+  distantLanes.set(id,candidates);
+  return candidates;
+}
 export function snapRoad(p,selected){
   let best,d=Infinity,q;
   function consider(r){
@@ -46,7 +80,7 @@ export function snapRoad(p,selected){
   if(selected)consider(selected);
   else {
     for(const r of laneIndex.get(key(p.x,p.z))||empty)consider(r);
-    if(d>28)for(const r of roads)consider(r);
+    if(d>28)for(const r of nearestCandidates(p))consider(r);
   }
   const {yaw,width,kind,name,oneway}=best;
   return {...q,yaw,width,kind,name,oneway,edge:best,distance:d};

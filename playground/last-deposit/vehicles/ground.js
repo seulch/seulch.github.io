@@ -35,7 +35,7 @@ export function wheelGround(surfaces){
     add(curbs,{x,z,c,s,width,length,mid:(from+to)*.5,slope:(to-from)/(2*length)},
       x-dx,z-dz,x+dx,z+dz);
   }
-  function height(x,z,radius=.34,fx=1,fz=0,tread=.118){
+  function deckAt(x,z){
     const id=key(cell(x),cell(z));
     let y=.012;
     for(const tri of pavement.get(id)||empty){
@@ -43,6 +43,11 @@ export function wheelGround(surfaces){
       const u=dx*tri.ux+dz*tri.uz,v=dx*tri.vx+dz*tri.vz;
       if(u>=-1e-8&&v>=-1e-8&&u+v<=1.00000001){y=tri.y;break;}
     }
+    return y;
+  }
+  function height(x,z,radius=.34,fx=1,fz=0,tread=.118){
+    const id=key(cell(x),cell(z));
+    let y=deckAt(x,z);
     for(const q of curbs.get(id)||empty){
       const dx=x-q.x,dz=z-q.z;
       const u=dx*q.c-dz*q.s,v=dx*q.s+dz*q.c;
@@ -65,7 +70,26 @@ export function wheelGround(surfaces){
     }
     return y;
   }
-  return {height,curb};
+  return {height,curb,onSoil:(x,z)=>deckAt(x,z)===.025};
+}
+
+// Bit order matches the suspension and visual tread contacts. Entering
+// a park with one tire should not take grip away from all four at once.
+export function tireSurface(ground,car,axle,track){
+  if(!ground?.onSoil)return 0;
+  const {x,z,yaw}=car,s=sin(yaw),c=cos(yaw);
+  let bits=0;
+  for(let i=0;i<4;i++){
+    const a=i<2?axle:-axle,b=i%2?-track:track;
+    if(ground.onSoil(x+s*a+c*b,z+c*a-s*b))bits|=1<<i;
+  }
+  return bits;
+}
+
+// A boot can reach the curb with its toe but does not roll up it like a wheel.
+// Use the same deck triangles with a narrower contact patch under the foot.
+export function footHeight(terrain,p,u=sin(p.yaw??0),v=cos(p.yaw??0)){
+  return terrain.height(p.x,p.z,.104,u,v,.053);
 }
 
 // Wheel order is front left/right, then rear left/right. Fit a support

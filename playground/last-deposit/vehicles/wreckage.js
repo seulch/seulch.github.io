@@ -67,13 +67,14 @@ export function makeWreckage(parent,ground){
     }),capacity);
   patch.renderOrder=2;
   function registration(c){
-    if(!plates.has(c.type)){
+    const key=c.model.userData.fleet||c.type;
+    if(!plates.has(key)){
       const {registration,atlas}=c.model.userData.finish;
       const mat=new T.MeshStandardMaterial({map:atlas,vertexColors:true,roughness:.49,metalness:.18,side:T.DoubleSide});
       const mesh=batch(parent,'Detached plate · '+c.type,sheet(registration),mat,capacity);
-      plates.set(c.type,mesh);batches.push(mesh);
+      plates.set(key,mesh);batches.push(mesh);
     }
-    return plates.get(c.type);
+    return plates.get(key);
   }
   // Discard the oldest small slivers before a recently shed number plate.
   function add(p){

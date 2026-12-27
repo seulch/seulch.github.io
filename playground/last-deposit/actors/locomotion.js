@@ -4,6 +4,7 @@
 // of the stride (heel strike, full support and toe-off).
 import { Vector3, Quaternion, Euler, MathUtils } from 'three';
 import {braceBody} from './impact-pose.js';
+import {streetPosture} from './pedestrians.js';
 
 const {max,min,sin,cos,abs,exp,hypot,sqrt,atan2,PI}=Math;
 const {clamp,lerp,smoothstep}=MathUtils;
@@ -227,7 +228,7 @@ function facing(group,r,step,target,amount) {
 
 export function moveBody(group,r,step,target,pose,impact) {
   const {Pelvis:hips,Spine:spine,Chest:chest,Neck:neck,Head:head}=r.bones;
-  const controls=group.userData;
+  const controls=group.userData,look=controls.pedestrian;
   const seated=pose==='sit';
   const ready=!impact&&(pose==='aim'||pose==='punch');
   if(impact){
@@ -245,7 +246,7 @@ export function moveBody(group,r,step,target,pose,impact) {
   const sprint=r.sprint=smoothstep(r.speed,3.4,6.64);
   const strideSpeed=r.speed/r.scale;
   const hz=lerp(.765+.205*min(strideSpeed,2.2),1.296+.087*min(strideSpeed,7),jog)
-    *(r.role==='civilian'?.962+.074*r.style:1);
+    *(look?lerp(look.cadence,1,jog):r.role==='civilian'?.962+.074*r.style:1);
   const stance=min(.61-.242*jog,.651*hz/max(.3,strideSpeed));
   const reach=min(.335,strideSpeed*stance/(2*hz))*amount;
   // Velocity ramps begin and end at rest. The smaller follow-through of
@@ -336,9 +337,9 @@ export function moveBody(group,r,step,target,pose,impact) {
   chest.rotation.set(-.031+.012*breath-.66*r.pitch,.159*armWave-.57*counter-k*hipYaw-.36*twist,
     -.023*weightShift,'YXZ');
   const glance=smoothstep(sin(.74*time+.38*sin(1.52*time)),.33,.93);
-  const look=(1-k)*(still*(.045*sin(time*.75)+.22*glance*cos(time*.37))+.088*r.turn)-.10*twist;
-  neck.rotation.set(-.62*bow+.007*breath,-.069*armWave+look*.31-.21*(r.heading-counter),lean*.52);
-  head.rotation.set(.016+.013*sin(time*1.56)-.29*bow,-.036*armWave+look*.69-.20*(r.heading-counter),
+  const glanceYaw=(1-k)*(still*(.045*sin(time*.75)+.22*glance*cos(time*.37))+.088*r.turn)-.10*twist;
+  neck.rotation.set(-.62*bow+.007*breath,-.069*armWave+glanceYaw*.31-.21*(r.heading-counter),lean*.52);
+  head.rotation.set(.016+.013*sin(time*1.56)-.29*bow,-.036*armWave+glanceYaw*.69-.20*(r.heading-counter),
     .013*sin(time*1.33)+.02*weightShift+lean*.4);
   if((r.role==='mina'||r.role==='tae')&&!seated){
     // Eyes find the subject first. The neck follows, then the shoulders.
@@ -371,7 +372,7 @@ export function moveBody(group,r,step,target,pose,impact) {
     hand.scale.y=1;
     const swing=d*(.373+.27*jog+.112*sprint)*(-sin(phase-.12))*amount*(1-.23*age-.24*crouch);
     const settle=still*(.023*sin(time*1.63+d)+.013*breath)+.056*d*r.turn;
-    const pump=lerp(swing,d*(.51+.29*airborneSpeed),air);
+    const pump=lerp(swing*(look?lerp(look.swing,1,jog):1),d*(.51+.29*airborneSpeed),air);
     arm.rotation.set(.083+.308*jog+pump+settle-.11*crouch-.073*r.accel,
       -d*(.096+.206*jog+.113*k),d*((r.model==='patrol'?-.105:.032)+
         .047*amount+.076*jog+.06*landing+.302*air),'XYZ');
@@ -391,6 +392,7 @@ export function moveBody(group,r,step,target,pose,impact) {
       bendKnee(leg,hips);
     }
   }
+  if(look&&!seated&&!impact)streetPosture(r,look,controls);
   if(impact){
     braceBody(r,impact);
     hips.position.y=min(hips.position.y,hipLimit(r.sides[0],hips),hipLimit(r.sides[1],hips));

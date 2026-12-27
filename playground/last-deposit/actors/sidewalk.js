@@ -1,10 +1,75 @@
 // Local steering for people sharing a sidewalk. The simulation uses metres,
 // with +Z along the current heading and +X to the person's left.
-import {clamp,blend,delta,heading,road} from '../map.js';
+import {clamp,blend,delta,heading,road,streetSamples,dist} from '../map.js';
 import {dimensions} from '../collision.js';
+import {pedestrianLook} from './pedestrians.js';
 import {walk,footHit} from '../street-physics.js';
 
 const {abs,max,min,sin,cos,hypot,PI}=Math;
+
+// The active list is shared with steering, traffic, weapons and shadows.
+// Keep unplaced walkers in a separate queue so none of those systems see
+// a stale location. A failed search pauses the whole queue, not just one slot.
+export class WalkerPool {
+  constructor(){
+    this.waiting=[];this.credit=3;this.retry=0;this.fresh=0;
+  }
+  park(w){
+    w.active=w.model.visible=w.shadow.visible=false;
+    this.waiting.push(w);
+  }
+  seed(life,w){
+    if(this.waiting.length<3&&life.recycle(w,true,true))life.walkers.push(w);
+    else this.park(w);
+  }
+  update(life,dt){
+    const {p,walkers}=life;
+    const warp=this.x!==undefined&&hypot(p.x-this.x,p.z-this.z)>85;
+    this.x=p.x;this.z=p.z;
+    for(let i=walkers.length-1;i>=0;i--){
+      const w=walkers[i],d=dist(w,p),behind=(w.x-p.x)*sin(p.yaw)+(w.z-p.z)*cos(p.yaw)<0;
+      const retire=w.hp<=0?(w.dead+=dt)>13||d>72:d>100||w.slot<14&&d>59&&behind;
+      if(retire){walkers.splice(i,1);this.park(w);}
+    }
+    if(!this.waiting.length)return;
+    if(warp){
+      this.retry=0;this.fresh=.8;
+      this.waiting.sort((a,b)=>a.slot-b.slot);
+    }
+    this.fresh=max(0,this.fresh-dt);
+    this.credit=min(3,this.credit+dt*48);
+    this.retry-=dt;
+    if(this.retry>0&&hypot(p.x-this.missX,p.z-this.missZ)<14)return;
+    while(this.credit>=1&&this.waiting.length){
+      this.credit--;
+      const w=this.waiting.shift();
+      if(life.recycle(w,true,this.fresh>0)){
+        walkers.push(w);this.retry=0;
+      }else{
+        this.park(w);
+        this.missX=p.x;this.missZ=p.z;this.retry=.38;
+        break;
+      }
+    }
+  }
+}
+
+// Index fallback points once. A candidate must lie within 98 metres of
+// the player after its curb offset, so only neighbouring cells can qualify.
+const cells=new Map(),cell=x=>Math.floor(x/120);
+export function nearbyPavement(p){
+  if(!cells.size)for(const q of streetSamples){
+    const key=cell(q.x)*1000+cell(q.z);
+    if(!cells.has(key))cells.set(key,[]);
+    cells.get(key).push(q);
+  }
+  const local=[];
+  for(let i=cell(p.x)-1;i<=cell(p.x)+1;i++)for(let j=cell(p.z)-1;j<=cell(p.z)+1;j++){
+    const list=cells.get(i*1000+j);
+    if(list)for(const q of list)if(dist(p,q)<=101+q.width/2)local.push(q);
+  }
+  return local;
+}
 
 export function prepareWalker(w,i){
   // Separate the wardrobe, gait, umbrella and reaction cycles so two people
@@ -14,9 +79,14 @@ export function prepareWalker(w,i){
   w.laneBias=(((i+5)*.61803399)%1-.5)*.88;
   w.curb=i%4<2?1:-1;
   w.temper=((i+7)*.75487767)%1;
-  w.tempo=i%8===0||i%8===5?.87:1;
+  w.tempo=1;
 }
 export function resetWalker(w){
+  if(Number.isInteger(w.slot)){
+    const look=pedestrianLook(w.slot,w.x,w.z);
+    w.model.userData.pedestrian=look;
+    w.tempo=look.tempo;
+  }
   w.fall=null;w.model.userData.fallPose=null;
   w.delay=0;w.alarm=0;w.flinch=0;w.sideTime=0;w.pass=0;w.queued=0;
   w.look=0;w.brace=0;w.sheltered=false;w.turnAway=w.recoil=false;

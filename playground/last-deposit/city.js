@@ -19,6 +19,7 @@ import {makeRain} from './weather.js';
 import {sportsGround,makeJamsil} from './jamsil.js';
 import {makeSkyline} from './skyline.js';
 import {makeLens} from './lens.js';
+import {meadowMaps,meadow} from './parkland.js';
 import {makeSurfaces} from './surfaces.js';
 import {setVehicleEnvironment} from './vehicles.js';
 import * as T from 'three';
@@ -68,12 +69,15 @@ class Batch {
 }
 // One local coordinate frame for each storefront, street segment and lamp pair.
 function plant(batch,point,h,id){
-  batch.plants.push({x:point.x,z:point.z,h,first:batch.v.length/3});
+  const {x,z,bed=0}=point;
+  const variation=.5+.5*Math.sin(89.712*x+14.36*z);
+  batch.plants.push({x,z,bed,h,variation,first:batch.v.length/3});
   const rect=[id?1062:5,3,973,2040];
   batch.origin(point,h*.7);
   for(const a of [0,Math.PI/3,Math.PI*2/3]){
-    const width=h*(.725+.044*Math.sin(h*3+a)),height=h*(1.+.034*Math.cos(h+a*2));
-    batch.face(0,0,-.02,width,height,Math.cos(a),Math.sin(a),'#b4babe',rect);
+    const width=h*(.63+.17*variation+.044*Math.sin(h*3+a)),height=h*(1.+.034*Math.cos(h+a*2));
+    batch.face(0,0,bed-.02,width,height,Math.cos(a),Math.sin(a),
+      new T.Color(.5+.5*variation,.72+.2*variation,.84-.26*variation),rect);
   }
 }
 function makeSector(q,mat,leaves,glassMat,ground,lamps){
@@ -199,8 +203,8 @@ function land(world,surfaces,deck){
   }
 }
 export async function createCity(renderer,scene){
-  const [walls,shops,paving,asphalt,normal,asphaltARD,paverNormal,tree,skyline,sunrise,noon,field,verges,hotel,surfaces,ridges,distantLots]=await Promise.all([
-    ...['windows','shops','concrete_pavement_diff','asphalt_02_diff','asphalt_02_nor_gl','asphalt_02_ard','paver-normal','trees','sky','sky-dawn','sky-day',...districtMaps(renderer.capabilities.maxTextureSize),'coex-hotel'].map(load),
+  const [walls,shops,paving,asphalt,normal,asphaltARD,paverNormal,tree,skyline,sunrise,noon,field,verges,parkMask,turf,trail,turfNormal,hotel,surfaces,ridges,distantLots]=await Promise.all([
+    ...['windows','shops','concrete_pavement_diff','asphalt_02_diff','asphalt_02_nor_gl','asphalt_02_ard','paver-normal','trees','sky','sky-dawn','sky-day',...districtMaps(renderer.capabilities.maxTextureSize),'parkland','leafy_grass','grass_path_2','leaf-normal','coex-hotel'].map(load),
     ...['terrain','ridges','skyline'].map(name=>fetch(new URL('./'+name+'.json',import.meta.url)).then(r=>r.json()))]);
   const atlas=makeAtlas(walls,shops,paving);
   const pmrem=new T.PMREMGenerator(renderer),studio=new RoomEnvironment();
@@ -234,6 +238,7 @@ export async function createCity(renderer,scene){
   vergeField.wrapS=vergeField.wrapT=T.ClampToEdgeWrapping;
   const entry=stationStairs;
   const {facade:mat,ground:deck,uniforms:u}=makeSurfaces({
+    ...meadowMaps(parkMask,toTex(turf,true),toTex(trail,true),toTex(turfNormal,false)),
     atlas,hotelAtlas:toTex(hotel,true),vergeField,edgeAtlas:makeEdgeAtlas(),solarAxis:new T.Vector3(),sunrise:toTex(sunrise,true),noon:toTex(noon,true),stairwell:new T.Vector4(entry.x,entry.z,Math.cos(entry.yaw),-Math.sin(entry.yaw)),lightField:lighting,asphalt:toTex(asphalt,true),normalField:toTex(normal,false),asphaltARD:toTex(asphaltARD,false),paverNormal:toTex(paverNormal,false),paving:toTex(paving,true)
   },reflection,shadows.uniforms);
   const movingLights=roadLighting(u),props=streetProps(world),spray=tireSpray(world,u);
@@ -244,6 +249,7 @@ export async function createCity(renderer,scene){
   const update=citySectors(world,mat,leaves,makeShopGlass(u),ground),showWires=utilityLines(world,streetSamples,lamps);
   const landGroup=new T.Group();world.add(landGroup);
   land(landGroup,surfaces,deck);
+  const tallGrass=meadow(landGroup,u);
   const street=new T.Mesh(new T.PlaneGeometry(6800,5400),deck(0));street.rotation.x=-Math.PI/2;world.add(street);
   const shopLight=new T.PointLight(0x89ceff,28,11);scene.add(shopLight);
   const nightLamp=new T.Color(0xffb561),whiteLamp=new T.Color(0xb1e4ff);
@@ -365,7 +371,7 @@ export async function createCity(renderer,scene){
     sun.intensity=.71+daylight*(3.55-1.94*wet);
     rim.intensity=.76+morning*.16;
     scene.environmentIntensity=.38+daylight*.62;
-    update(player,quality);showWires(player);lightPlayer(player,daylight,time);
+    update(player,quality);showWires(player);tallGrass(player,quality);lightPlayer(player,daylight,time);
     rain.update(time,wet,daylight,quality,renderer.domElement.height,camera);
     movingLights(player,cars,quality);props(player,quality);spray(player,cars,wet,time,quality);
     u.clock.value=time;u.wet.value=wet;u.lodDistance.value=[201,266,334][quality];

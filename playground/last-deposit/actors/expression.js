@@ -3,7 +3,7 @@ import {blinkAt} from './speech.js';
 
 // Centre of lip seam (x,y), half-width, height of iris on each original
 // mesh. The projection is in metres in the unposed skeleton's space.
-const mouths={
+export const mouths={
   joon:[.0036,1.5722,.0271,.0041],mina:[.0031,1.5677,.0257,.0053],
   tae:[.0009,1.5679,.0265,.0039],patrol:[.0016,1.552,.025,.0048],
   elder:[.002,1.564,.03,.004],student:[.002,1.578,.025,.0041]

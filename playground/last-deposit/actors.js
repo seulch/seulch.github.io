@@ -2,11 +2,13 @@
 import * as THREE from 'three';
 import {shadeStandard} from './street-shadows.js';
 import { characterDetail } from './actors/details.js';
-import {articulate,expression,updateExpression,faceVertex,faceFragment} from './actors/expression.js';
+import {articulate,expression,updateExpression,faceVertex,faceFragment,mouths} from './actors/expression.js';
 import { dressActor } from './actors/garments.js';
 import {followHair} from './actors/portrait.js';
 import {captureFall,animateFall} from './actors/fall-pose.js';
 import {impactMotion} from './actors/impact-pose.js';
+import {streetShape,streetPigment,streetPortrait} from './actors/pedestrians.js';
+import {wearStreet,streetActivity} from './actors/streetwear.js';
 import {carryUmbrella} from './actors/umbrella.js';
 import { moveBody, measureLeg, boardBody } from './actors/locomotion.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -128,15 +130,15 @@ const street = [
 ];
 
 const garmentStyle={jackets,rainFilm,streetReflection,get bomber(){return bomber;}};
-function clothing(model, role, index,face) {
+function clothing(model, role, index,face,look=null) {
   const wardrobes=face.wardrobes??=new Map();
   index %= role === 'civilian' ? street.length : role === 'player' ? jackets.length : 1;
-  const key = [model,role,index].join('/');
+  const key = [model,role,look?'walk-'+look.id:index].join('/');
   if (wardrobes.has(key)) return wardrobes.get(key);
   const material = assets.get(model).getObjectByName('Character').material.clone();
   material.name = key;
   const offDuty = role === 'civilian';
-  const pair = offDuty ? street[index % street.length] : role === 'player' ? jackets[index % jackets.length]
+  const pair = look?[look.jacket,look.pants]:offDuty ? street[index % street.length] : role === 'player' ? jackets[index % jackets.length]
     : role === 'mina' ? [0xa95736,0x314965] : role === 'tae' ? [0x273340,0x58606c]
     : [0x203350,0x202736];
   const patch = role === 'player' ? 1 : role === 'police' ? 2 : 0;
@@ -150,7 +152,14 @@ function clothing(model, role, index,face) {
   material.envMapIntensity = .61;
   material.customProgramCacheKey = () => 'last-deposit-clothing';
   material.onBeforeCompile = shader => {
+    const secondary=look?.second??model;
     Object.assign(shader.uniforms, {
+      otherHead:{value:new THREE.Vector4(...portraits[secondary])},
+      otherMouth:{value:new THREE.Vector4(...mouths[secondary]).setW(portraits[secondary][4])},
+      secondWeight:{value:look?.mix??0},
+      person:{value:look?new THREE.Vector4(1+look.cut,look.complexion,look.shoes,look.jaw):new THREE.Vector4()},
+      lookKey:{value:look?new THREE.Vector4(look.age,look.hair,look.build,look.code.includes('L')?1:0):new THREE.Vector4()},
+      innerColor:{value:new THREE.Color(look?.tee??0)},lookAccent:{value:new THREE.Color(look?.trim??0)},
       jacket: {value:new THREE.Color(pair[0])}, denim: {value:new THREE.Color(pair[1])},
       fabric: {value:new THREE.Vector4(...garment)}, insignia:{value:patch},
       patchMap:{value:patchAtlas()}, twillMap:{value:twill},
@@ -160,6 +169,7 @@ function clothing(model, role, index,face) {
       portraitMap:{value:faces},haircutMap:{value:haircuts},profileMap:{value:profiles},outfitMap:{value:bomber}
     });
     shader.vertexShader = `
+      uniform vec4 person,lookKey;
       varying vec3 restPoint;
       varying vec3 restNormal;
       ${faceVertex}
@@ -171,17 +181,20 @@ function clothing(model, role, index,face) {
       #include <begin_vertex>
       restPoint = position;
       flexFace(transformed);
+      ${streetShape}
       restNormal = normal;
       clothZone = _cloth;
       cavity = _cavity;
     `);
     shader.fragmentShader = `
+      uniform vec4 person,lookKey;
       varying vec3 restPoint;
       varying vec3 restNormal;
       varying vec2 clothZone;
-      uniform vec3 jacket, denim;
+      uniform vec3 jacket, denim,innerColor,lookAccent;
       uniform vec4 fabric, portrait;
-      uniform float pupilCenter;
+      uniform float pupilCenter,secondWeight;
+      uniform vec4 otherHead,otherMouth;
       uniform sampler2D portraitMap, haircutMap, profileMap, outfitMap;
       uniform sampler2D patchMap, twillMap;
       uniform sampler2D grainMap;
@@ -189,7 +202,7 @@ function clothing(model, role, index,face) {
       uniform float rainFilm;
       varying float cavity;
       uniform float insignia;
-      ${faceFragment}
+      ${faceFragment.replace('vec3 skin=pigment(uv);','vec3 skin=pigment(uv);'+streetPortrait)}
     ` + shader.fragmentShader.replace('#include <map_fragment>',`
       #include <map_fragment>
       vec3 base = diffuseColor.rgb;
@@ -363,6 +376,7 @@ function clothing(model, role, index,face) {
         strands+=strand*curtain;
         surfaceDetail+=.102*strand*curtain;
       }
+      ${streetPigment}
       if(insignia>1.5&&p.z<-.04&&sleeve<.5) {
         vec2 uvp=vec2(.5-p.x/.254,.5+(y-1.30)/.122);
         if(min(uvp.x,uvp.y)>0.&&max(uvp.x,uvp.y)<1.) {
@@ -567,6 +581,16 @@ export function animateActor(group, dt, speed, pose = 'walk') {
   if (!r) return;
   const step=clamp(dt||0,0,.1);
   const target=pose==='sit'||pose==='down'?0:abs(speed||0);
+  const look=group.userData.pedestrian;
+  if(look){
+    if(look!==r.look){
+      r.look=look;r.resetFeet=true;
+      r.scale=look.height;r.width=look.height*look.width;
+      r.body.parent.scale.set(r.width,look.height,look.height*look.depth);
+      r.body.material=clothing(r.model,r.role,r.index,r.face,look);
+    }
+    wearStreet(r,group.userData,pose,surfaceGrain);
+  }
   if (pose!==r.pose) {
     r.jab=0;
     if(pose==='punch')r.jabSide=-(r.jabSide||1);
@@ -620,6 +644,7 @@ export function animateActor(group, dt, speed, pose = 'walk') {
   } else if(r.item)r.item.visible=false;
   characterDetail(r,group.userData.lowDetail||(step===0&&r.role==='civilian'&&!r.details),surfaceGrain,rainFilm);
   if(r.role==='player')dressActor(r,group.userData.lowDetail,surfaceGrain,garmentStyle);
+  if(look)streetActivity(r,group.userData,step,reachHand);
   if(r.role==='civilian'&&(group.userData.umbrella||r.rainGear))
     carryUmbrella(group,r,step,reachHand,wristPose,surfaceGrain,streetReflection,rainFilm);
 }

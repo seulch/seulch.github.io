@@ -13,7 +13,7 @@ export const rollingSide=c=>(c.turnRate||0)*halfWheelbase(c)*(1-(c.handbrake||0)
 export function resetHandling(c){
   c.turnRate=c.handbrake=c.braking=c.motor=c.shiftTime=0;
   c.lateralGrip=c.steerAngle=undefined;
-  c.roadWet=c.rejoin=0;
+  c.roadWet=c.rejoin=c.softWheels=c.soil=0;
 }
 
 // Pedals are digital on both control schemes. Blend their pressure instead
@@ -38,21 +38,26 @@ export function driveIntent(c,dt,pedal,turn,hand,parking,rain,engine){
   const power=pedal&&!hand&&!service;
   c.motor=approach(c.motor||0,power?1:0,power?12:27,dt);
 
-  const dry=van?.9:sport?1:.965;
+  const bits=c.softWheels||0;
+  const fraction=((bits&1)+(bits>>1&1)+(bits>>2&1)+(bits>>3&1))*.25;
+  const soil=c.soil=approach(c.soil||0,fraction,15,dt);
+  // Loaded tires push earth ahead of them. Wet grass gives up lateral
+  // grip earlier than dry turf and takes longer to stop on under braking.
+  const dry=(van?.9:sport?1:.965)*(1-soil*(.316+.141*rain));
   const stopping=(10.75-2.13*rain)*dry;
   const lock=(9.04-1.98*rain)*dry;
   const before=c.speed;
   if(!power){
-    const drag=max(1.18+speed*speed*.00188,c.braking*stopping,c.handbrake*lock);
+    const drag=max(1.18+speed*speed*.00188+soil*(.93+speed*.078),c.braking*stopping,c.handbrake*lock);
     c.speed=sign(before)*max(0,speed-drag*dt);
     if(!c.speed&&stop&&!parking&&!hand&&c.braking>.25)c.shiftTime=.135;
   }else{
-    const limit=pedal<0?10:top;
+    const limit=(pedal<0?10:top)*(1-soil*(.31+.06*rain));
     const torque=pedal<0?4.6*scale:(6.95+engine*.95)*scale*(sport?1:.89);
     // Reduce power on a sliding axle. The governor limits the engine,
     // never a faster motion imparted by another vehicle.
     const thrust=min(torque*(1-.38*(speed/limit)**1.45),stopping*.91);
-    const drive=thrust*c.motor*(1-rain*.095)*(1-.75*drift)*(1-c.handbrake);
+    const drive=thrust*c.motor*(1-rain*.095)*(1-soil*.228)*(1-.75*drift)*(1-c.handbrake);
     if(speed<limit)c.speed=pedal*min(limit,speed+max(0,drive)*dt);
     else c.speed=sign(before)*max(limit,speed-2.8*dt);
   }

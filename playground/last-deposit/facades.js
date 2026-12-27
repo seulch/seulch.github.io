@@ -4,6 +4,7 @@ import * as streetMap from './map.js';
 import {streetSide,openingBlock} from './street-obstacles.js';
 import {roofSigns,roofPlant,addressPane,highFinish} from './highrise.js';
 import {drawForecourtSigns} from './forecourts.js';
+import {stock as STOCK,roomShell,retailFurniture,paintRetail,alternateSign} from './retail.js';
 
 // One atlas for the city's opaque geometry. Batch uses 2048² design pixels.
 // The white swatch is at (3,1028). The southeast quarter holds the retail
@@ -38,7 +39,6 @@ function rectifyWindows(ctx,sheet,start){
     }
   }
 }
-const STOCK = i => [1027+(i%2)*512,1027+(i>>1)*256,506,250];
 const STICKER = i => [17+i*83,1028,80,25];
 const NOTICE = i => [770+i*63,1962,60,76];
 // Six non-enterable landmarks use the separate streets atlas. Their
@@ -302,7 +302,7 @@ export function makeAtlas(windows,shops,paving){
     const sheet=sheets[i];
     paint(sheet.complete&&sheet.naturalWidth?sheet:shops,8*(i+1));
   }
-  drawSigns(c);drawForecourtSigns(c,streetMap);drawDetails(c);roofSigns(c,signageFont);
+  drawSigns(c);drawForecourtSigns(c,streetMap);drawDetails(c);roofSigns(c,signageFont);paintRetail(c,signageFont);
   const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;texture.anisotropy=4;
   surfaceSheets.forEach((sheet,i)=>{
     const apply=()=>{detailSurfaces(c,sheet,i);texture.needsUpdate=true;};
@@ -330,7 +330,9 @@ function wall(batch,x,z,nx,nz,glassBatch,width,depth) {
     if(!glassBatch)return;
     const c=batch.c??1,s=batch.s??0;
     const direction=new T.Color(nx*c+nz*s,col==='#869fac'?1:0,nz*c-nx*s);
-    glassBatch.face(X(u,v),Z(u,v),y,w,h,ax,az,direction);
+    // The glass doesn't sample the city sheet. Use its existing UV channel
+    // for the local pane, including a thin reflected edge near the seal.
+    glassBatch.face(X(u,v),Z(u,v),y,w,h,ax,az,direction,[0,0,2048,2048]);
   };
   const diagonal=(u1,v1,u2,v2,y,h,col,tex)=>{
     const dx=X(u2,v2)-X(u1,v1),dz=Z(u2,v2)-Z(u1,v1),len=Math.hypot(dx,dz);
@@ -561,7 +563,7 @@ function villaWing(a,u,width,H,s){
 // Interior shelves and light fittings live behind the exterior plane.
 // Atlas indices select refrigerators, dry goods, dispensary, electronics,
 // a late-night grill, café, bookstore and florist respectively.
-const STOCK_FOR={0:0,1:3,2:4,4:2,5:5,12:7,13:4,14:6,16:2,17:6};
+const STOCK_FOR={0:0,1:3,2:4,4:2,5:5,12:7,13:4,14:6,15:8,16:2,17:6,21:9};
 
 // The three shops opposite the garage are in the very first sight line.
 // Dress the window side of their fixtures with stock at its real scale.
@@ -629,16 +631,17 @@ function shopDisplay(a,tile,x,width,side){
   }
 }
 
-function glazedShop(a,x,w,H,tile,hero=false){
+function glazedShop(a,x,w,H,tile,hero=false,key=0){
   const {face,jamb,ledge,glass,diagonal}=a;
-  const profile=STOCK_FOR[tile],warm=profile>=4&&tile!==17,bar=profile===4||profile===5;
+  const profile=STOCK_FOR[tile],warm=profile>=4&&profile<=7&&tile!==17,bar=profile===4||profile===5;
   const clinic=tile===16,press=tile===17,pharmacy=profile===2,market=profile===0;
   const color=warm?'#f5ddc4':pharmacy?'#d7e7ec':'#dce9ee';
   const paint=warm?'#4a3024':'#42505b',top=warm?'#946241':'#93a1a3';
   const trim=warm?'#95725c':'#7b8789';
   const light=warm?'#ffcf84':'#dffbff';
-  const eye=market?'#c95620':pharmacy?'#207064':press?'#36546b':paint;
-  const depth=Math.max(.55,Math.min(hero?3.92:2.64,w*.47,a.depth*.466));
+  const eye=market?'#c95620':pharmacy?'#207064':press?'#36546b':profile===9?'#214089':paint;
+  const depth=Math.max(.55,Math.min(hero?3.92:2.64,w*.47,a.depth*.466,
+    a.width-w<.029?(w-1.28)/2:Infinity));
   const left=x-w/2,right=x+w/2;
   const doorW=Math.min(hero?1.86:1.48,.292*w);
   const door=x+(hero?0:tile===1||tile===5?-.072:.045)*w;
@@ -650,8 +653,8 @@ function glazedShop(a,x,w,H,tile,hero=false){
   const rear=(a1+a0)/2,rw=a1-a0;
   const tone=warm?'#ecc9a7':pharmacy?'#bebfbd':'#b5c6cd';
   const image=STOCK(profile),fill=STOCK(market?1:profile);
-  const stockLeft=bar?crop(image,.017,.007,.283,.931):market?crop(STOCK(0),.217,0,.769,1):fill;
-  const stockRight=bar?crop(image,.672,.005,.314,.943):profile===3?crop(image,.37,0,.629,1):fill;
+  const detail=!!(hero||a.merchants||key%7===0);
+  const room={profile,hero,key,detail,left,right,a0,a1,rear,rw,depth,H,badge:places.bank.rect};
   // The clinic is a reception lobby. Use the same wood, privacy screens
   // and check-in counter as the waiting room instead of a second drugstore.
   if(clinic){
@@ -670,9 +673,11 @@ function glazedShop(a,x,w,H,tile,hero=false){
       face(pos,v-.13,wallHeight-.45,.015,.728,DARK);
       face(pos,v-.13,wallHeight-.491,.529,.118,'#f2dab3');
     }
-  }else face(rear,-depth,.073,rw,H-.059,tone,image);
-  diagonal(left,.008,a0,-depth,.07,H-.054,bar?'#aa8871':tone,clinic?crop(BAY(16),.046,.207,.079,.363):stockLeft);
-  diagonal(a1,-depth,right,.008,.07,H-.054,bar?'#b0987c':tone,clinic?crop(BAY(16),.895,.184,.049,.386):stockRight);
+  }else if(press)face(rear,-depth,.073,rw,H-.059,tone,image);
+  if(clinic||press){
+    diagonal(left,.008,a0,-depth,.07,H-.054,tone,clinic?crop(BAY(16),.046,.207,.079,.363):fill);
+    diagonal(a1,-depth,right,.008,.07,H-.054,tone,clinic?crop(BAY(16),.895,.184,.049,.386):fill);
+  }else roomShell(a,room);
   ledge(x,-depth/2+.036,.077,w,depth+.141,warm?'#8f7b68':'#c8ced3',MASONRY(false));
   if(hero){
     // A recessed shadow line and a narrow exposed duct behind the lintel.
@@ -687,13 +692,12 @@ function glazedShop(a,x,w,H,tile,hero=false){
   for(const s of [-1,1]){
     const u=x+w*.206*s;
     ledge(u,-depth*.52,H-.063,.183,depth*.68,light);
-    face(u,-depth*.18,H-.066,.185,.046,light);
+    if(detail)face(u,-depth*.18,H-.066,.185,.046,light);
   }
-  if(rw>1.65){
-    const t=bar?.19:market?.117:.105;
+  if((clinic||press)&&rw>1.65){
+    const t=.105;
     ledge(rear,-depth+.12,H*t+.077,rw-.094,.238,top);
     face(rear,-depth+.237,.07,rw-.096,t*H,'#46484b');
-    if(market)for(let i=1;i<5;i++)face(a0+rw*i/5,-depth+.018,.078,.034,H-.20,'#6e8386');
   }
   // Cabinets are freestanding. Their ends cannot intersect the angled walls.
   const fixture=(u,width,v,h,d,tex,tint,deck)=>{
@@ -701,7 +705,7 @@ function glazedShop(a,x,w,H,tile,hero=false){
     for(const n of [-1,1])jamb(u+n*width*.5,v-d/2,.083,d,h,paint);
     ledge(u,v-d*.5,h+.079,width+.036,d+.038,deck);
     face(u,v+.019,h+.042,width+.04,.043,trim);
-    face(u,v+.007,.087,width,.078,'#232d32');
+    if(detail)face(u,v+.007,.087,width,.078,'#232d32');
   };
   const wing=(s,v)=>{
     const end=s<0?dl:dr,outer=s<0?left:right;
@@ -710,6 +714,7 @@ function glazedShop(a,x,w,H,tile,hero=false){
     return [end+s*(width*.5+.027),width];
   };
   const [shelf,width]=wing(-1,-.71),[cashier,cw]=wing(1,-.91);
+  const bespoke=market||profile===8||profile===9;
   if(press){
     // The Sori print counter has a copier, an actual paper tray, color
     // proofs and a wide-format plotter. Leave a direct view down the aisle.
@@ -756,7 +761,7 @@ function glazedShop(a,x,w,H,tile,hero=false){
       a.box(pos,-.957,.581,.613,.102,.502,'#485b66','#74828d');
       for(const s of [-1,1])a.box(pos+s*.26,-.672,.086,.034,.072,.42,'#666c72');
     }
-  }else if(width>.47){
+  }else if(!bespoke&&width>.47){
     if(bar){
       // Counter glazing and a suspended brass pendant over the seating.
       const topY=.836;
@@ -783,22 +788,21 @@ function glazedShop(a,x,w,H,tile,hero=false){
       }
     }else{
       const h=pharmacy?1.08:profile===6?1.805:1.352;
-      const t=market?fill:profile===3?crop(image,.021,.038,.603,.736):crop(fill,.017,.303,.637,.691);
+      const t=profile===3?crop(image,.021,.038,.603,.736):crop(fill,.017,.303,.637,.691);
       fixture(shelf,width,-.684,h,.406,t,color,top);
       if(!pharmacy&&profile!==7){
-        const num=market?4:3;
+        const num=3;
         for(let k=1;k<num;k++){
           const y=.074+h*k/num;
           face(shelf,-.656,y,width+.013,.028,trim);
-          ledge(shelf,-.669,y+.024,width+.013,.065,top);
+          if(detail)ledge(shelf,-.669,y+.024,width+.013,.065,top);
         }
       }
     }
   }
-  if(cw>.57&&!clinic&&!press){
+  if(cw>.57&&!clinic&&!press&&!bespoke){
     const v=bar?-1.133:-.876;
     const tex=pharmacy?crop(image,.071,.842,.676,.146):
-      market?crop(fill,.203,.017,.625,.936):
       bar?crop(STOCK(5),.195,.855,.772,.143):crop(image,.42,.357,.562,.625);
     fixture(cashier,cw,v,.877,.58,bar?crop(STOCK(4),.048,.934,.898,.062):tex,bar?'#797064':'#a6b8bf',top);
     if(bar){
@@ -814,13 +818,14 @@ function glazedShop(a,x,w,H,tile,hero=false){
       face(u,v-.103,1.151,.383,.242,'#9cc4df',crop(STOCK(3),.026,.08,.154,.211));
       jamb(u+.216,v-.151,1.134,.081,.29,trim);
     }
-    if(market||pharmacy||profile===6){
+    if(pharmacy||profile===6){
       const topY=H-.464,across=Math.min(cw*.90,1.56);
       face(cashier,v-.213,topY,across,.29,paint);
-      face(cashier,v-.202,topY+.029,across-.05,.23,'#f5f7ed',STICKER(pharmacy?3:market?1:10));
+      face(cashier,v-.202,topY+.029,across-.05,.23,'#f5f7ed',STICKER(pharmacy?3:10));
       for(const n of [-1,1])face(cashier+n*across*.33,v-.213,topY+.287,.018,.19,DARK);
     }
   }
+  if(!clinic&&!press)retailFurniture(a,Object.assign(room,{shelf,width,cashier,cw}));
   if(a.merchants&&(tile===14||tile===4||tile===1)){
     shopDisplay(a,tile,(left+dl)*.5,dl-left,0);
     shopDisplay(a,tile,(right+dr)*.5,right-dr,1);
@@ -835,7 +840,7 @@ function glazedShop(a,x,w,H,tile,hero=false){
     face(inner+.032*n,.023,.064,.082,transom,trim);
     jamb(inner,-recess*.5,.078,recess,transom-.039,paint);
     face(u,.035,.069,width,.125,paint);
-    ledge(u,.018,.194,width,.133,trim);
+    if(detail)ledge(u,.018,.194,width,.133,trim);
     if(width>1.64)face(u,.014,.183,.038,transom-.179,paint);
     if(clinic){
       face(u,-.037,.217,width-.112,.927,'#bdc8c6',crop(BAY(16),n<0?.043:.71,.666,.254,.253));
@@ -859,23 +864,41 @@ function glazedShop(a,x,w,H,tile,hero=false){
       }else if(n<0){
         face(u-.405,.044,1.238,.384,.486,'#fce4cc',NOTICE(0));
       }
+    }else if(profile===9){
+      face(u,.016,1.014,width-.09,.089,'#174276');
+      face(u,.018,1.121,width-.09,.021,'#4b6894');
     }else if((hero||profile===4)&&n<0){
       face(u,.026,1.152,Math.min(width*.66,.81),.218,'#c8beac',STICKER(profile===5?6:8));
     }else if(bar&&n>0){
-      face(u+.088,.026,1.112,.342,.441,'#cec6b6',NOTICE(profile===5?3:2));
+      face(u+width*.316,.026,1.161,.316,.413,'#cec6b6',NOTICE(profile===5?3:2));
     }
-    const center=door+n*doorW/4;
-    glass(center,-recess,.116,doorW/2-.019,transom-.114,'#788a94');
-    face(center,-recess+.01,.079,doorW/2,.096,trim);
-    face(center,-recess+.013,1.008,doorW/2-.013,.071,eye);
+    if(detail||n<0){
+      // Nearby hero doors have a second gasket. The frame hides the seam
+      // on standard doors, which can share a pane and two continuous rails.
+      const center=detail?door+n*doorW/4:door,span=detail?doorW/2:doorW;
+      glass(center,-recess,.116,span-.019,transom-.114,'#788a94');
+      face(center,-recess+.01,.079,span,.096,trim);
+      face(center,-recess+.013,1.008,span-.013,.071,eye);
+    }
     face(door+n*.098,-recess+.087,.815,.029,.693,'#a2afae');
+    if(detail){
+      face(door+n*.098-.006,-recess+.09,.823,.006,.676,'#e1ddd2');
+      face(door+n*doorW*.437,-recess+.02,.14,.079,.092,trim);
+      face(door+n*doorW*.437,-recess+.02,transom-.109,.079,.104,trim);
+    }
     if(hero)for(const y of [.888,1.441])jamb(door+n*.098,-recess+.041,y,.081,.023,trim);
+  }
+  if(detail){
+    // Hydraulic closer and exposed stainless top track, visible edge-on.
+    face(door,-recess+.069,transom-.141,doorW-.066,.105,paint);
+    face(door,-recess+.071,transom-.139,doorW-.068,.018,trim);
+    ledge(door,-recess+.035,transom-.14,doorW-.068,.067,trim);
   }
   face(door,-recess+.013,.083,.034,transom-.071,trim);
   face(door+.251,-recess+.022,1.323,.211,.089,'#eee6da',STICKER(2));
   ledge(door,.049-recess*.5,.097,doorW+.094,recess+.25,'#b3b6b1',MASONRY(false));
   face(x,.033,transom,w,.086,paint);
-  face(x,.036,transom+.031,w,.013,trim);
+  if(detail)face(x,.036,transom+.031,w,.013,trim);
   ledge(x,.093,.068,w,.271,'#454441');
 }
 
@@ -1316,6 +1339,7 @@ function retail(a,u,length,H,rand,tower,last,street=true){
     if(a.merchants)tile=a.merchants[i];
     const warm=[2,5,12,13,14,22].includes(tile);
     const tint=tile===7?'#b1b1b8':warm?'#fff5e9':'#e6f2f6',tex=BAY(tile);
+    const key=(Math.imul(a.address,457)+Math.imul(i+1,7369)+Math.round(u*654))>>>0;
     const edge=x-w/2,frame=warm?'#554237':'#414f59';
     const [lo,hi,frac]=retailCuts[tile];
     const ht=H*frac;
@@ -1325,7 +1349,7 @@ function retail(a,u,length,H,rand,tower,last,street=true){
       const door=edge+(lo+hi)*w/2,doorW=w*(hi-lo),depth=tile===7?.108:tower?.47:.16+rand()*.23;
       const reach=tile===7?.19:.22+rand()*.34;
       const showroom=STOCK_FOR[tile]!==undefined&&a.depth>3.45&&w>4.48;
-      if(showroom)glazedShop(a,x,w,ht,tile);
+      if(showroom)glazedShop(a,x,w,ht,tile,false,key);
       else {
         // Doors on office lobbies and shuttered businesses sit behind the sign box.
         face(edge+lo*w/2,0,0,w*lo,ht,tint,crop(tex,0,1-frac,lo,frac));
@@ -1335,7 +1359,8 @@ function retail(a,u,length,H,rand,tower,last,street=true){
         jamb(edge+hi*w,-depth/2,.032,depth,ht-.032,DARK);
         ledge(door,.07-depth/2,.067,doorW+.04,depth+.19,'#71716c',MASONRY(false));
       }
-      face(x,reach,ht-.015,w-.04,H-ht+.015,'#fff9f0',crop(tex,0,0,1,1-frac));
+      const enamel=!a.merchants&&showroom&&alternateSign(tile,key);
+      face(x,reach,ht-.015,w-.04,H-ht+.015,'#fff9f0',enamel||crop(tex,0,0,1,1-frac));
       for(const s of [-1,1]){
         jamb(x+s*(w/2-.02),reach/2,ht-.016,reach,H-ht+.016,frame);
         if(!showroom)face(door+s*(doorW/2+.025),.028,.052,.064,ht-.045,s===1?frame:'#253039');
@@ -1375,9 +1400,10 @@ export function makeShopGlass(uniforms){
     vertexShader:`
       attribute vec3 color;
       varying vec3 at,tint;
+      varying vec2 pane;
       void main(){
         at=(modelMatrix*vec4(position,1.)).xyz;
-        tint=color;
+        tint=color;pane=uv;
         gl_Position=projectionMatrix*viewMatrix*vec4(at,1.);
       }`,
     fragmentShader:`
@@ -1385,6 +1411,7 @@ export function makeShopGlass(uniforms){
       uniform vec3 probeOrigin,haze;
       uniform float mirrorPass,day,wet;
       varying vec3 at,tint;
+      varying vec2 pane;
       float hashGlass(vec2 p){
         vec3 a=fract(p.xyx*vec3(.1177,.1371,.1249));
         a+=dot(a,a.zyx+33.33);
@@ -1402,6 +1429,9 @@ export function makeShopGlass(uniforms){
         float angle=dot(at.xz,vec2(N.z,-N.x));
         vec2 grid=vec2(angle,at.y);
         vec2 dirt=vec2(0.);
+        vec2 edge=min(pane,1.-pane);
+        float border=min(edge.x,edge.y);
+        float rim=(1.-smoothstep(.001,.011,border))*(1.-smoothstep(5.,24.,d));
         float mist=0.;
         if(d<14.){
           vec2 q=grid*vec2(107.,75.);
@@ -1410,16 +1440,20 @@ export function makeShopGlass(uniforms){
           float bead=(1.-smoothstep(.025,.18,dot(v,v)))*step(.848,n);
           float closeUp=1.-smoothstep(3.,14.,d);
           float mark=hashGlass(vec2(floor(angle*23.),0.));
-          dirt=closeUp*wet*(bead*v*.09+vec2(.0011*mark,0.));
-          mist=closeUp*(.13*bead*wet+.015*mark);
+          // Water catches in the lower seal. Vertical runnels and glass
+          // waviness move the reflected street independently of the stock.
+          float wipe=(1.-smoothstep(.0,.427,at.y))+.11*mark;
+          dirt=closeUp*wet*(bead*v*.086+vec2(.0017*mark,0.));
+          mist=closeUp*(.17*bead*wet+.039*wipe);
+          dirt+=.0056*rim*(pane-.5)+.002*(pane-.5)*sin(12.*pane.yx);
         }
         vec3 ray=reflect(-V,N);
         vec3 projected=at-probeOrigin+ray*(15./max(.51,abs(dot(ray,N))));
         projected.xz+=dirt*length(projected);
         vec3 reflected=textureLod(streetProbe,projected,.53+mist*2.2).rgb;
         reflected/=1.+.93*reflected;
-        vec3 light=reflected*(1.34+.39*fresnel)+tintGlass*(.078+.15*day+mist);
-        float alpha=(.246+.16*day+.46*fresnel+mist)*(1.-smoothstep(33.,66.,d));
+        vec3 light=reflected*(1.48+.32*fresnel)+tintGlass*(.035+.087*day+mist+.21*rim);
+        float alpha=(.194+.091*day+.53*fresnel+mist+.13*rim)*(1.-smoothstep(33.,66.,d));
         gl_FragColor=vec4(mix(light,haze,smoothstep(18.,64.,d)*.36),alpha);
         #include <colorspace_fragment>
       }`
@@ -1448,7 +1482,7 @@ export function facade(batch,lot,glassBatch){
     const a=wall(batch,x+nx*w/2,z+nz*l/2,nx,nz,glassBatch,nx?l:w,nx?w:l);
     const width=nx?l:w, front=side===(s?0:2), corner=side===(e?1:3);
     const fit=block?.[3][side];
-    a.merchants=fit;a.side=side;
+    a.merchants=fit;a.side=side;a.address=design.key*4+side;
     const exposed=!!fit||streetSide(batch,lot,nx,nz,width,streetMap);
     const retailSide=front||!!fit||(!housing&&exposed);
     const plaza=tower&&!retailSide&&!housing&&!poi&&width>11.1&&a.depth>4.25&&acrossPlaza(batch,lot,side);

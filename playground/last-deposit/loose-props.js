@@ -14,14 +14,24 @@ export function standProp(o,yaw){
   o.crushed=false;o.squeeze=0;o.yaw=yaw;o.tip=1;o.tilt=o.spin=o.vx=o.vz=o.lift=o.air=o.life=0;
   o.sleep=true;
 }
-export function propPose(o){
+// A failed search deep inside a park is still a failed search on the
+// next tick. Stagger retries, but wake the prop immediately on a warp.
+export function propWaiting(o,p,time){
+  return o.absent&&time<o.retryAt&&abs(p.x-o.retryX)+abs(p.z-o.retryZ)<14;
+}
+export function parkProp(o,p,time,slot){
+  o.absent=true;o.model.visible=false;
+  o.retryAt=time+.48+(slot%11)*.039;
+  o.retryX=p.x;o.retryZ=p.z;
+}
+export function propPose(o,base=.069){
   const s=sin(o.tilt),{h,d}=size(o),r=h*s*.5*o.tip;
   // Only crush trapped props. An open-road impact leaves an intact object
   // that another bumper can still knock in a different direction.
   const compression=1-o.squeeze*(1-.084/(d*s+h*cos(o.tilt)));
   o.model.scale.set(1+.06*o.squeeze,1+(compression-1)*cos(o.tilt),1+(compression-1)*s);
   o.model.rotation.set(o.tilt*o.tip,o.yaw,0,'YXZ');
-  o.model.position.set(o.x-r*sin(o.yaw),.069+o.air+d*.5*s*compression,o.z-r*cos(o.yaw));
+  o.model.position.set(o.x-r*sin(o.yaw),base+o.air+d*.5*s*compression,o.z-r*cos(o.yaw));
 }
 export function kick(o,vx,vz,speed){
   const heavy=o.kind==='bin';
@@ -74,6 +84,10 @@ export function pushProp(a,c,o,cars,props,solid,onProp){
     if(shove){body.x-=shove.nx*(shove.depth+.001);body.z-=shove.nz*(shove.depth+.001);}
     const wall=blocked(body,o,cars,props,solid,c);
     if(!wall){
+      // A deep step can touch both the body and the projecting plate.
+      // Clear the second shape too, then recheck every neighbour before
+      // accepting the prop's new footprint.
+      if(shove&&contact(a,body))continue;
       o.x=body.x;o.z=body.z;
       const drag=exp(-h.depth*size(o).kg*.0012);
       c.speed*=drag;c.slip=(c.slip||0)*drag;return;
