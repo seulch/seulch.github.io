@@ -11,8 +11,24 @@
   <link rel="preload" href="./art/cover.webp" as="image">
   <link rel="preload" href="./art/anton.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="./game.css">
-  <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
-  <script type="module" src="./main.js"></script>
+  <script type="importmap">
+    {"imports":{
+      "three":"./vendor/three.module.min.js",
+      "three/addons/":"./vendor/addons/",
+      "./game.js":"./game.js?v=2",
+      "./city.js":"./city.js?v=2",
+      "./map.js":"./map.js?v=2",
+      "./session.js":"./session.js?v=2",
+      "./facades.js":"./facades.js?v=2",
+      "./streets.js":"./streets.js?v=2",
+      "./street-life.js":"./street-life.js?v=2",
+      "./actors.js":"./actors.js?v=2",
+      "./vehicles.js":"./vehicles.js?v=2",
+      "./interiors.js":"./interiors.js?v=2",
+      "./hud.js":"./hud.js?v=2"
+    }}
+  </script>
+  <script type="module" src="./main.js?v=2"></script>
 </head>
 <body>
   <main id="stage">

@@ -56,10 +56,11 @@ export class Game{
     this.updateHUD();
   }
   configure(){
-    this.quality=this.ui.prefs.quality;this.scale=1;this.resize();
+    this.native=this.ui.prefs.quality===3;this.quality=min(2,this.ui.prefs.quality);this.scale=1;this.resize();
   }
   resize(){
-    const ratio=min(devicePixelRatio,[1,1.35,1.8][this.quality],[1320,1890,2560][this.quality]/innerWidth)*this.scale;
+    // A 4K pixel budget keeps the multisample buffers within laptop GPU limits.
+    const ratio=this.native?min(devicePixelRatio,Math.sqrt(8294400/(innerWidth*innerHeight))):min(devicePixelRatio,[1,1.35,1.8][this.quality],[1320,1890,2560][this.quality]/innerWidth)*this.scale;
     this.renderer.setPixelRatio(ratio);this.renderer.setSize(innerWidth,innerHeight,false);
     this.camera.aspect=innerWidth/innerHeight;this.camera.updateProjectionMatrix();
   }
@@ -124,6 +125,16 @@ export class Game{
     this.keys.add(e.code);
     const {life,s}=this,p=life.p;
     if(e.code==='KeyM')return this.map(this.ui.play);
+    if(e.code==='KeyG'){
+      this.cleanView=!this.cleanView;
+      $('hud').hidden=this.cleanView;
+      return;
+    }
+    if(e.code==='KeyV'){
+      this.eyeLevel=!this.eyeLevel;this.pitch=0;
+      this.aimCamera(0,true);
+      return;
+    }
     if(e.code==='KeyC'){
       if(document.pointerLockElement)document.exitPointerLock();
       else $('scene').requestPointerLock?.()?.catch(()=>this.say('Use right drag to look around'));
@@ -354,9 +365,28 @@ export class Game{
   }
   aimCamera(dt,instant=false){
     const p=this.life.p,car=!!p.car,aim=p.aim&&!car&&!this.indoor;
-    const len=car?7.6+abs(p.speed)*.036:this.indoor?3.15:aim?2.33:4.2;
+    if(this.eyeLevel){
+      const v=this.camera.position,van=p.car?.type==='van';
+      // Keep the hood camera ahead of the reflective windshield when looking sideways.
+      const look=car?clamp(delta(p.yaw,this.view),-1.06,1.06):0;
+      if(car)this.view=p.yaw+look;
+      const lead=car?(van?1.76:.88):0;
+      const hood=car?(van?1.37:1.348)+p.car.model.position.y-.012+.24*look*look:0;
+      const bob=car||p.y>0?0:.017*sin(this.time*12)*min(1,p.speed/4);
+      v.set(p.x+lead*sin(p.yaw),car?hood:1.64+p.y+bob-(p.hide?.47:0),p.z+lead*cos(p.yaw));
+      if(this.indoor)this.rooms.camera(p,this.camera);
+      this.camera.lookAt(v.x+sin(this.view),v.y-this.pitch-(van?.163:car?.046:.018),v.z+cos(this.view));
+      p.model.visible=false;
+      const fov=aim?46:car?65+min(abs(p.speed)*.22,7):68;
+      if(abs(this.camera.fov-fov)>.05){
+        this.camera.fov=instant?fov:blend(this.camera.fov,fov,10,dt);
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.updateMatrixWorld();return;
+    }
+    const len=car?6.95+abs(p.speed)*.051:this.indoor?3.15:aim?2.33:3.62;
     const shoulder=car?0:aim?.68:.44;
-    const up=car?3.2:this.indoor?2.23:aim?1.68:2.04;
+    const up=car?2.42+min(.72,abs(p.speed)*.032):this.indoor?2.23:aim?1.68:1.91;
     const yaw=this.view;
     let dx=-sin(yaw)*len-cos(yaw)*shoulder,dz=-cos(yaw)*len+sin(yaw)*shoulder;
     let scale=1;
@@ -366,11 +396,17 @@ export class Game{
     const elev=p.y*.55+(p.hide?-.34:0);
     const pos=this.camera.position;
     pos.set(p.x+dx*scale,max(.6,1.6+elev+(up-1.6+this.pitch*len)*scale),p.z+dz*scale);
-    const target=new T.Vector3(p.x+sin(yaw)*5,p.y*.3+(car?1.05:1.28)-this.pitch*5,p.z+cos(yaw)*5);
+    const target=new T.Vector3(p.x+sin(yaw)*5,p.y*.3+(car?1.08:1.32)-this.pitch*5,p.z+cos(yaw)*5);
     if(this.indoor)this.rooms.camera(p,this.camera,target);
     this.camera.lookAt(target);
-    if(!car)this.life.p.model.visible=scale>.27;
-    const fov=car?64+min(10,abs(p.speed)*.32):aim?50:63;
+    if(!car){
+      p.model.visible=scale>.27;
+      // Keep the player in view if a follower is pinned against a wall.
+      if(!this.indoor)for(const w of this.life.crew){
+        if(w.active&&dist(w,pos)<1.26)w.model.visible=w.shadow.visible=false;
+      }
+    }
+    const fov=car?55+min(11,abs(p.speed)*.42):aim?50:58;
     if(abs(this.camera.fov-fov)>.05){
       this.camera.fov=instant?fov:blend(this.camera.fov,fov,9,dt);this.camera.updateProjectionMatrix();
     }
@@ -381,7 +417,9 @@ export class Game{
     const {life,s}=this;
     if(!this.indoor)this.dress(life.p,this.time);
     else if(this.guest.visible)animateActor(this.guest,dt,0);
-    this.hud.project();
+    this.hud.lane.visible=!this.cleanView;
+    if(this.cleanView)this.hud.marker.visible=false;
+    else this.hud.project();
     this.city.render(this.camera,life.p,nightTime(s),wetness(s),this.quality,this.time,life.closest,this.indoor);
   }
   frame(ms){
@@ -405,7 +443,7 @@ export class Game{
       const avg=this.frames.reduce((a,b)=>a+b,0)/this.frames.length;
       this.frameInfo={fps:Math.round(1000/avg),p95:Math.round(this.frames[85]),worst:Math.round(this.frames.at(-1))};
       const scale=this.scale;
-      if(this.ui.prefs.adaptive){
+      if(this.ui.prefs.adaptive&&!this.native){
         if(avg>26||this.frames[85]>36)this.scale=max(.63,this.scale-.08);
         else if(avg<18&&this.frames[85]<20)this.scale=min(1,this.scale+.04);
         if(abs(this.scale-scale)>.001)this.resize();

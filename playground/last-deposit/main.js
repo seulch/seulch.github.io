@@ -10,6 +10,7 @@ try{
   const opt=JSON.parse(localStorage.getItem('last-deposit.settings'));
   for(const k of Object.keys(prefs))if(typeof opt?.[k]===typeof prefs[k])prefs[k]=opt[k];
 }catch{}
+if(![0,1,2,3].includes(prefs.quality))prefs.quality=1;
 function remember(){
   try{localStorage.setItem('last-deposit.settings',JSON.stringify(prefs));}catch{}
 }
@@ -29,7 +30,7 @@ function show(kind,content,onBack){
   if(game)game.mix(true);
 }
 function play(){
-  mode='play';layer.hidden=title.hidden=loading.hidden=true;layer.replaceChildren();hud.hidden=false;
+  mode='play';layer.hidden=title.hidden=loading.hidden=true;layer.replaceChildren();hud.hidden=!!game.cleanView;
   next=skip=back=null;game.release();game.refresh();game.mix(false);
 }
 const row=(label,fn,value='',disabled=false)=>({label,fn,value,disabled});
@@ -61,7 +62,7 @@ function challenge(step,success){
   puzzle(layer,step.minigame,step.action,success,play);
 }
 function help(onBack){
-  const lines=[['W S','Move forward / back'],['A D','Turn or steer'],['Shift','Sprint'],['Space','Jump / handbrake'],['F','Enter / leave vehicle'],['E','Interact / enter building'],['B','Local services'],['M','City map and GPS'],['J / click','Attack'],['Right drag','Aim and turn camera'],['← →','Rotate camera'],['↑ ↓','Tilt view'],['C','Toggle mouse look'],['1 – 7','Select weapon'],['R','Reload'],['X','Crouch to hide'],['H','Horn'],['P / Esc','Pause / back']];
+  const lines=[['W S','Move forward / back'],['A D','Turn or steer'],['Shift','Sprint'],['Space','Jump / handbrake'],['F','Enter / leave vehicle'],['E','Interact / enter building'],['B','Local services'],['M','City map and GPS'],['J / click','Attack'],['Right drag','Aim and turn camera'],['← →','Rotate camera'],['↑ ↓','Tilt view'],['C','Toggle mouse look'],['V','First person / hood camera'],['G','Show / hide HUD and GPS'],['1 – 7','Select weapon'],['R','Reload'],['X','Crouch to hide'],['H','Horn'],['P / Esc','Pause / back']];
   panel('Field guide','How to play','<p>Follow the orange route. Park near the marker and finish on foot. To escape police, turn corners, change vehicles out of sight, or slip into a building when they lose you.</p><div class="controls">'+lines.map(([k,v])=>'<div><span>'+v+'</span><kbd>'+k+'</kbd></div>').join('')+'</div><p>Checkpoints save automatically on this device. Export a copy from Settings before clearing browser data.</p>',[],onBack,true);
 }
 function settings(onBack){
@@ -70,8 +71,8 @@ function settings(onBack){
   const range=(name,key,lo,hi,step)=>'<label class="setting">'+name+'<input type="range" min="'+lo+'" max="'+hi+'" step="'+step+'" value="'+prefs[key]+'" data-option="'+key+'"></label>';
   panel('Last Deposit','Settings',range('Master volume','volume',0,100,1)+range('Mouse sensitivity','sensitivity',.25,2.5,.05),[
     row('Music',toggle('music'),prefs.music?'On':'Off'),
-    row('Graphics',()=>{prefs.quality=(prefs.quality+1)%3;remember();game?.configure();again();},['Performance','Balanced','High'][prefs.quality]),
-    row('Adaptive resolution',toggle('adaptive'),prefs.adaptive?'On':'Off'),
+    row('Graphics',()=>{prefs.quality=(prefs.quality+1)%4;remember();game?.configure();again();},['Performance','Balanced','High','Native · up to 4K'][prefs.quality]),
+    row('Adaptive resolution',toggle('adaptive'),prefs.quality===3?'Fixed':prefs.adaptive?'On':'Off',prefs.quality===3),
     row('Frame counter',toggle('stats'),prefs.stats?'On':'Off'),
     row('Fullscreen',fullscreen,document.fullscreenElement?'Exit':'Enter'),
     row('Export checkpoint',()=>{if(game)game.checkpoint();backup(game?.s||saveData);},'JSON',!state),

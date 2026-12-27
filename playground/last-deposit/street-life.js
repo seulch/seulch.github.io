@@ -325,9 +325,10 @@ export class StreetLife{
   followSpot(p,i){
     // A parked car occupies an oriented rectangle. Do not send crew through its cabin.
     const side=i?1:-1;
-    for(const angle of [.76,1.18,1.59,2.06,2.64,.18,-.82]){
+    for(const angle of [.76,1.18,1.59,2.06,2.64,-1.37,-.82,-2.12,.18]){
       const t=forward(p,p.yaw+PI+angle*side,2.6+i*.25);
       if(inside(t.x,t.z,.36)||!clear(p,t,.32)||this.blockingCar(t))continue;
+      if(i&&this.crew[0].active&&dist(this.crew[0],t)<1.04)continue;
       return t;
     }
     return {x:p.x,z:p.z};
@@ -568,16 +569,16 @@ export class StreetLife{
   show(dt,indoors,quality){
     const {p,s}=this;
     this.group.visible=!indoors;
-    p.model.visible=!p.car;place(p.model,p);p.model.position.y+=p.y;
+    p.model.visible=!p.car;place(p.model,p);p.model.position.y=p.y+(indoors||road(p)?.01:.067);
     const pose=p.car?'sit':s.gun===0||s.gun===6?(this.fireDelay?'punch':'walk'):p.aim||this.fireDelay?'aim':'walk';
     p.model.userData.weapon=weapons[s.gun].id;p.model.userData.crouching=p.hide;
     if(!p.car)animateActor(p.model,dt,p.speed,pose);
     if(indoors)return;
-    this.footShadow.visible=!p.car;this.footShadow.position.set(p.x,.082,p.z);
+    this.footShadow.visible=!p.car;this.footShadow.position.set(p.x,p.model.position.y-p.y+.019,p.z);
     for(const c of this.cars){
       c.model.visible=c.active&&dist(c,p)<[85,119,165][quality];
       if(!c.model.visible)continue;
-      place(c.model,c);c.model.rotation.order='YXZ';c.model.rotation.z=c.roll||0;
+      place(c.model,c);c.model.position.y=road(c)?.012:.067;c.model.rotation.order='YXZ';c.model.rotation.z=c.roll||0;
       if(c.task!=='parked')updateCar(c.model,dt,c.speed,c.steer,c.brake,c.task==='patrol');
     }
     const show=(w,visible)=>{

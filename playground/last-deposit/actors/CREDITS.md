@@ -9,3 +9,5 @@ The base meshes and embedded textures come from Mint's [CC0 1.0](https://creativ
 - Pedestrians — [Elderly Asian Man](https://mint.gg/free-3d-models/elderly-asian-man) and [Korean Man in Casual Clothes](https://mint.gg/free-3d-models/korean-man-in-casual-clothes)
 
 The meshes were rescaled, separated at the limbs, rigged, weighted, and optimized for Last Deposit. The motion, clothing shaders, insignia, and handheld props were made for the game.
+
+The shared cloth and denim material in `twill.webp` is an original texture sheet generated with OpenAI ImageGen. Each character includes 112-ray per-vertex ambient occlusion computed from its rest pose. The offline baker and instructions are in [Interior lighting](../interiors/README.md).

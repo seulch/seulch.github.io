@@ -77,7 +77,7 @@ export class Hud{
     $('reticle').hidden=!!p.car||g.indoor||!p.aim&&!life.triggered;
     $('reticle').classList.toggle('hit',life.hitMarker>0);
     $('damage').style.opacity=Math.min(1,life.damageFlash*2.5);
-    set('fps',g.ui.prefs.stats&&g.frameInfo?g.frameInfo.fps+' FPS · P95 '+g.frameInfo.p95+' ms · '+Math.round(g.scale*100)+'%':'');
+    set('fps',g.ui.prefs.stats&&g.frameInfo?g.frameInfo.fps+' FPS · P95 '+g.frameInfo.p95+' ms · '+g.renderer.domElement.width+' × '+g.renderer.domElement.height:'');
     this.target=g.indoor?(step?.at===g.indoor&&step.inside&&!job?g.rooms.goal:g.rooms.door):g.target();
     this.navigation();
   }

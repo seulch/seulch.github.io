@@ -6,7 +6,7 @@ Joon is midway through his night shift when his mother calls. The moving truck h
 
 ## Playing
 
-Use a keyboard and mouse with a WebGL 2 browser. Click the expand icon on the title screen for fullscreen. Settings include three graphics levels, adaptive resolution, a frame counter, audio and mouse sensitivity. Performance depends on the device, resolution and browser.
+Use a keyboard and mouse with a WebGL 2 browser. Click the expand icon on the title screen for fullscreen. Settings include four graphics levels, adaptive resolution, a frame counter, audio and mouse sensitivity. Performance depends on the device, resolution and browser.
 
 | Input | Action |
 | --- | --- |
@@ -17,6 +17,8 @@ Use a keyboard and mouse with a WebGL 2 browser. Click the expand icon on the ti
 | B | Shop, upgrade or use local services at a venue |
 | Shift / Space | Sprint / jump on foot, handbrake while driving |
 | C or right drag | Look around with the mouse |
+| V | Switch between third person and an eye-level view on foot or a hood camera in the car |
+| G | Hide or restore the HUD, world markers and route arrows |
 | Arrow keys | Look around with the keyboard |
 | X | Crouch and hide |
 | Left click or J / R / 1–7 | Attack / reload / choose equipment |
@@ -26,6 +28,14 @@ Use a keyboard and mouse with a WebGL 2 browser. Click the expand icon on the ti
 The orange line follows your objective. Select a destination in the map to set a mint waypoint. Clear it to return to the story route. The numbered stops include 13 accessible interiors. Free roam unlocks the whole district immediately. Night fares, deliveries, the seven-gate Teheran loop, eight collectible photos and property income fund your garage.
 
 Progress uses one local browser save. Starting a new story or free roam replaces the current checkpoint after confirmation. Use **Settings → Export checkpoint** to download a JSON copy and **Import checkpoint** to load it on another device. A saved game resumes outside if you were in a building. A job in progress restarts from the job board. Completed jobs, unlocks, photos, records, owned properties and story choices persist.
+
+## Graphics
+
+Balanced is the default. High increases the visibility range, mirror resolution and rain density. Performance reduces those costs and disables multisampling, the local shadow map, light scattering and screen-space ambient occlusion. These three modes can reduce render resolution if frame times rise. Native uses High effects at the display pixel ratio, with a budget of 8.3 million pixels and adaptive resolution disabled. The frame counter shows the actual render dimensions. Start with Balanced on laptops.
+
+The district combines a [baked street lighting map](MAP.md) with a moving shadow camera. Near the player, a six-sided capture of the street supplies reflections for the paint, glass and windows. A separate mirrored camera provides wet-road reflections. The postprocessor combines the linear image, depth-based contact shading, glow and light scattering before mapping highlights to the display. HDR buffers use half floats where supported. The game falls back to eight-bit color on other devices.
+
+[Room lighting and character shading](interiors/README.md) use a separate offline bake. The game ships the resulting images and meshes. No lighting tools run in the browser.
 
 ## Development
 
@@ -41,5 +51,5 @@ The story, vehicles, businesses and characters are fictional. The street network
 - [Three.js r180](https://threejs.org/) and the local loaders, utilities and environment module use the [MIT license](vendor/LICENSE-three.txt).
 - Six optimized, rigged characters use [Mint base meshes](actors/CREDITS.md) released under CC0. The [vehicle models and liveries](vehicles/CREDITS.md) were built for the game.
 - Road and paving textures use Poly Haven’s [Asphalt 02](https://polyhaven.com/a/asphalt_02) and [Concrete Pavement](https://polyhaven.com/a/concrete_pavement) under [CC0](https://polyhaven.com/license). They are converted to WebP.
-- The cover, dialogue portraits, skyline, trees and [storefront artwork](art/facade-credits.md) were generated for this game with OpenAI image tools. The score and ambience were made with OpenAI Sound. The engine, impact, siren and interaction effects use Web Audio synthesis.
+- The cover, dialogue portraits, skyline, trees, [storefront artwork](art/facade-credits.md), [street materials](art/facade-materials.md) and [room textures](interiors/README.md) were generated for this game with OpenAI image tools. The score and ambience were made with OpenAI Sound. The engine, impact, siren and interaction effects use Web Audio synthesis.
 - [Anton](art/anton-LICENSE.txt) and [DM Sans](../../fonts/dm-sans-LICENSE.txt) use the SIL Open Font License.

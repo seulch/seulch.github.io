@@ -8,15 +8,19 @@ const TAU = 2 * PI;
 const { lerp, clamp, smoothstep } = THREE.MathUtils;
 const models = ['joon', 'mina', 'tae', 'patrol', 'elder', 'student'];
 const assets = new Map(), wardrobes = new Map(), rigs = new WeakMap();
-let preload, patches;
+let preload, patches, twill;
 
 // All variants share geometry, textures, and shader programs. Only the joint transforms
 // and animation clocks are per-instance. All imports are relative to this module.
 export async function loadActors() {
   if (!preload) {
     const loader = new GLTFLoader();
-    preload = Promise.all(models.map(async name => {
-      const src = new URL('./actors/' + name + '.glb', import.meta.url).href;
+    const fabricMap = new THREE.TextureLoader().loadAsync(new URL('./actors/twill.webp',import.meta.url).href).then(map=>{
+      twill=map;
+      twill.anisotropy=4;
+    });
+    preload = Promise.all([fabricMap,...models.map(async name => {
+      const src = new URL('./actors/' + name + '.glb?v=2', import.meta.url).href;
       const { scene } = await loader.loadAsync(src);
       const body = scene.getObjectByName('Character');
       body.material.map.anisotropy = 4;
@@ -24,45 +28,23 @@ export async function loadActors() {
       body.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, .80, 0), 1.32);
       body.castShadow = body.receiveShadow = true;
       assets.set(name, scene);
-    })).catch(e => { preload = null; throw e; });
+    })]).catch(e => { preload = null; throw e; });
   }
   await preload;
 }
 
-// The original jacket insignia and lettering use the rest-pose coordinates for UVs,
-// so they flex with the fabric and never float in front of the character.
+// Uniform lettering is printed on the cloth in the rest pose.
 function patchAtlas() {
   if (patches) return patches;
   const c = document.createElement('canvas');
-  c.width = 512; c.height = 1024;
+  c.width = 512; c.height = 256;
   const ctx = c.getContext('2d');
-  const amber = '#ff872c', cream = '#ffe7b5';
   ctx.textAlign = 'center';
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = amber;
-  ctx.fillStyle = amber;
-  ctx.lineWidth = 8;
-  ctx.beginPath(); ctx.arc(256,217,183,0,TAU); ctx.stroke();
-  ctx.beginPath(); ctx.arc(256,217,161,0,TAU); ctx.fill();
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.beginPath();
-  ctx.moveTo(74,239); ctx.lineTo(185,139); ctx.lineTo(216,167);
-  ctx.lineTo(265,111); ctx.lineTo(397,241); ctx.lineTo(423,244);
-  ctx.lineTo(423,302); ctx.lineTo(82,302); ctx.closePath(); ctx.fill();
-  for (let y = 269; y < 388; y += 28) ctx.fillRect(67,y,380,11);
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = cream;
-  ctx.beginPath(); ctx.moveTo(186,225); ctx.lineTo(265,132); ctx.lineTo(317,186);
-  ctx.lineTo(275,163); ctx.lineTo(264,178); ctx.lineTo(252,167); ctx.fill();
-  ctx.strokeStyle = amber; ctx.lineWidth = 11;
-  ctx.beginPath(); ctx.moveTo(95,251); ctx.lineTo(410,251); ctx.stroke();
-  ctx.font = 'bold 46px sans-serif';
-  ctx.fillText('한  강',256,462);
-  ctx.fillStyle = '#07172d'; ctx.fillRect(12,664,488,213);
-  ctx.strokeStyle = '#bfd7f0'; ctx.lineWidth = 6; ctx.strokeRect(19,671,474,199);
-  ctx.fillStyle = '#ebf9ff'; ctx.font = '900 87px sans-serif';
-  ctx.fillText('경  찰',256,764);
-  ctx.font = 'bold 84px sans-serif'; ctx.fillText('POLICE',256,851);
+  ctx.fillStyle = '#101f37'; ctx.fillRect(10,16,492,223);
+  ctx.strokeStyle = '#7899ad'; ctx.lineWidth = 5; ctx.strokeRect(19,25,474,204);
+  ctx.fillStyle = '#e0e5df'; ctx.font = '900 87px sans-serif';
+  ctx.fillText('경  찰',256,111);
+  ctx.font = 'bold 84px sans-serif'; ctx.fillText('POLICE',256,201);
   patches = new THREE.CanvasTexture(c);
   patches.colorSpace = THREE.SRGBColorSpace;
   patches.anisotropy = 4;
@@ -71,13 +53,13 @@ function patchAtlas() {
 
 // Garment tones are in sRGB. We retain the source weave, folds, shadows, and skin.
 const jackets = [
-  [0x283140,0x384c65], [0x9c3024,0x242737], [0x15686f,0x252e38],
+  [0x302f2e,0x344863], [0x9c3024,0x242737], [0x15686f,0x252e38],
   [0xd4d1c9,0x2e4661], [0x1b2130,0x1b1f27], [0xad6923,0x2b3443]
 ];
 const street = [
-  [0xcaa05e,0x373945], [0x85aaca,0x353846], [0xa46471,0x254663],
+  [0x927750,0x34373d], [0x667b86,0x2e3238], [0x754449,0x2d4355],
   [0x3d615c,0x545965], [0x8892a8,0x343849], [0x6c5343,0x34333a],
-  [0xc9c1bd,0x345072], [0x425372,0x4b4241]
+  [0xa19786,0x395068], [0x425372,0x4b4241]
 ];
 
 function clothing(model, role, index) {
@@ -96,29 +78,35 @@ function clothing(model, role, index) {
     joon:[.72,.016,.859,.868], mina:[.48,.258,.801,.811], tae:[.026,.30,.856,.855],
     patrol:[.027,.021,1.21,1.10], elder:[.28,.087,.884,.86], student:[.69,.02,.85,.797]
   }[model];
-  material.roughness = role === 'player' ? .65 : .84;
+  material.roughness = .78;
+  material.metalness = 0;
+  material.envMapIntensity = .61;
   material.customProgramCacheKey = () => 'last-deposit-clothing';
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, {
       jacket: {value:new THREE.Color(pair[0])}, denim: {value:new THREE.Color(pair[1])},
       fabric: {value:new THREE.Vector4(...garment)}, insignia:{value:patch},
-      patchMap:{value:patchAtlas()}
+      patchMap:{value:patchAtlas()}, twillMap:{value:twill}
     });
     shader.vertexShader = `
       varying vec3 restPoint;
       attribute vec2 _cloth;
+      attribute float _cavity;
+      varying float cavity;
       varying vec2 clothZone;
     ` + shader.vertexShader.replace('#include <begin_vertex>',`
       #include <begin_vertex>
       restPoint = position;
       clothZone = _cloth;
+      cavity = _cavity;
     `);
     shader.fragmentShader = `
       varying vec3 restPoint;
       varying vec2 clothZone;
       uniform vec3 jacket, denim;
       uniform vec4 fabric;
-      uniform sampler2D patchMap;
+      uniform sampler2D patchMap, twillMap;
+      varying float cavity;
       uniform float insignia;
     ` + shader.fragmentShader.replace('#include <map_fragment>',`
       #include <map_fragment>
@@ -138,6 +126,8 @@ function clothing(model, role, index) {
           * smoothstep(.42,.79,lightness);
       }
       float skin = smoothstep(.019,.082,base.r-base.b) * smoothstep(.05,.17,base.r);
+      float faceSkin = skin * max(smoothstep(1.435,1.535,y),sleeve*(1.-smoothstep(fabric.z-.025,fabric.z+.01,y)));
+      float hair = smoothstep(1.48,1.59,y)*(1.-smoothstep(.016,.086,lightness));
       if (sleeve>.5 && y<fabric.z+.04) jacketArea *= 1.-skin;
       if (y>1.408) {
         float neck = 1.-smoothstep(.055,.086,abs(p.x));
@@ -173,16 +163,16 @@ function clothing(model, role, index) {
         float upper = (1.-smoothstep(.022,.027,band));
         float knit = .67+.055*cos((p.x+p.z)*560.);
         diffuseColor.rgb = mix(diffuseColor.rgb,top*knit,upper*jacketArea);
-        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.81,.223,.03),line*jacketArea*.76);
+        diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.125,.098,.074),line*jacketArea*.41);
         float shoulder = abs(y-1.415+.125*ax);
         float piping = 1.-smoothstep(.001,.0038,shoulder);
         float rib = 1.-smoothstep(.002,.004,abs(shoulder-.006));
-        diffuseColor.rgb *= 1. + jacketArea*(.66*piping-.32*rib)*(1.-shirt);
+        diffuseColor.rgb *= 1. + jacketArea*(.19*piping-.32*rib)*(1.-shirt);
         if (sleeve>.5 && ax>.218) {
           float sleeveBadge = (1.-smoothstep(.032,.037,abs(y-1.278))) * (1.-smoothstep(.034,.041,abs(p.z+.063)));
           diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.028,.033,.042),sleeveBadge);
           float bar = 1.-smoothstep(.002,.005,abs(abs(y-1.277)-.009));
-          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.76,.23,.04),sleeveBadge*bar);
+          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.26,.106,.037),sleeveBadge*bar*.62);
         }
         if (p.z<-.031 && y<.865 && y>.70 && sleeve<.5) {
           vec2 pocket = vec2((ax-.096)*.95,y-.80+.095*(ax-.10));
@@ -196,24 +186,68 @@ function clothing(model, role, index) {
           float edge = 1.-smoothstep(.001,.004,abs(y-.034));
           float stripe = 1.-smoothstep(.006,.011,abs(p.z-.032+1.04*(y-.061)));
           diffuseColor.rgb *= mix(vec3(.69,.72,.79),vec3(.36,.41,.5),sole);
-          diffuseColor.rgb = mix(diffuseColor.rgb,jacket,sole*max(heel,stripe)*.91);
-          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.665,.206,.028),edge*.87);
+          diffuseColor.rgb = mix(diffuseColor.rgb,jacket,sole*max(heel,stripe)*.78);
+          diffuseColor.rgb = mix(diffuseColor.rgb,vec3(.22,.175,.132),edge*.45);
         }
       }
-      vec3 ink = vec3(0.);
-      if (insignia>.5 && p.z<-.04 && sleeve<.5) {
-        vec2 tuv = vec2(.5-p.x/.30, .5+(y-1.253)/.30);
-        if (insignia>1.5) tuv = vec2(.5-p.x/.278, .5+(y-1.30)/.278);
-        if(min(tuv.x,tuv.y)>=0. && max(tuv.x,tuv.y)<=1.) {
-          tuv.y = (tuv.y + step(insignia,1.5))*.5;
-          vec4 inkSample = texture2D(patchMap,tuv);
-          ink = inkSample.rgb*inkSample.a;
-          diffuseColor.rgb = mix(diffuseColor.rgb, inkSample.rgb*(.65+.35*textile),inkSample.a);
+      // The garment atlas contains separate front, back, sleeve and leg panels.
+      // Rest coordinates follow the rig. Preserve the original face and shirt maps.
+      float cloth = clamp((jacketArea*(1.-shirt)+trousers)*(1.-faceSkin),0.,1.);
+      float front = step(-.025,p.z);
+      float ux = .5 + p.x * (front-.5) * 4.55;
+      vec2 panel = vec2(ux,(y-.882)/.592);
+      vec2 cell = vec2(front,1.);
+      float normalizedGrey = .292;
+      if (sleeve>.5) {
+        cell = vec2(0.,0.);
+        panel = vec2(.47+(p.z+.034)*3.9,(y-fabric.z)/.563);
+        normalizedGrey=.372;
+      } else if (y<rim) {
+        cell = vec2(1.,0.);
+        panel = vec2(.47+(abs(p.x)-.093)*3.91,(y-.107)/.763);
+        normalizedGrey=.398;
+      }
+      vec2 fabricUV=(cell+.016+.968*clamp(panel,0.,1.))*.5;
+      float relief=texture2D(twillMap,fabricUV).r;
+      float detail=clamp(relief/normalizedGrey,.26,1.76);
+      float strength=insignia>.5&&insignia<1.5?.93:.67;
+      diffuseColor.rgb*=mix(1.,detail*detail*.62+detail*.38,cloth*strength);
+      diffuseColor.rgb=mix(diffuseColor.rgb,base*vec3(.94,.78,.70),faceSkin*.42);
+      float skinValue=dot(diffuseColor.rgb,vec3(.299,.587,.114));
+      diffuseColor.rgb*=1.+faceSkin*.19*(skinValue-.42);
+      // A dark root and cooler sheen distinguish hair from adjacent skin.
+      float strand=p.x*1310.+sin(p.y*21.+p.z*12.)*14.+p.z*317.;
+      float strands=sin(strand)*sin(strand*.53)*(1.-smoothstep(1.,4.,fwidth(strand)));
+      diffuseColor.rgb*=mix(vec3(1.),vec3(.64,.65,.68)*(1.+strands*.18),hair);
+      if(insignia>1.5&&p.z<-.04&&sleeve<.5) {
+        vec2 uvp=vec2(.5-p.x/.254,.5+(y-1.30)/.122);
+        if(min(uvp.x,uvp.y)>0.&&max(uvp.x,uvp.y)<1.) {
+          vec4 printInk=texture2D(patchMap,uvp);
+          diffuseColor.rgb=mix(diffuseColor.rgb,printInk.rgb*(.58+.31*textile),printInk.a);
         }
       }
-    `).replace('#include <emissivemap_fragment>',`
-      #include <emissivemap_fragment>
-      totalEmissiveRadiance += ink*.22;
+      float occlusion=clamp(cavity,.0,1.);
+      float heightAO=smoothstep(.015,.45,y);
+      float fibreHeight=relief*cloth + lightness*faceSkin*.07;
+    `).replace('#include <roughnessmap_fragment>',`
+      #include <roughnessmap_fragment>
+      roughnessFactor=mix(.79, .66+.18*(.5-relief),cloth);
+      roughnessFactor=mix(roughnessFactor,.52,faceSkin);
+      roughnessFactor=mix(roughnessFactor,.74+.055*strands,hair);
+    `).replace('#include <normal_fragment_maps>',`
+      #include <normal_fragment_maps>
+      // Derivatives in view space give folds a changing response to passing lights.
+      vec3 pu=dFdx(-vViewPosition),pv=dFdy(-vViewPosition);
+      vec3 ru=cross(pv,normal),rv=cross(normal,pu);
+      float determinantUV=dot(pu,ru);
+      vec3 grad=sign(determinantUV)*(dFdx(fibreHeight)*ru+dFdy(fibreHeight)*rv);
+      normal=normalize(max(1.e-10,abs(determinantUV))*normal-grad*.0035);
+    `).replace('#include <opaque_fragment>',`
+      // Soft red transport on the skin, cavity shading in garment and hair folds.
+      outgoingLight*=1.-.23*hair;
+      vec3 skinBounce=diffuseColor.rgb*vec3(.029,.012,.008)*faceSkin*(1.-abs(dot(normal,normalize(vViewPosition))));
+      outgoingLight=(outgoingLight+skinBounce)*mix(.28,1.02,pow(occlusion,1.34))*mix(.53,1.,heightAO);
+      #include <opaque_fragment>
     `);
   };
   wardrobes.set(key,material);

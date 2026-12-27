@@ -8,6 +8,14 @@ The playable rectangle is 4.86 × 3.33 km. Its 7,085 road segments total 358.5 k
 
 The bake fits oriented rectangles to building footprints and reduces their size where needed for road clearance. Heights come from mapping tags or seeded estimates. Open spaces are reserved for interactive landmarks. The 11,074 fitted structures use procedural exterior details. Story businesses and interior layouts are invented. The full city overview uses the municipal boundary, waterways, vegetation and major roads. Only the highlighted district is playable.
 
+## Street lighting
+
+The [lighting texture](art/irradiance.webp) is derived from the same OpenStreetMap data © OpenStreetMap contributors. The adapted source databases and their license are linked above. The image samples the district at 1.5-metre intervals, with the northwest corner at local coordinates (−2260, −1760). Its RGB channels store square-root compressed irradiance. Alpha stores visibility of the sky.
+
+The [light placement script](tools/street-probes.mjs) uses the game’s lamps and shopfronts. The [offline baker](tools/irradiance.cpp) checks line of sight against a height map, estimates sky visibility along 20 directions and computes two diffuse bounces. This is an approximation for street level. Upper floors receive a decreasing share of the spill light.
+
+Run `sh tools/bake-light.sh` after changing the network, building geometry or light placement. It needs a C++17 compiler, Node 22.12 or newer and `cwebp` on the command path. The intermediate files are temporary.
+
 ## Regenerating
 
 The game already contains all three files. To refresh them, run the following commands in the game folder with Python 3.13. The downloaded source changes over time. Compare the resulting network, entrances and overview visually before publishing a new extract.
@@ -17,6 +25,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r tools/requirements.txt
 curl --fail --location https://download.bbbike.org/osm/bbbike/Seoul/Seoul.osm.pbf -o Seoul.osm.pbf
 .venv/bin/python tools/prepare_map.py Seoul.osm.pbf
+sh tools/bake-light.sh
 npm test
 ```
 

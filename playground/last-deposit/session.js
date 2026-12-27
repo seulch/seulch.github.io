@@ -1,5 +1,5 @@
 import {chapters} from './story.js';
-import {places,offset,inside,limits,clamp} from './map.js';
+import {places,offset,inside,limits,clamp,stationStairs} from './map.js';
 export const storageKey='last-deposit.save.v1';
 export const money=n=>'₩'+Math.round(n).toLocaleString('en-US');
 export const types=['hero','sedan','taxi','tuner','van','police'];
@@ -31,6 +31,16 @@ function validPosition(p){
 // Only whitelist save fields. A malformed import never replaces a working checkpoint.
 export function validate(s){
   const f=fresh();
+  // Older versions had walkable pavement where the new stairs descend.
+  // Only relocate checkpoints in that specific newly occupied space.
+  if(s?.version===1){
+    for(const key of ['checkpoint','car','required']){
+      const p=s[key];
+      if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.z)||inside(p.x,p.z,.24)!==stationStairs)continue;
+      const {x,z}=key==='checkpoint'&&!s.driving?places.station:places.station.parking;
+      s={...s,[key]:{...p,x,z}};
+    }
+  }
   const list=(a,fn)=>Array.isArray(a)&&a.length<100&&a.every(fn)&&new Set(a).size===a.length;
   const car=c=>validPosition(c)&&types.includes(c.type)&&num(c.hp,0,200);
   if(!s||s.version!==1||!['free','started','driving'].every(k=>typeof s[k]==='boolean')||

@@ -141,14 +141,16 @@ for(const [id,[name,kr,inside]] of Object.entries(addresses)){
   const dir=edge.oneway||cos(q.yaw)*(x-q.x)-sin(q.yaw)*(z-q.z)<0?q.yaw:q.yaw+PI;
   site.parking={...offset(q,dir,0,-max(.92,q.width/2-1.6)),yaw:dir};
 }
-// Occupied part of the COEX lobby, behind the interactive plaza.
+// Entrance geometry, collision and legacy save recovery share this footprint.
+export let stationStairs;
 {
   for(const [site,back,w,l,h,side=0] of [
-    [places.coex,14.7,23.4,9.6,14],[places.loading,79,166,118,24],
+    [places.station,.15,6.5,2.67,2.8,-8],[places.coex,14.7,23.4,9.6,14],[places.loading,79,166,118,24],
     [places.river,-32,9,36,3,-39],[places.river,207,9,36,3,-39]
   ]){
     const {yaw}=site,{x,z}=offset(site,yaw,-back,side);
     const building={x,z,w,l,h,yaw,c:cos(yaw),sn:sin(yaw),special:true};
+    if(site===places.station)stationStairs=building;
     const reach=Math.hypot(w,l)*.5+5;
     solids.push(building);index(spatial,building,x-reach,z-reach,x+reach,z+reach);
   }

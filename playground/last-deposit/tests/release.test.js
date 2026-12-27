@@ -81,3 +81,19 @@ test('save and import preserve progress and reject invalid positions and missing
   await assert.rejects(restore(new Blob(['x'.repeat(64001)])));
   assert.deepEqual(readSave(),s);delete globalThis.localStorage;
 });
+
+test('a legacy checkpoint over the new station stairs recovers to safe pavement',()=>{
+  const st=places.station,hole=offset(st,st.yaw,-.15,-8);
+  assert.ok(inside(hole.x,hole.z,.24));
+  const s=fresh(true);
+  Object.assign(s.checkpoint,hole);s.cash=135000;
+  const loaded=validate(s);
+  assert.equal(dist(loaded.checkpoint,st),0);
+  assert.equal(loaded.cash,s.cash);
+  assert.equal(dist(s.checkpoint,hole),0);
+  s.driving=true;Object.assign(s.car,hole);
+  const driving=validate(s);
+  assert.equal(dist(driving.checkpoint,st.parking),0);
+  assert.equal(dist(driving.car,st.parking),0);
+  assert.throws(()=>validate({...s,checkpoint:{...hole,yaw:null}}));
+});

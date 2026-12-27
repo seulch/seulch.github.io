@@ -1,8 +1,14 @@
+import {dressRoad,streetlamp,treeWell,utilityLines} from './roadside.js';
+import {makeFoliage} from './foliage.js';
+import {makeRain} from './weather.js';
+import {makeLens} from './lens.js';
+import {makeSurfaces} from './surfaces.js';
+import {setVehicleEnvironment} from './vehicles.js';
 import * as T from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { places, roads, streetSamples, offset, solids, parks, contains, inside, road, dist, clamp, rng } from './map.js';
+import { places, roads, stationStairs, streetSamples, offset, solids, parks, contains, inside, road, dist, clamp, rng } from './map.js';
 import { makeAtlas,facade } from './facades.js';
-const rand=rng(77211), white=[3,1028,5,5];
+const white=[3,1028,5,5];
 const load=async name=>{const img=new Image();img.src='./art/'+name+'.webp';await img.decode();return img;};
 // Surfaces in a block share a single draw. Texture coordinates use design pixels.
 class Batch {
@@ -41,6 +47,7 @@ function roadPaint(b,r){
   const gap=n=>n.links.length>=3?Math.max(...n.links.filter(k=>k!==r).map(k=>k.width/2))+.5:0;
   const begin=gap(a),finish=gap(end),L=len-begin-finish;
   if(L<1)return;
+  dressRoad(b,r,begin,finish);
   const mark=(x,z,w,l,color)=>b.flat(x,z,.026,w,l,color);
   if(w>7.5&&!oneway)for(const side of [-1,1])mark(side*.122,begin+L/2,.106,L,'#cd9e3a');
   if(w>=6.8||r.kind==='primary')for(const sign of [-1,1])
@@ -68,7 +75,10 @@ function roadPaint(b,r){
 function plant(batch,point,h,id){
   const rect=[id?1062:5,3,973,2040];
   batch.origin(point,h*.7);
-  for(const a of [0,Math.PI/2])batch.face(0,0,-.02,h*.756,h,Math.cos(a),Math.sin(a),'#608484',rect);
+  for(const a of [0,Math.PI/3,Math.PI*2/3]){
+    const width=h*(.725+.044*Math.sin(h*3+a)),height=h*(1.+.034*Math.cos(h+a*2));
+    batch.face(0,0,-.02,width,height,Math.cos(a),Math.sin(a),'#b4babe',rect);
+  }
 }
 function makeSector(q,mat,leaves){
   const batch=new Batch(),trees=new Batch();
@@ -78,13 +88,10 @@ function makeSector(q,mat,leaves){
     batch.origin(p,p.yaw);
     for(const side of p.oneway?[-1]:[-1,1]){
       const x=side*(p.width/2+.5);
-      batch.box(x,0,0,.19,.74,.19,'#465b6c');
-      batch.box(x,.74,0,.121,6.38,.121,'#506572');
-      batch.box(x-side*1.22,7,0,2.55,.13,.15,'#47616e');
-      batch.box(x-side*2.4,6.9,0,1.2,.13,.42,p.width>=10?'#c8efff':'#ffd39f');
+      streetlamp(batch,p,side,random);
       if(random()<(p.width<7?.19:.7)){
         const t=offset(p,p.yaw,4.2,x);
-        if(!inside(t.x,t.z,.8)&&!road(t)&&dist(t,places.loading)>6&&dist(t,places.station)>7)plant(trees,t,5.7+random()*3.4,random()>.47);
+        if(!inside(t.x,t.z,.8)&&!road(t)&&dist(t,places.loading)>6&&dist(t,places.station)>7){treeWell(batch,p,x);plant(trees,t,5.7+random()*3.4,random()>.47);}
       }
     }
   }
@@ -95,7 +102,9 @@ function makeSector(q,mat,leaves){
   }
   for(const p of q.trees)plant(trees,p,6.4+random()*6,random()>.6);
   const result=[];
-  if(batch.idx.length)result.push(batch.mesh(mat));
+  if(batch.idx.length){
+    const block=batch.mesh(mat);block.layers.enable(2);result.push(block);
+  }
   if(trees.idx.length)result.push(trees.mesh(leaves));
   return result;
 }
@@ -145,8 +154,8 @@ function citySectors(world,mat,leaves){
   };
 }
 // These pre-triangulated OSM polygons leave road crossings and bridge decks clear.
-function land(world,surfaces,texture){
-  for(const [k,y,col] of [['parks',.018,'#32513e'],['water',.021,'#163947'],['sidewalks',.06,'#788896']]){
+function land(world,surfaces,deck){
+  for(const [k,y] of [['parks',.018],['water',.021],['sidewalks',.06]]){
     const v=[],uv=[],index=[];
     for(const [flat,tris] of surfaces[k]){
       const offset=v.length/3;
@@ -155,42 +164,13 @@ function land(world,surfaces,texture){
     }
     const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(index);
-    const mat=new T.MeshBasicMaterial({map:k==='water'?null:texture,color:col,side:T.DoubleSide});
+    const mat=deck(k==='water'?3:k==='parks'?2:1);
     world.add(new T.Mesh(g,mat));
   }
 }
-function ground(tex,normal,reflection){
-  const uniforms={road:{value:tex},grain:{value:normal},glass:{value:reflection.texture},weather:{value:1},fogColor:{value:new T.Color('#203d50')},
-    headlights:{value:new T.Vector4()},police:{value:new T.Vector4()},time:{value:0},sun:{value:1}};
-  return new T.ShaderMaterial({uniforms,vertexShader:`
-    varying vec3 pos;varying vec4 clip;
-    void main(){pos=(modelMatrix*vec4(position,1.)).xyz;clip=projectionMatrix*viewMatrix*vec4(pos,1.);gl_Position=clip;}`,
-    fragmentShader:`
-    uniform sampler2D road, grain, glass;uniform vec3 fogColor;
-    uniform float weather,time,sun;uniform vec4 headlights,police;
-    varying vec3 pos;varying vec4 clip;
-    void main(){
-      vec2 p=pos.xz;vec2 uv=p/7.;vec3 view=cameraPosition-pos;float d=length(view);
-      vec2 ripple=texture2D(grain,uv*.64).rg-.5;
-      vec2 screen=clip.xy/clip.w*.5+.5;screen.y=1.-screen.y;
-      float pool=texture2D(road,p/35.).r;
-      vec3 mirror=texture2D(glass,clamp(screen+ripple*vec2(.04,.16),.002,.998)).rgb;
-      vec3 asph=texture2D(road,uv).rgb;
-      vec2 v=p-headlights.xy;
-      float run=dot(v,headlights.zw);
-      float side=abs(v.x*headlights.w-v.y*headlights.z);
-      float beam=smoothstep(.5,3.,run)*(1.-smoothstep(3.,26.,run))*(1.-smoothstep(1.,2.+run*.26,side));
-      vec3 color=asph*(vec3(.33,.42,.54)*sun+vec3(1.3,1.7,1.95)*beam);
-      color+=mirror*(.14+.76*weather)*(.35+.7*smoothstep(.013,.14,pool))*(1.-abs(view.y)/d);
-      vec2 dv=p-police.xy;color+=vec3(police.z,.01,police.w)*.22*exp(-.04*dot(dv,dv));
-      gl_FragColor=vec4(mix(color,fogColor,1.-exp(-.000024*d*d)),1.);
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    }`});
-}
 export async function createCity(renderer,scene){
-  const [walls,shops,paving,asphalt,normal,tree,skyline,surfaces]=await Promise.all([
-    ...['windows','shops','concrete_pavement_diff','asphalt_02_diff','asphalt_02_nor_gl','trees','sky'].map(load),
+  const [walls,shops,paving,asphalt,normal,tree,skyline,field,surfaces]=await Promise.all([
+    ...['windows','shops','concrete_pavement_diff','asphalt_02_diff','asphalt_02_nor_gl','trees','sky','irradiance'].map(load),
     fetch(new URL('./terrain.json',import.meta.url)).then(r=>r.json())]);
   const atlas=makeAtlas(walls,shops,paving);
   const pmrem=new T.PMREMGenerator(renderer),room=new RoomEnvironment();
@@ -202,71 +182,156 @@ export async function createCity(renderer,scene){
   const streetLight=new T.PointLight(0xffbf85,44,14);scene.add(streetLight);
   const fog=new T.FogExp2(0x203d50,.0049);
   scene.fog=fog;scene.background=fog.color;
-  const mat=new T.MeshBasicMaterial({map:atlas,vertexColors:true,side:T.DoubleSide});
-  const reflection=new T.WebGLRenderTarget(512,260),refCam=new T.PerspectiveCamera();
+  const lens=makeLens(renderer);
+  const hdr=renderer.extensions.has('EXT_color_buffer_float');
+  const type=hdr?T.HalfFloatType:T.UnsignedByteType;
+  const reflection=new T.WebGLRenderTarget(768,432,{type}),refCam=new T.PerspectiveCamera();
+  const shadowTarget=new T.WebGLRenderTarget(1024,1024);
+  shadowTarget.depthTexture=new T.DepthTexture(1024,1024,T.UnsignedIntType);
+  const lightCam=new T.OrthographicCamera(-16,16,16,-16,.2,62);
+  lightCam.layers.set(2);
+  const depthMat=new T.MeshDepthMaterial({side:T.DoubleSide});
+  const environment=new T.WebGLCubeRenderTarget(128,{type,generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter});
+  const probe=new T.CubeCamera(.25,330,environment);
   const toTex=(img,srgb)=>{const t=new T.Texture(img);t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=4;if(srgb)t.colorSpace=T.SRGBColorSpace;t.needsUpdate=true;return t;};
-  const leaves=new T.MeshBasicMaterial({map:toTex(tree,true),alphaTest:.42,side:T.DoubleSide,vertexColors:true});
-  const update=citySectors(world,mat,leaves);
-  land(world,surfaces,toTex(paving,true));
-  const groundMat=ground(toTex(asphalt,true),toTex(normal,false),reflection);
-  const street=new T.Mesh(new T.PlaneGeometry(6800,5400),groundMat);street.rotation.x=-Math.PI/2;world.add(street);
-  const u=groundMat.uniforms;
+  const lighting=toTex(field,false);lighting.wrapS=lighting.wrapT=T.ClampToEdgeWrapping;
+  const entry=stationStairs;
+  const {facade:mat,ground:deck,uniforms:u}=makeSurfaces({
+    atlas,stairwell:new T.Vector4(entry.x,entry.z,Math.cos(entry.yaw),-Math.sin(entry.yaw)),lightField:lighting,asphalt:toTex(asphalt,true),normalField:toTex(normal,false),paving:toTex(paving,true)
+  },reflection,shadowTarget.depthTexture);
+  const leaves=makeFoliage(toTex(tree,true),u);
+  const update=citySectors(world,mat,leaves),showWires=utilityLines(world,streetSamples);
+  const landGroup=new T.Group();world.add(landGroup);
+  land(landGroup,surfaces,deck);
+  const street=new T.Mesh(new T.PlaneGeometry(6800,5400),deck(0));street.rotation.x=-Math.PI/2;world.add(street);
+  const shopLight=new T.PointLight(0x89ceff,28,11);scene.add(shopLight);
+  const nightLamp=new T.Color(0xffb561),whiteLamp=new T.Color(0xb1e4ff);
+  let lastX=Infinity,lastZ=Infinity,nearest,second;
+  const lampPositions=[];
+  for(const p of streetSamples)for(const side of p.oneway?[-1]:[-1,1])
+    lampPositions.push({...offset(p,p.yaw,0,side*(p.width/2-1.9)),wide:p.width>=10});
+  // The nearest lights also scatter in the air between the eye and visible surfaces.
+  const airLights=Array.from({length:6},()=>new T.Vector4(0,-999,0,0));
+  const neighbors=[];
+  function lightPlayer(player,daylight){
+    if(Math.abs(lastX-player.x)+Math.abs(lastZ-player.z)>1.65){
+      lastX=player.x;lastZ=player.z;neighbors.length=0;
+      for(const light of lampPositions){
+        const dx=light.x-lastX,dz=light.z-lastZ,dd=dx*dx+dz*dz;
+        if(dd<4900){light.dist=dd;neighbors.push(light);}
+      }
+      if(neighbors.length<2){
+        for(const light of lampPositions){
+          const d=(light.x-lastX)**2+(light.z-lastZ)**2;
+          if(d>=4900){light.dist=d;neighbors.push(light);}
+        }
+      }
+      neighbors.sort((a,b)=>a.dist-b.dist);
+      [nearest,second]=neighbors;
+      for(let i=0;i<airLights.length;i++){
+        const l=neighbors[i];
+        if(l)airLights[i].set(l.x,6.88,l.z,(l.wide?-1:1)*clamp((55-Math.sqrt(l.dist))/20,0,1));
+        else airLights[i].w=0;
+      }
+    }
+    streetLight.position.set(nearest.x,6.81,nearest.z);
+    streetLight.color.copy(nearest.wide?whiteLamp:nightLamp);
+    streetLight.distance=18;streetLight.intensity=106-daylight*58;
+    shopLight.position.set(second.x,6.8,second.z);
+    shopLight.color.copy(second.wide?whiteLamp:nightLamp);
+    shopLight.distance=16;shopLight.intensity=73-daylight*45;
+  }
+  function setInterior(inside){
+    world.visible=!inside;streetLight.visible=shopLight.visible=!inside;
+    if(inside){
+      scene.fog=null;ambient.intensity=.51;sun.intensity=.42;rim.intensity=.23;scene.environmentIntensity=.28;
+      setVehicleEnvironment(null,0);
+    }
+  }
   const skyMat=new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:{daylight:{value:0},photo:{value:toTex(skyline,true)},horizon:{value:fog.color},zenith:{value:new T.Color('#071629')}},
     vertexShader:'varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader:`varying vec3 dir;uniform vec3 horizon,zenith;uniform sampler2D photo;uniform float daylight;void main(){
       vec3 v=normalize(dir);float a=max(v.y,0.);
-      vec2 uv=vec2(atan(v.z,v.x)/6.283185+.5,.461+asin(a)/3.14159);
+      float azimuth=atan(v.z,v.x)/6.283185+.5;
+      vec2 uv=vec2(azimuth,.406+asin(a)/3.14159+.057*(1.-exp(-a*12.)));
       vec3 sky=texture2D(photo,uv).rgb;
+      vec3 city=texture2D(photo,vec2(azimuth*3.,.409+min(.32,a*.79))).rgb;
+      sky=mix(mix(horizon,city*vec3(.12,.24,.35),.57),sky*vec3(.58,.71,.88),smoothstep(.036,.14,a));
       vec3 mist=mix(horizon,zenith,smoothstep(.0,.58,a));
       float cloud=smoothstep(.025,.52,dot(sky,vec3(.25,.65,.1)));
       vec3 day=mix(mist,vec3(.81,.84,.87),cloud*.76);
-      gl_FragColor=vec4(mix(mix(mist,sky,smoothstep(.0,.11,a)*.93+.05),day,daylight),1.);
+      gl_FragColor=vec4(mix(mix(mist,sky,smoothstep(-.028,.098,a)*.91+.08),day,daylight),1.);
       #include <colorspace_fragment>
     }`});
-  const sky=new T.Mesh(new T.SphereGeometry(550,24,12),skyMat);world.add(sky);
-  const rainGeo=new T.BufferGeometry();const drops=new Float32Array(1200*6);
-  for(let i=0;i<drops.length;i+=6){const x=rand()*54-27,y=rand()*27,z=rand()*54-27;drops.set([x,y,z,x-.038,y+.55,z+.05],i);}
-  rainGeo.setAttribute('position',new T.BufferAttribute(drops,3));
-  const rain=new T.LineSegments(rainGeo,new T.LineBasicMaterial({color:0x86bdcd,opacity:.29,transparent:true,depthWrite:false}));
-  rain.frustumCulled=false;world.add(rain);
-  const puddle=new T.Color('#193449'),dawn=new T.Color('#c08772'),day=new T.Color('#89a1ae');
+  const sky=new T.Mesh(new T.SphereGeometry(300,36,18),skyMat);world.add(sky);
+  const rain=makeRain(lighting);world.add(rain);
+  const puddle=new T.Color('#172b39'),dawn=new T.Color('#c08772'),day=new T.Color('#89a1ae');
   const high=new T.Color('#366b99'),dark=new T.Color('#061427');
-  let ticks=0;
+  let ticks=0,lastProbe=-100,lastTier=-1;
+  const probeCenter=new T.Vector3(1e4,0,1e4);
   function render(camera,player,clock,wet,quality,time,police,indoor){
-    world.visible=!indoor;streetLight.visible=!indoor;
-    if(indoor){scene.fog=null;renderer.render(scene,camera);return;}
+    setInterior(!!indoor);
+    if(indoor){lens(scene,camera,quality,true,0);return;}
     scene.fog=fog;
-    const light=clamp(Math.abs(clock-3.2)/2.4,0,1);
     const morning=clamp(Math.min((clock-4.55)/2.1,(20-clock)/2),0,1);
     const daylight=clamp(Math.min((clock-5.65)/2.1,(19.2-clock)/2),0,1);
     sky.position.copy(camera.position);
     fog.color.copy(puddle).lerp(dawn,morning*.78).lerp(day,daylight);
     skyMat.uniforms.daylight.value=morning*.73+daylight*.27;
     skyMat.uniforms.zenith.value.copy(dark).lerp(high,morning);
-    sun.intensity=1.6+daylight*1.35;rim.intensity=1.5-daylight*.9;
-    fog.density=.00445+wet*.00065;u.fogColor.value.copy(fog.color);u.sun.value=1+morning*1.4;
-    mat.color.setRGB(.93+.28*morning,.97+.1*morning,1);
-    ambient.intensity=1.05+morning*.73+.12*light;
-    update(player,quality);
-    streetLight.position.set(player.x+1,5,player.z-2);
-    rain.visible=wet>.45;rain.position.set(player.x,-(time*17%13),player.z);rain.material.opacity=.18*wet;
-    if(rain.visible){
-      const v=rainGeo.attributes.position;
-      for(let i=0;i<v.count;i+=2)if(v.getY(i)+rain.position.y<-.3){v.setY(i,v.getY(i)+13);v.setY(i+1,v.getY(i+1)+13);}
-      if(time*17%13<1)for(let i=0;i<v.count;i+=2)if(v.getY(i)>14){v.setY(i,v.getY(i)-13);v.setY(i+1,v.getY(i+1)-13);}
-      v.needsUpdate=true;
+    fog.density=.00455+wet*.00075;u.haze.value.copy(fog.color);
+    u.day.value=daylight+.5*(morning-daylight);u.hour.value=clock;
+    ambient.intensity=.51+morning*.69;sun.intensity=.71+daylight*1.55;rim.intensity=.76+morning*.15;
+    scene.environmentIntensity=.43+daylight*.31;
+    update(player,quality);showWires(player);lightPlayer(player,daylight);
+    rain.update(time,wet,daylight,quality,renderer.domElement.height);
+    u.clock.value=time;u.wet.value=wet;
+    u.head.value.set(player.x,player.z,player.car?Math.sin(player.yaw):0,player.car?Math.cos(player.yaw):0);
+    if(police)u.blueLight.value.set(police.x,police.z,Math.sin(time*14)>.1?1:0,Math.sin(time*14)<-.1?1:0);
+    else u.blueLight.value.set(0,0,0,0);
+    if(lastTier!==quality){
+      const w=[512,768,1152,1440][quality];reflection.setSize(w,Math.round(w*9/16));lastTier=quality;
     }
-    u.time.value=time;u.weather.value=wet;
-    u.headlights.value.set(player.x,player.z,player.car?Math.sin(player.yaw):0,player.car?Math.cos(player.yaw):0);
-    if(police)u.police.value.set(police.x,police.z,Math.sin(time*14)>.1?1:0,Math.sin(time*14)<-.1?1:0);
-    else u.police.value.set(0,0,0,0);
-    if(time===0||(ticks++%[3,2,1][quality])===0){
+    // Resolve local silhouettes against the street, building edges and moving cars.
+    if(quality>0){
+      const x=player.x,z=player.z;
+      lightCam.position.set(x-10,22,z-7);lightCam.lookAt(x,0,z);lightCam.updateMatrixWorld();
+      u.lightVP.value.multiplyMatrices(lightCam.projectionMatrix,lightCam.matrixWorldInverse);
+      scene.traverseVisible(o=>{if(o.isMesh&&(o.castShadow||o.name==='Wheels'))o.layers.enable(2);});
+      scene.overrideMaterial=depthMat;
+      renderer.setRenderTarget(shadowTarget);renderer.render(scene,lightCam);
+      scene.overrideMaterial=null;renderer.setRenderTarget(null);
+      u.shadowStrength.value=.36+daylight*.35;
+    }else u.shadowStrength.value=0;
+    ticks++;
+    const far=(probeCenter.x-player.x)**2+(probeCenter.z-player.z)**2;
+    const probeDue=far>49||time-lastProbe>(quality===0?.6:.15)&&far>1.2;
+    // Capture only the city. The player's car never samples a texture while it is being written.
+    if(probeDue){
+      probeCenter.set(player.x,1.5,player.z);probe.position.copy(probeCenter);lastProbe=time;
+      const hide=[];
+      for(const o of scene.children)if(o!==world&&o.visible&&!o.isLight){hide.push(o);o.visible=false;}
+      sky.position.copy(probeCenter);rain.visible=false;street.visible=false;landGroup.visible=false;
+      u.mirrorPass.value=1;
+      u.streetProbe.value=null;
+      probe.update(renderer,scene);
+      u.streetProbe.value=environment.texture;u.probeOrigin.value.copy(probeCenter);
+      u.mirrorPass.value=0;
+      for(const o of hide)o.visible=true;
+      sky.position.copy(camera.position);street.visible=true;landGroup.visible=true;rain.visible=wet>.45;
+    }
+    setVehicleEnvironment(environment.texture,wet);
+    if(ticks===1||time===0||ticks%[3,2,1,1][quality]===0||far>49){
       refCam.copy(camera);refCam.position.y*=-1;refCam.rotation.x*=-1;refCam.rotation.z*=-1;
-      street.visible=false;rain.visible=false;
+      refCam.updateMatrixWorld();u.mirrorVP.value.multiplyMatrices(refCam.projectionMatrix,refCam.matrixWorldInverse);
+      street.visible=rain.visible=landGroup.visible=false;u.mirrorPass.value=1;
+      // The facade and deck share uniforms. Unbind the color attachment during the mirror pass.
+      u.mirror.value=null;
       renderer.setRenderTarget(reflection);renderer.render(scene,refCam);renderer.setRenderTarget(null);
-      rain.visible=wet>.45;street.visible=true;
+      u.mirror.value=reflection.texture;u.mirrorPass.value=0;
+      rain.visible=wet>.45;street.visible=landGroup.visible=true;
     }
-    renderer.render(scene,camera);
+    lens(scene,camera,quality,false,daylight,airLights,wet);
   }
-  return {world,render,atlas,mat,update};
+  return {world,render,atlas,mat,update,setInterior};
 }
