@@ -2,7 +2,7 @@
 import * as world from './map.js';
 import {dimensions} from './collision.js';
 import {streetPlan} from './street-obstacles.js';
-import {fits,near,resetDynamics} from './street-physics.js';
+import {spawnFits,near,resetDynamics} from './street-physics.js';
 
 const {roads,places,offset,dist,clamp,delta}=world;
 const {abs,sin,cos,min,max,round,floor,PI,sqrt}=Math;
@@ -63,6 +63,36 @@ export function roadLanes(r){
   const shape={outer,paired,bus,busWidth,sep0,sep1,left,count,lane,cuts};
   plans.set(r,shape);
   return shape;
+}
+
+// A police unit must enter in a clear lane with room for the entire
+// cruiser. Facing the suspect from a road-centre point used to rotate
+// the bumpers into traffic, especially on short one-way links.
+export function patrolPosition(life,index){
+  const p=life.p;
+  for(let n=0;n<24;n++){
+    const angle=p.yaw+PI*(1-index%2)+n*.87;
+    const q=world.snapRoad(offset(p,angle,46+index*11+floor(n/8)*21));
+    const r=q.edge,z=dist(q,r.a);
+    // Prefer the approach to the junction over straddling cross traffic.
+    if(n<16&&(z<3.5&&r.a.links.length>2||r.len-z<3.5&&r.b.links.length>2))continue;
+    const toward=(p.x-q.x)*sin(r.yaw)+(p.z-q.z)*cos(r.yaw);
+    if(r.oneway&&toward<-5&&n<16)continue;
+    const dir=r.oneway||toward>=0?1:-1,yaw=r.yaw+(dir<0?PI:0);
+    const lane=stripe(r,(index+n)%roadLanes(r).count,z);
+    const pos=offset(q,yaw,0,lane);
+    if(dist(p,pos)<30)continue;
+    const car={...pos,yaw,type:'police'};
+    if(!spawnFits(car,life))continue;
+    // Leave reaction space for an approaching car and for a stopped
+    // queue immediately ahead of the new patrol.
+    if(life.cars.some(o=>{
+      if(!o.active||abs(o.x-pos.x)>10||abs(o.z-pos.z)>10)return false;
+      const dx=o.x-pos.x,dz=o.z-pos.z;
+      return abs(dx*cos(yaw)-dz*sin(yaw))<2.4&&abs(dx*sin(yaw)+dz*cos(yaw))<8.5;
+    }))continue;
+    return {x:pos.x,z:pos.z,yaw};
+  }
 }
 
 // Both carriageways can end on different OSM nodes at a single intersection.
@@ -300,7 +330,7 @@ export class TrafficFlow{
         const dx=o.x-q.x,dz=o.z-q.z,s=sin(q.yaw),f=cos(q.yaw);
         return abs(dx*f-dz*s)<2.55&&abs(dx*s+dz*f)<(initial?10.5:12.8);
       }))continue;
-      if(!fits({x:q.x,z:q.z,yaw:q.yaw,type:c.type},cars,c))continue;
+      if(!spawnFits({x:q.x,z:q.z,yaw:q.yaw,type:c.type},life,c))continue;
       choice=q;best=weight;
     }
     if(!choice){c.active=false;c.model.visible=false;c.pending=true;return false;}

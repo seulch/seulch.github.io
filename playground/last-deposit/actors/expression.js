@@ -101,7 +101,9 @@ export function updateExpression(r,data,time,dt,turn=0,recoil=0){
 }
 
 export const faceVertex=`
-  uniform vec4 jaw,mouth,portrait;
+  uniform vec4 jaw,mouth,portrait,eyelids;
+  uniform float pupilCenter;
+  varying vec3 faceSight;
   uniform vec3 response;
   uniform vec2 hairTravel;
   attribute float lipEdge;
@@ -117,6 +119,17 @@ export const faceVertex=`
     }
     if(p.y<1.455||p.z<.008)return;
     float front=smoothstep(.013,.073,p.z);
+    // The upper lid rolls over the cornea. Pull the skin above the
+    // lash line along with it, releasing the brow long before the blink.
+    if(abs(p.y-portrait.z)<.019&&p.z>.039){
+      float dx=abs(p.x-pupilCenter)-portrait.w;
+      float dy=p.y-portrait.z;
+      float roll=max(eyelids.z,.32*eyelids.w);
+      float width=1.-smoothstep(.008,.018,abs(dx));
+      float fold=width*smoothstep(.001,.006,dy)*(1.-smoothstep(.006,.018,dy));
+      p.y-=.00142*fold*roll;
+      p.z+=.0008*roll*width*(1.-smoothstep(.005,.011,abs(dy)));
+    }
     vec2 uv=p.xy-mouth.xy;
     float x=uv.x/mouth.z,edge=max(0.,1.-x*x);
     float seam=uv.y+.00129*x*x;
@@ -156,6 +169,7 @@ export const faceVertex=`
 
 export const faceFragment=`
   uniform vec4 jaw,mouth,eyelids;
+  varying vec3 faceSight;
   uniform vec3 response;
   varying vec2 oral;
   vec3 pigment(vec2 uv){return texture2D(portraitMap,(uv+portrait.xy)/vec2(3.,2.)).rgb;}
@@ -174,55 +188,88 @@ export const faceFragment=`
     float dy=p.y-portrait.z;
     if(abs(dx)<.025&&abs(dy)<.017){
       float u=dx/.0165;
-      float sweep=.00084*u-.0011*u*u;
+      float side=sign(p.x-pupilCenter);
+      float variation=.00024*side*(.55+jaw.w+response.y);
+      float sweep=.00084*u-.0011*u*u+.00029*u*u*u;
       float arc=max(0.,1.-u*u);
       float upper=sweep+mouth.w*arc;
-      float lower=sweep-.00574*arc;
+      float lower=sweep-(.0048-.00098*eyelids.z-.00092*eyelids.w)*arc;
+      // The lid follows vertical gaze. Leave a dark, rather than white,
+      // upper margin above the iris even at the end of a saccade.
+      upper+=arc*(variation+.59*eyelids.y-.00067-.00049*abs(eyelids.x)/.00385);
       float aperture=lower+(upper-lower)*(1.-eyelids.z)*(1.-.34*eyelids.w);
       float orbital=1.-smoothstep(.97,1.24,abs(u));
       float narrow=1.-smoothstep(.003,.011,abs(dy));
       float wet=1.-smoothstep(.00004,.00089+px*.18,abs(dy-lower));
       float lid=1.-smoothstep(.00013,.00124+px*.18,abs(dy-aperture));
       float cornea=smoothstep(lower-.0005,lower+.00055,dy)*(1.-smoothstep(aperture-.0008,aperture+.00045,dy))*orbital;
-      float over=smoothstep(aperture-.0017,aperture+.0005,dy);
-      float part=clamp((upper-aperture)/.0034,0.,1.);
+      float over=smoothstep(aperture-.0011,aperture+.0003,dy);
+      float part=clamp((upper-aperture)/.0023,0.,1.);
       vec2 start=uv+vec2(0.,(.0104+.19*dy-dy)/.312);
       vec3 fold=pigment(start);
       // At full closure the upper lid rolls down. Do not stretch the
       // eyebrow or a loose fringe over the whole eye socket.
-      vec3 cheek=pigment(uv-vec2(0.,(dy+.012)/.312));
+      vec3 cheek=pigment(uv-vec2(0.,(dy+.01042-.00235*u*u)/.312));
+      // The photographed eye extends below the rising lower lid. Cover
+      // its entire former aperture or a dark crescent survives the blink.
+      float lowCover=smoothstep(-.0088,-.006,dy+.00135*u*u)*
+        (1.-smoothstep(lower-.00035,lower+.00065,dy))*orbital*detail;
+      float margin=1.-smoothstep(.0003,.0027,abs(dy-lower));
+      // Some of the old socket's contact shadow falls below the new
+      // lower lid. Diffuse it into the cheek in the first few millimetres.
+      float trough=(1.-smoothstep(.003,.009,abs(dy+.009)))*orbital*detail;
+      vec3 malar=pigment(uv-vec2(0.,(.016+dy-.002*arc)/.312));
+      skin=mix(skin,malar*vec3(.95,.887,.866),.5*trough);
+      skin=mix(skin,cheek*vec3(1.04,.941,.915)*(1.-.28*margin),lowCover);
       fold=mix(fold,cheek*vec3(.89,.81,.76),part*.62);
       float weight=orbital*part*detail*(1.-smoothstep(.006,.011,dy))*over;
       // Sample the skin above the eyelid, leaving the eyelashes on the
       // moving edge. The iris cannot remain visible through a full blink.
       skin=mix(skin,fold*(.83+9.*(dy-aperture)),weight);
-      skin*=1.-weight*(.71*lid+.138*(1.-smoothstep(.00016,.00083,abs(dy-aperture-.0054))));
+      float crease=1.-smoothstep(.00015,.00124,abs(dy-aperture-.0047-.001*arc));
+      skin*=1.-weight*(.74*lid+.19*crease);
       vec2 local=vec2(dx*sign(p.x-pupilCenter),dy);
-      vec2 iris=local-eyelids.xy;
-      float gaze=1.-smoothstep(.0053,.0118,length(local));
-      vec3 moved=pigment(uv-eyelids.xy*(gaze/.312));
-      eye=cornea*detail*(1.-eyelids.z);
-      float irisRing=length(iris*vec2(1.,1.025));
-      // Preserve the socket and lid from the portrait. Reconstruct only
-      // the curved, moving iris: its painted highlight must not stay fixed
-      // behind the pupil during an eye movement.
-      float border=max(.00039,.62*px);
-      float disc=1.-smoothstep(.00547-border,.00547+border,irisRing);
-      float pupil=1.-smoothstep(.00214-border,.00214+border,irisRing);
+      // Recess the iris behind the clear cap. Head-space view direction
+      // gives its small parallax while the wet highlight travels on top.
+      vec3 sight=normalize(faceSight);
+      vec2 iris=local-eyelids.xy+vec2(0.,.00024)-sight.xy*.00106;
+      float irisRing=length(iris*vec2(1.,1.01));
+      eye=cornea*detail*(1.-smoothstep(.8,1.,eyelids.z));
+      float border=max(.00069,.73*px);
+      float disc=1.-smoothstep(.00555-border,.00555+border,irisRing);
+      float pupil=1.-smoothstep(.00232-border,.00232+border,irisRing);
       float fibre=atan(iris.y,iris.x+.000001);
       float radial=.5*sin(fibre*34.+irisRing*1913.)+.5*cos(fibre*53.-irisRing*727.);
-      float irisLight=1.-smoothstep(.002,.0059,irisRing);
-      vec3 amber=vec3(.073,.032,.014)*(.39+.79*irisLight+.19*radial);
-      amber*=1.-.38*smoothstep(.0001,.0034,iris.y);
+      float ring=smoothstep(.002,.0032,irisRing)*(1.-smoothstep(.0043,.0056,irisRing));
+      vec3 amber=vec3(.069,.029,.014)*(.24+ring*(.79+.25*radial));
+      amber*=1.-.43*smoothstep(-.001,.0034,iris.y);
       vec3 irisColor=mix(amber,vec3(.004,.0028,.003),pupil);
-      float lidShadow=1.-.48*smoothstep(aperture-.0037,aperture,dy);
-      moved=mix(moved,mix(moved,irisColor,.91)*lidShadow,disc);
-      skin=mix(skin,moved,eye);
-      skin*=1.-.16*eye*(1.-smoothstep(.00004,.0011,abs(dy-aperture)));
-      float spark=length(iris-vec2(-.00155,.00162));
-      float soft=length(iris-vec2(.002,.0007));
-      spec=eye*(.69*(1.-smoothstep(.00025,.00077+.28*px,spark))+
-        .17*(1.-smoothstep(.00016,.00054+.15*px,soft)))+.038*wet*arc*detail*narrow;
+      // The two painted irises and their catchlights must not remain
+      // visible behind the moving eyes. Retain the original tear ducts.
+      float outer=local.x<0.?-1.:1.;
+      vec2 whiteUV=uv+vec2(outer*.0094-local.x,-.00076-.82*dy)/.312;
+      vec3 white=mix(vec3(.348,.285,.259),pigment(whiteUV),.34);
+      float corner=smoothstep(.008,.015,abs(dx));
+      white*=mix(vec3(1.),vec3(.72,.47,.46),corner);
+      float underLid=1.-.69*smoothstep(aperture-.0051,aperture+.00032,dy);
+      vec3 globe=mix(white,irisColor,disc)*underLid;
+      skin=mix(skin,globe,eye*(1.-.87*corner));
+      // A soft lash root sits above the moving rim. Its narrow shadow
+      // falls toward the outside corner and is filtered in wider views.
+      float line=dy-aperture;
+      float curl=(1.-smoothstep(.0001,.00132+.21*px,abs(line-.00033)));
+      float angle=u-line*(45.+34.*u);
+      float hairs=sin(angle*77.+cos(angle*22.))*sin(angle*46.)*.5+.5;
+      float tips=smoothstep(-.0006,.00045,line)*(1.-smoothstep(.00049,.00295,line));
+      float lash=orbital*detail*mix(.28,.85,smoothstep(-.75,.62,u));
+      skin*=1.-.46*lash*tips*hairs*(1.-smoothstep(.00036,.00093,px));
+      skin*=1.-lash*(.61*curl+.24*lid);
+      skin*=1.-.16*orbital*detail*margin*eyelids.z;
+      vec2 gleam=local-.56*eyelids.xy-.00368*sight.xy;
+      float spark=length((gleam-vec2(-.00156,.00157))*vec2(1.25,.93));
+      float soft=length(gleam-vec2(.0023,.00078));
+      spec=eye*(.54*(1.-smoothstep(.00014,.00084+.25*px,spark))+
+        .098*(1.-smoothstep(.00013,.0006+.15*px,soft)))+.043*wet*arc*detail*narrow;
     }
     float x=(p.x-mouth.x)/mouth.z;
     if(abs(x)<1.16&&abs(p.y-mouth.y)<.016){

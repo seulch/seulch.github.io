@@ -394,6 +394,31 @@ export function fits(car,cars=none,except=car){
   const a=carBox(car);
   return !fixedContact(a)&&!wet(a)&&!wings(a,car,cars,except)&&!cars.some(c=>c!==except&&c.active&&overlaps(car,c));
 }
+// Guard both dispatch and recycling against people already on the road.
+// On a moving car build the short list once, before its bounded substeps.
+function nearbyPeople(life,c,r,includeDown=false){
+  let list;
+  function consider(w){
+    if(w.active!==false&&(includeDown||w.hp>0)&&abs(w.x-c.x)<r&&abs(w.z-c.z)<r)
+      (list??=[]).push(w);
+  }
+  for(const w of life.walkers||none)consider(w);
+  for(const w of life.guards||none)if(w.active)consider(w);
+  if(!life.p.car&&!life.boarding)for(const w of life.crew||none)if(w.active)consider(w);
+  for(const car of life.cops||none)if(car.active&&car.foot&&car.officer)consider(car.officer);
+  return list;
+}
+export function spawnFits(c,life,except){
+  if(!fits(c,life.cars,except))return false;
+  const people=nearbyPeople(life,c,3.8,true);
+  if(people)for(const w of people)if(carFootHit(w.x,w.z,.48,c))return false;
+  for(const o of life.props||none){
+    if(o.absent||o.crushed||abs(o.x-c.x)>3.8||abs(o.z-c.z)>3.8)continue;
+    const a=carBox(c),b=propBody(o);
+    if(bodyHit(a,b)||bumperHit(a,b))return false;
+  }
+  return true;
+}
 // An older checkpoint can be inside a street object that used to have no
 // shape. Prefer a short separating move over relocation to another street.
 export function settle(car){
@@ -485,7 +510,7 @@ function compress(c,a,other,b,h,budget,cars,props){
 // Resolve people during the same bounded sweep as walls and vehicles.
 // A car may push someone into free space. If the next step would pin them,
 // roll back that slice instead of projecting them through the other object.
-function pedestrianContact(p,c,cars,props,dx,dz,turn,dt){
+function pedestrianContact(p,c,cars,props,dx,dz,turn,dt,bystander=false){
   const hit=carFootHit(p.x,p.z,.32,c);
   if(!hit)return true;
   const {nx,nz}=hit;
@@ -495,6 +520,19 @@ function pedestrianContact(p,c,cars,props,dx,dz,turn,dt){
   const closing=min((vx*nx+vz*nz)/dt,hypot(c.speed,c.slip||0)+abs(turn/dt)*2.8);
   if(closing>.04){
     c.brake=true;c.recover=max(c.recover||0,min(1.8,.42+closing*.09));
+  }
+  if(bystander){
+    // Give a standing person room to sidestep a rolling bumper. Never let
+    // this response assign player damage or wanted level for an AI shove.
+    walk(p,0,0,.32,cars,props);
+    if(carFootHit(p.x,p.z,.32,c))return false;
+    if(closing>1.65){
+      const side=Math.sign((p.x-c.x)*nz-(p.z-c.z)*nx)||1;
+      const step=side*min(hit.depth*.8,5.2*dt);
+      walk(p,nz*step,-nx*step,.32,cars,props);
+      if(Number.isInteger(p.slot)){p.brace=max(p.brace||0,.84);p.flee=max(p.flee||0,1.25);}
+    }
+    return true;
   }
   if(closing>1.65&&(!p.struck||p.struck.car!==c&&p.struck.age>.53)){
     const strength=clamp((closing-1.4)/12,.09,1);
@@ -543,11 +581,13 @@ export function advanceStrike(p,dt,cars,props){
 // this still tests each 16 cm of travel, including the outer bumper arc.
 // Positional projection removes overlap separately from the velocity
 // impulse, so holding the throttle into a wall cannot repeatedly bounce.
-export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestrian){
+export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestrian,street){
   const driving=c.task==='driver'&&c.lateralGrip>0;
   const angular=yawRate+(c.spin||0);
-  const steps=max(1,ceil((hypot(c.speed,c.slip||0)+abs(angular)*2.72)*dt/.16));
+  const speed=hypot(c.speed,c.slip||0);
+  const steps=max(1,ceil((speed+abs(angular)*2.72)*dt/.16));
   const slice=dt/steps,a={},otherBox={};
+  const nearby=street&&nearbyPeople(street,c,3.55+speed*dt);
   let strongest,blocked;
   function resolve(h,other){
     const closing=-c.speed*(a.s*h.nx+a.c*h.nz)-(c.slip||0)*(a.c*h.nx-a.s*h.nz);
@@ -602,10 +642,17 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestri
       c.spin=0;break;
     }
     c.x=a.x-a.s*a.shift;c.z=a.z-a.c*a.shift;
+    let pinned;
     if(pedestrian&&slice>0&&abs(c.x-pedestrian.x)<3.5&&abs(c.z-pedestrian.z)<3.5&&
-       !pedestrianContact(pedestrian,c,cars,props,c.x-ox,c.z-oz,c.yaw-oldYaw,slice)){
+       !pedestrianContact(pedestrian,c,cars,props,c.x-ox,c.z-oz,c.yaw-oldYaw,slice))pinned=pedestrian;
+    if(!pinned&&nearby&&slice>0)for(const w of nearby){
+      if(!pedestrianContact(w,c,cars,props,c.x-ox,c.z-oz,c.yaw-oldYaw,slice,true)){
+        pinned=w;break;
+      }
+    }
+    if(pinned){
       c.x=ox;c.z=oz;c.yaw=oldYaw;c.speed=c.slip=c.spin=0;c.brake=true;
-      blocked=pedestrian;break;
+      blocked=pinned;break;
     }
     c.folded|=wings(a,c,cars,c,true);
     tireGrip(c,slice,pedestrian?.struck?.car===c);

@@ -1,6 +1,21 @@
+// Use the existing normalized channels for metric distances, one per
+// vertex. The widest glass half and longest raked screen both fit in 1 m.
+// Damage retains these rest coordinates so the border follows the pane.
+export function windscreenEdges(uv,first,rows,end){
+  let k=first;
+  for(const row of rows){
+    const edge=row.at(-1)[0];
+    for(const [x,,z] of row){
+      uv[k++]=Math.abs(edge-x);
+      uv[k++]=end-z;
+    }
+  }
+}
+
 // These are rest-space results on the actual panes, never a full-screen
 // overlay. The driver's eyes, wipers, damage and side windows can all move.
 export const windowOpticsGLSL=/* glsl */ `
+uniform vec3 cabinEye;
 uniform vec4 filmMotion; // blade clock, time, air speed, moving runoff
 
 // Invert the sprung blade's transform. The curved rubber is offset from its
@@ -60,40 +75,100 @@ vec3 ldRunoff(vec2 q,float clock){
   return smoothstep(.3,.52,track.y)*(vec3(tip,1.)*head+vec3(d.x*21.,.0,.39)*thread);
 }
 
-void interiorOptics(vec3 p,vec4 part,vec2 uv,vec4 film,inout vec3 light,inout float alpha){
-  if(rainFilm<.018)return;
+// Use metre distances from the actual left/right and lower windscreen
+// edges, interpolated by the glass mesh. The frit is bonded to both faces.
+float ldBond(vec2 border,vec3 p){
+  float edge=min(border.x,border.y);
+  float header=bladePitch.z+.025-p.z;
+  float top=halfSize.y>2.45?.912:halfSize.x>.94?.95:.845;
+  float roof=top-header;
+  float sensor=max(abs(p.x)-.078,roof-.103);
+  float seal=min(min(edge,roof*.62),sensor+.006);
+  vec2 dotUV=vec2(p.x,header)*271.;
+  dotUV.x+=.5*mod(floor(dotUV.y),2.);
+  float visible=1.-smoothstep(.44,.95,max(fwidth(p.x),fwidth(header))*271.);
+  float density=1.-smoothstep(.013,.049,seal);
+  float mesh=1.-smoothstep(density*.38,density*.38+.135,length(fract(dotUV)-.5));
+  return max(1.-smoothstep(.006,.014,seal),density*mix(.29,mesh,visible));
+}
+
+// A ray reflected into the cabin intersects the upper dashboard. A small
+// top view of the actual grilles, instrument hood and demister apertures
+// occupies otherwise unused plate-atlas space. This follows the eye as
+// it moves and requires neither a scene copy nor a mirror render.
+vec3 ldCapImage(vec3 p,vec3 surface,sampler2D artwork,float sun,float dirt){
+  bool van=halfSize.y>2.45;
+  vec3 ray=reflect(normalize(p-cabinEye),normalize(surface));
+  float d=(p.y-(van?1.014:.872))/max(.15,-ray.y);
+  vec2 where=(p+ray*d).xz;
+  float z0=van?1.284:.559,z1=van?2.067:halfSize.x>.94?1.222:1.209;
+  float t=(where.y-z0+.038*where.x*where.x)/(z1-z0);
+  vec2 q=vec2(.5+.61*where.x,t);
+  vec2 fade=smoothstep(vec2(.0),vec2(.034,.082),min(q,1.-q));
+  vec2 uv=vec2(6.,390.)+clamp(q,0.,1.)*vec2(110.,109.);
+  vec3 imprint=textureLod(artwork,vec2(uv.x/1024.,1.-uv.y/512.),.47).rgb;
+  float view=smoothstep(.21,.79,-ray.y)*smoothstep(-.005,.051,d);
+  float amount=(.068+.39*sun)*fade.x*fade.y*view*(.96+.075*dirt);
+  return imprint*amount;
+}
+
+void interiorOptics(vec3 p,vec4 part,vec2 uv,vec4 film,vec2 border,vec3 localN,vec3 worldRay,
+                    sampler2D artwork,float daylight,inout vec3 light,inout float alpha){
   bool front=abs(part.z+2.)<.1;
-  vec3 clean=vec3(2.8,0.,0.);
-  if(front){
-    float uphill=(bladePitch.z-p.z)/bladePitch.x;
-    vec3 a=ldBlade(vec2(.638-p.x,uphill),.092/bladePitch.x);
-    vec3 b=ldBlade(vec2(-.036-p.x,uphill),.079/bladePitch.x);
-    clean=vec3(min(a.x,b.x),max(a.yz,b.yz));
-    uv=vec2(p.x,uphill);
+  float rim=front?ldBond(border,p):0.;
+  float polar=front?smoothstep(.445,.91,(bladePitch.z-p.z)/bladePitch.x):0.;
+  vec3 reflection=vec3(0.);
+  if(front)reflection=ldCapImage(p,localN,artwork,daylight,film.a-.5);
+  else if(part.z< -2.5){
+    // The illuminated dash strip leaves an oblique return in the door glass.
+    vec3 eyeRay=reflect(normalize(p-cabinEye),normalize(localN));
+    float depth=(halfSize.y>2.45?1.27:.54)-p.z;
+    vec3 hit=p+eyeRay*depth/max(.12,eyeRay.z);
+    float gap=abs(hit.y-(halfSize.y>2.45?.908:.761));
+    float stripe=(1.-smoothstep(.001,.009,gap))*(1.-smoothstep(.47,.77,abs(hit.x)));
+    reflection+=vec3(.036,.17,.224)*stripe*step(.01,depth)*smoothstep(.13,.28,eyeRay.z);
   }
-  float t=filmMotion.y;
-  float age=max(0.,clean.x);
-  float fill=(1.-exp(-age*(.92+.66*filmMotion.z)))*rainFilm;
-  float raised=clean.y+.58*clean.z;
-  float filmWeight=min(1.,.063*rainFilm+.73*fill+raised*.85*rainFilm);
-  vec3 drop=ldDrop(uv*vec2(54.,45.),age,t)*rainFilm;
-  if(filmMotion.w>.5){
-    drop+=ldRunoff(uv,t)*smoothstep(.07,.5,age)*rainFilm*(1.-.75*filmMotion.z);
+  if(rainFilm>.018){
+    vec3 clean=vec3(2.8,0.,0.);
+    if(front){
+      float uphill=(bladePitch.z-p.z)/bladePitch.x;
+      vec3 a=ldBlade(vec2(.638-p.x,uphill),.092/bladePitch.x);
+      vec3 b=ldBlade(vec2(-.036-p.x,uphill),.079/bladePitch.x);
+      clean=vec3(min(a.x,b.x),max(a.yz,b.yz));
+      uv=vec2(p.x,uphill);
+    }
+    float t=filmMotion.y;
+    float age=max(0.,clean.x);
+    float fill=(1.-exp(-age*(.92+.66*filmMotion.z)))*rainFilm;
+    float raised=clean.y+.58*clean.z;
+    float filmWeight=min(1.,.063*rainFilm+.73*fill+raised*.85*rainFilm);
+    vec3 drop=ldDrop(uv*vec2(54.,45.),age,t)*rainFilm;
+    if(filmMotion.w>.5){
+      drop+=ldRunoff(uv,t)*smoothstep(.07,.5,age)*rainFilm*(1.-.75*filmMotion.z);
+    }
+    vec2 n=(film.rg-.502)*2.*filmWeight+drop.xy;
+    float coverage=clamp(film.b*filmWeight+drop.z,0.,1.);
+    // The meniscus forms a dark upper rim and an inverted highlight.
+    // Its direction follows the driver, picking up different nearby lights
+    // as the car turns.
+    vec3 right=normalize(cross(worldRay,vec3(0.,1.,0.)));
+    vec3 high=cross(right,worldRay);
+    vec3 probe=normalize(worldRay+right*(.81*n.x)+high*(.37-.86*n.y));
+    vec3 sky=textureLod(streetCube,probe,1.08).rgb*streetStrength;
+    sky=sky/(1.+.56*sky);
+    float glint=smoothstep(.051,.51,.35*n.x-n.y);
+    float edge=clamp(dot(n,n)*1.8,0.,1.);
+    float bead=coverage*(.22+.47*edge);
+    float wake=rainFilm*raised*(.12+.88*film.b);
+    float flash=smoothstep(.33,.76,.32*n.x-n.y)*(1.-smoothstep(.47,1.,abs(n.x)));
+    vec3 bright=vec3(.081,.113,.168)+1.73*sky;
+    light=vec3(.005,.012,.019)+bright*(glint*edge+.16*wake)+flash*sky*.58;
+    float tint=part.z< -2.5?.116:.068;
+    alpha=clamp(tint+bead+.18*wake,.05,.92);
   }
-  vec2 n=(film.rg-.502)*2.*filmWeight+drop.xy;
-  float coverage=clamp(film.b*filmWeight+drop.z,0.,1.);
-  // A meniscus forms a dark upper bevel and a small, bright inverted
-  // highlight. Take its colour from the current street rather than a white
-  // light source, so e.g. the night sky does not bleach the entire glass.
-  vec3 sky=textureLod(streetCube,normalize(vec3(n.x,.71+n.y,.35)),3.25).rgb*streetStrength;
-  sky=sky/(1.+sky);
-  float glint=smoothstep(.065,.62,.48*n.x-n.y);
-  float edge=clamp(dot(n,n)*1.8,0.,1.);
-  float bead=coverage*(.26+.49*edge);
-  float wake=rainFilm*raised*(.1+.9*film.b);
-  vec3 bright=vec3(.15,.2,.25)+1.24*sky;
-  light=vec3(.005,.012,.019)+bright*(glint*edge+.18*wake);
-  float tint=part.z< -2.5?.106:.057;
-  alpha=clamp(tint+bead+.19*wake,.05,.9);
+  alpha=clamp(alpha+.085*polar,0.,.945);
+  light+=reflection/max(.115,alpha)*.35;
+  light=mix(light,vec3(.003,.005,.007),rim*.965);
+  alpha=mix(alpha,.981,rim);
 }
 `;

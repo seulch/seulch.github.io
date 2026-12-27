@@ -1,4 +1,4 @@
-import {TrafficFlow,driveTraffic,vehicleRange} from './traffic.js';
+import {TrafficFlow,driveTraffic,vehicleRange,patrolPosition} from './traffic.js';
 import {kick,propPose,standProp,propWaiting,parkProp} from './loose-props.js';
 import * as T from 'three';
 import {carBox,diskHit,dimensions,markImpact} from './collision.js';
@@ -497,7 +497,7 @@ export class StreetLife{
     const before=c.folded||0;
     if(c!==this.p.car&&(c.recover||c.spin||c.slip||c.task==='parked'))c.roadWet=wetness(this.s);
     const person=!this.p.car&&!this.boarding?this.p:null,prior=person?.struck;
-    const result=travel(c,dt,rate,this.cars,this.props,this.onProp,this.onCrash,person);
+    const result=travel(c,dt,rate,this.cars,this.props,this.onProp,this.onCrash,person,c===this.p.car?null:this);
     if(person?.struck&&person.struck!==prior){
       const hit=person.struck;
       if(hit.injury>0)this.hurt(hit.injury);
@@ -654,24 +654,21 @@ export class StreetLife{
     const s=this.s;const old=s.heat;s.heat=min(5,max(s.heat,level));this.outOfSight=0;
     this.lastSeen={x:this.p.x,z:this.p.z};this.seen=true;
     if(old<s.heat){this.say('Police alert · break line of sight');this.audio.fx('alert');}
-    for(let i=0;i<s.heat;i++){
-      const c=this.cops[i];if(c.active)continue;
-      const p=this.p;
-      let pos;
-      for(let n=0;n<6;n++){
-        const q=snapRoad(forward(p,p.yaw+PI*(1-i%2)+n*.87,46+i*11));
-        pos=offset(q,q.yaw,0,-min(1.55,q.width/4));
-        if(dist(p,pos)>29&&!inside(pos.x,pos.z,1.2)&&!this.blockingCar(pos))break;
-      }
-      finishExit(c);
-      Object.assign(c,pos);resetDynamics(c);this.repair(c);
-      c.active=true;c.hp=105;c.yaw=heading(c,p);c.speed=5;c.wait=0;c.foot=false;c.target=null;c.cool=2;
-      settle(c);c.officer.hp=90;c.officer.fall=null;c.officer.active=false;c.officer.cool=1.5;
-    }
+    for(let i=0;i<s.heat;i++)if(!this.cops[i].active)this.dispatch(i);
+  }
+  dispatch(i){
+    const c=this.cops[i],pos=patrolPosition(this,i);
+    // In a blocked district retry after traffic has had time to move.
+    // Never accept the last rejected position or settle into another car.
+    if(!pos){c.retryAt=this.time+.72+i*.09;return;}
+    finishExit(c);
+    Object.assign(c,pos);resetDynamics(c);this.repair(c);
+    c.active=true;c.retryAt=0;c.hp=105;c.speed=5;c.wait=0;c.foot=false;c.target=null;c.cool=2;
+    c.officer.hp=90;c.officer.fall=null;c.officer.active=false;c.officer.cool=1.5;
   }
   clearHeat(){
     this.s.heat=0;this.caught=this.outOfSight=0;this.seen=false;
-    for(const c of this.cops){finishExit(c);c.active=c.officer.active=false;}
+    for(const c of this.cops){finishExit(c);c.retryAt=0;c.active=c.officer.active=false;}
   }
   enforcement(dt,indoor){
     const {p,s}=this;
@@ -679,6 +676,7 @@ export class StreetLife{
     if(!s.heat)return;
     let watched=false,arrest=false;
     for(const c of this.cops){
+      if(!c.active&&c.retryAt&&this.time>=c.retryAt)this.dispatch(this.cops.indexOf(c));
       if(!c.active||c.hp<=0){finishExit(c);continue;}
       const unit=c.foot?c.officer:c,d=dist(unit,p);
       if(unit.hp<=0){finishExit(c);continue;}

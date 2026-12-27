@@ -4,7 +4,7 @@ import {shadeStandard} from './street-shadows.js';
 import { characterDetail } from './actors/details.js';
 import {articulate,expression,updateExpression,faceVertex,faceFragment,mouths} from './actors/expression.js';
 import { dressActor } from './actors/garments.js';
-import {followHair} from './actors/portrait.js';
+import {followHair,portraits} from './actors/portrait.js';
 import {captureFall,animateFall} from './actors/fall-pose.js';
 import {impactMotion} from './actors/impact-pose.js';
 import {updatePresence,doorReach,doorLook} from './actors/presence.js';
@@ -63,13 +63,6 @@ function surfaceGrain(){
   grain.generateMipmaps=grain.needsUpdate=true;
   return grain;
 }
-// Orthographic pigment projections share the six original head silhouettes.
-// Column, row (bottom up), pupil height and half-spacing, then center offset.
-const portraits={
-  joon:[0,1,1.6483,.0323,.0023],mina:[1,1,1.6411,.035,.00065],tae:[2,1,1.6408,.0325,.0002],
-  patrol:[0,0,1.6268,.0337,0],student:[1,0,1.6506,.0323,.0007],elder:[2,0,1.648,.0348,.0015]
-};
-
 // All variants share geometry, textures, and shader programs. Only the joint transforms
 // and animation clocks are per-instance. All imports are relative to this module.
 export async function loadActors() {
@@ -187,6 +180,13 @@ function clothing(model, role, index,face,look=null) {
       restNormal = normal;
       clothZone = _cloth;
       cavity = _cavity;
+    `).replace('#include <project_vertex>',`
+      #include <project_vertex>
+      faceSight=vec3(0.,0.,1.);
+      #ifdef USE_SKINNING
+        if(position.y>1.55&&position.z>.01)
+          faceSight=(-mvPosition.xyz)*(normalMatrix*mat3(skinMatrix));
+      #endif
     `);
     shader.fragmentShader = `
       uniform vec4 person,lookKey;
@@ -354,7 +354,11 @@ function clothing(model, role, index,face,look=null) {
         float strand=p.x*1310.+sin(p.y*21.+p.z*12.)*14.+p.z*317.;
         strands=sin(strand)*sin(strand*.53)*(1.-smoothstep(1.,4.,fwidth(strand)))*hair;
         diffuseColor.rgb*=1.+strands*.29*hair*(1.-surfaceMask);
-        surfaceDetail=surfaceMask*(sqrt(luminance)*(.25*faceSkin+hair*.91)+.022*strands);
+        // A painted lash or nostril is pigment rather than a deep
+        // groove. Embossing its full contrast makes it sparkle in motion.
+        float eyeBand=(1.-smoothstep(.044,.083,abs(y-portrait.z)))*smoothstep(.021,.062,p.z);
+        surfaceDetail=surfaceMask*(sqrt(luminance)*(.19*faceSkin+hair*.86)+.022*strands)
+          *(1.-.85*eyeBand)*(1.-eyeMask);
       }
       // Long hair continues over the sweater beyond the portrait crop.
       // Parameterize the front lock and back separately so the fine strands
@@ -446,11 +450,12 @@ function clothing(model, role, index,face,look=null) {
       }
       float leatherNoise=grain.r-.57;
       float droplets=grain.b*wetHide;
-      float pores=(grain.g-.5)*faceSkin;
+      float pores=(grain.g-.5)*faceSkin*(1.-eyeMask);
       // Cooler shadows at the temples, warmer blood-rich tissue at the
       // nose, malar pads, ears and lip margin. Use the same face landmarks
       // as the moving lids, in metres rather than unwrapped texture space.
       float complexion=faceSkin*(1.-eyeMask)*(1.-hair);
+      float sebum=0.;
       if(y>1.391&&complexion>.005){
         vec2 under=vec2(abs(p.x-pupilCenter)-portrait.w,y-portrait.z);
         float frontFace=smoothstep(.012,.073,p.z);
@@ -460,6 +465,17 @@ function clothing(model, role, index,face,look=null) {
         float pinna=smoothstep(.062,.079,abs(p.x))*(1.-smoothstep(.024,.061,abs(p.z+.019)))*
           (1.-smoothstep(.022,.043,abs(y-1.614)));
         float soft=max(pinna,blush);
+        // A wider, softer sheen on the forehead and cheekbones, stronger
+        // at the nose. Keep the grain anchored to skin as the head turns.
+        float midline=1.-smoothstep(.009,.028,abs(p.x-mouth.x));
+        float forehead=smoothstep(.006,.026,under.y)*(1.-smoothstep(.046,.07,under.y));
+        float bridge=midline*smoothstep(-.061,-.04,under.y)*(1.-smoothstep(.003,.035,under.y));
+        sebum=complexion*frontFace*max(max(bridge,.63*forehead),.55*blush);
+        if(y>1.504&&p.z>.016){
+          vec2 variation=texture2D(grainMap,vec2(p.x+.6*p.z,y)*1.19).rg-.5;
+          diffuseColor.rgb*=1.+complexion*(.067*variation.x+.048*variation.y);
+          pores+=.23*variation.y*complexion;
+        }
         vec3 tint=mix(vec3(.958,.941,.936),vec3(1.006,.814,.774),soft);
         diffuseColor.rgb*=mix(vec3(1.),tint,complexion);
         float stubble=insignia==1.?frontFace*smoothstep(1.495,1.52,y)*
@@ -480,15 +496,20 @@ function clothing(model, role, index,face,look=null) {
         faceSkin*=1.-cuff;
       }
       vec2 dome=vec2(abs(p.x-pupilCenter)-portrait.w,p.y-portrait.z)/.013;
+      // The scan's baked crevice shadows describe the old folded socket.
+      // Keep contact darkness at the corners but carry a smooth cheek
+      // across the old seam, including below a fully closed lid.
+      float orbit=(1.-smoothstep(.85,1.79,length(dome*vec2(.76,1.04))))*smoothstep(.027,.063,p.z);
+      occlusion=mix(occlusion,.935,smoothstep(.11,.84,orbit)*.83);
       float cornealDome=max(0.,1.-dot(dome,dome))*eyeMask;
-      float fibreHeight=.146*cornealDome+relief*cloth*(1.-throat)*(1.-smoothstep(1.412,1.523,y))*(insignia==1.?.32:1.)
+      float fibreHeight=.052*cornealDome+relief*cloth*(1.-throat)*(1.-smoothstep(1.412,1.523,y))*(insignia==1.?.32:1.)
         +.72*worn + lightness*faceSkin*.032+surfaceDetail+.018*pores
         +.034*leather*leatherNoise+.149*droplets;
     `).replace('#include <roughnessmap_fragment>',`
       #include <roughnessmap_fragment>
       roughnessFactor=mix(.79, .66+.18*(.5-relief),cloth);
       roughnessFactor=mix(roughnessFactor,.575-.24*min(worn,.64)-.183*wetHide-.13*droplets+.086*leatherNoise,leather);
-      roughnessFactor=mix(roughnessFactor,.52+.10*pores-.05*rainFilm*skyFacing,faceSkin);
+      roughnessFactor=mix(roughnessFactor,.549-.122*sebum+.088*pores-.05*rainFilm*skyFacing,faceSkin);
       roughnessFactor=mix(roughnessFactor,.61+.044*strands-.083*rainFilm,hair);
       roughnessFactor=mix(roughnessFactor,.406,wetLip);
       roughnessFactor=mix(roughnessFactor,.32,eyeMask);
@@ -513,14 +534,14 @@ function clothing(model, role, index,face,look=null) {
       outgoingLight/=1.+.44*max(0.,skinPeak-.34)*complexion;
       // Use the same scene-linear frontage reflection as parked cars. A
       // broad lobe on the hide becomes sharp only on the convex water beads.
-      if(rainFilm>.001 && (leather+hair+eyeMask)>.08){
+      if(eyeMask>.04||(rainFilm>.001&&(leather+hair)>.08)){
         vec3 ray=inverseTransformDirection(reflect(-toEye,normal),viewMatrix);
         float mip=clamp(3.33-1.64*wetHide-1.36*droplets-2.8*eyeMask,.55,3.5);
         vec3 reflection=textureLod(streetReflection,ray,mip).rgb;
         reflection/=1.+max(0.,max(reflection.r,max(reflection.g,reflection.b))-.27)*.81;
         float intensity=leather*(.048+.148*wetHide+.37*sheen+.17*droplets)
-          +hair*(.034+.135*sheen)+.072*eyeMask;
-        outgoingLight+=reflection*(rainFilm*intensity);
+          +hair*(.034+.135*sheen);
+        outgoingLight+=reflection*(rainFilm*intensity+(.091+.089*sheen)*eyeMask);
       }
       outgoingLight+=vec3(.79,.89,1.)*(glint+.033*droplets);
       outgoingLight=(outgoingLight+skinBounce)*mix(.28,1.02,pow(occlusion,1.34))*mix(.53,1.,heightAO);

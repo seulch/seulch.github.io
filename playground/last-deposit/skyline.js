@@ -68,7 +68,7 @@ export const skylineGLSL=`
       float inside=transom*smoothstep(.036,.071,min(unit.x,1.-unit.x));
       float fin=step(.91,fract(uv.x*.32));
       float head=1.-smoothstep(.013,.046,unit.y);
-      vec3 fabric=shot*mix(vec3(.24,.31,.43),vec3(.78,.92,1.09)*(1.+max(0.,facing)),day);
+      vec3 fabric=shot*mix(vec3(.24,.31,.43),vec3(.78,.92,1.09)*(1.+max(0.,facing)*(1.-wet*.88)),day);
       vec3 room=shot*(.034+1.78*activeWing)*mix(vec3(1.05,.94,.84),vec3(.71,.91,1.22),tint);
       vec3 silver=mix(vec3(.017,.024,.038),stone*.94,day);
       vec3 offices=mix(fabric,mix(room,room*.31+refl*shade,.87*day),inside);
@@ -79,6 +79,7 @@ export const skylineGLSL=`
     color+=vec3(.087,.056,.034)*(1.-day)*exp(-.114*max(0.,p.y))*(.2+lamp);
     float air=.46*(1.-exp(-d*.0021))+.51*(1.-exp(-d*.00031));
     air=mix(air,1.,wet*(1.-exp(-d*.00078))*.57);
+    air*=1.-.28*day*wet*(1.-exp(-.036*max(0.,p.y-3.)))*(1.-smoothstep(400.,1400.,d));
     return mix(color,haze,air);
   }`;
 

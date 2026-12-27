@@ -2,7 +2,7 @@ import {dimensions} from './collision.js';
 import {coachwork,validFleet,fleetStyle,fleetBody,fleetPaint,fleetTrim,fleetLabels,fleetPlate,deliverySide,cabLight} from './vehicles/fleet.js';
 import {support} from './vehicles/ground.js';
 import {contact as tireContact} from './vehicles/scrub.js';
-import {registerCabin,windowOpticsGLSL} from './vehicles/cockpit.js';
+import {registerCabin,windowOpticsGLSL,windscreenEdges} from './vehicles/cockpit.js';
 import {zones} from './vehicles/damage.js';
 import {parts as panel,recoil} from './vehicles/crumple.js';
 import {setBodywork,measureHeadlamps,prepareImpact} from './vehicles/bodywork.js';
@@ -322,6 +322,30 @@ function rainTexture() {
   return texture;
 }
 
+// A low-frequency reflection map of the upper cabin. Kept in a free
+// 112-pixel atlas tile, alongside the registrations. +Z points down here.
+function dashImprint(ctx){
+  ctx.save();
+  ctx.translate(6,390);ctx.scale(110,109);
+  const tone=ctx.createLinearGradient(0,0,.02,1);
+  for(const [v,c] of [[0,'#30343c'],[.2,'#788290'],[.58,'#65717a'],[1,'#1e2632']])tone.addColorStop(v,c);
+  ctx.fillStyle=tone;ctx.fillRect(-.015,-.015,1.03,1.03);
+  const pad=(x,z,w,h,r)=>{
+    ctx.beginPath();ctx.roundRect(x-w/2,z-h/2,w,h,r);
+    ctx.fillStyle='#232932';ctx.fill();ctx.strokeStyle='#a3abb0';ctx.lineWidth=.009;ctx.stroke();
+  };
+  pad(.5,.464,.179,.264,.038);
+  for(const s of [-1,1]){
+    pad(.5+s*.415,.31,.07,.19,.034);
+    pad(.5+s*.207,.749,.325,.071,.022);
+    for(let i=1;i<=11;i++){
+      ctx.fillStyle='#646872';ctx.fillRect(.5+s*(.051+.025*i),.72,.004,.06);
+    }
+  }
+  ctx.fillStyle='#353943';ctx.beginPath();ctx.ellipse(.731,.015,.113,.261,0,0,2*PI);ctx.fill();
+  ctx.restore();
+}
+
 function carAtlas() {
   const canvas = document.createElement('canvas');
   canvas.width = 1024;
@@ -367,6 +391,7 @@ function carAtlas() {
   label(policeRect,'경 찰   POLICE','#fff','#0d54ad',72);
   label(taxiRect,'TAXI','#152030','#ffe7a4',84);
   fleetLabels(ctx,label);
+  dashImprint(ctx);
   instruments(ctx);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -455,6 +480,12 @@ function carMaterial(uniforms,sport,glazing=false) {
       ${windowOpticsGLSL}
     ` +
       shader.fragmentShader
+        .replace('#include <map_fragment>', `
+          // These UVs carry windscreen edge distances instead of paint.
+          if(abs(vPart.z+2.)>.1){
+            #include <map_fragment>
+          }
+        `)
         .replace('#include <color_fragment>', `
           #include <color_fragment>
           bool windowPane=vPart.z<-.5, body=vPart.z>.5;
@@ -537,9 +568,10 @@ function carMaterial(uniforms,sport,glazing=false) {
           if(hitCount>0)finishImpact(vPanel,vBend,vPart,halfSize,flake,diffuseColor.rgb,scuff,slope);
           if(cockpitView>.5&&vPart.z>.03&&vPart.z<.046&&vPart.w<.5){
             vec2 leatherUV=vec2(vPanel.x+.42*vPanel.y,vPanel.z+.49*vPanel.y);
-            vec3 hide=texture2D(waterMap,leatherUV*4.62).rgb;
-            diffuseColor.rgb*=.95+.28*flake+.11*hide.y;
-            slope+=(hide.rg-.5)*.085;
+            vec4 hide=texture2D(waterMap,leatherUV*2.14);
+            float nap=hide.a-.5;
+            diffuseColor.rgb*=1.+.28*flake+.39*nap;
+            slope+=vec2(nap,flake)*.16;
           }
           if(abs(vPart.z-.037)<.004) {
             vec2 panelUV=vec2(vPanel.x,vPanel.y-vPanel.z*.49)*197.;
@@ -659,10 +691,32 @@ function carMaterial(uniforms,sport,glazing=false) {
             outgoingLight+=vec3(.63,.81,1.)*rim*(.135+.24*fresnel);
             outgoingLight *= 1.-wet*film.b*.25;
           }
-          if(streetStrength>.5 && abs(vPart.z)>.05 && tyre<.5) {
-            vec3 ray=inverseTransformDirection(reflect(-viewDir,normal),viewMatrix);
-            float mip=windowPane?.11:body?mix(.72,.19,wet)+1.08*skirt:roughnessFactor*7.;
-            vec3 reflected=textureLod(streetCube,ray,mip).rgb;
+          if(streetStrength>.5 && abs(vPart.z)>.05 && tyre<.5 && !(cockpitView>.5&&windowPane)) {
+            // The broad door pressing has a crown above the concave lower
+            // swage. Resolve that curvature in the lacquer instead of a
+            // flat reflection across the low vertex-count upper door.
+            vec3 coatNormal=normal;
+            if(body){
+              vec3 upAxis=viewMatrix[1].xyz;
+              float shoulder=vPanel.y-.016*abs(vPanel.z)+.023*vPanel.z;
+              float roll=mix(-.196,.154,smoothstep(.28,.723,shoulder));
+              roll+=.046*smoothstep(.709,.774,shoulder)-.025*smoothstep(.753,.804,shoulder);
+              float side=smoothstep(.73,.94,abs(localSurface.x))*
+                (1.-smoothstep(.145,.43,abs(localSurface.y)));
+              float intact=1.-smoothstep(.004,.102,length(vBend.xyz));
+              float curve=(roll-dot(normal,upAxis))*.92*side*intact;
+              coatNormal=normalize(normal+upAxis*curve);
+            }
+            vec3 ray=inverseTransformDirection(reflect(-viewDir,coatNormal),viewMatrix);
+            // The street probe deliberately omits the road. Below its
+            // horizon, use rough, attenuated reflected street colours.
+            // Otherwise the sky leaks into every downward-facing door.
+            float road=body?1.-smoothstep(-.158,.034,ray.y):0.;
+            vec3 lookup=ray;
+            if(body)lookup.y=max(.019,abs(ray.y)*mix(1.,.5,road));
+            float mip=windowPane?.11:body?mix(.56,.21,wet)+1.75*road+.71*skirt:roughnessFactor*7.;
+            vec3 reflected=textureLod(streetCube,lookup,mip).rgb;
+            reflected=mix(reflected,reflected*(.181+.211*wet)+vec3(.013,.016,.018),road);
             // Billboards in the HDR probe can exceed display white by an order of
             // magnitude. Roll off those peaks before mixing in the pane's Fresnel.
             float strength=max(max(reflected.r,reflected.g),reflected.b);
@@ -673,8 +727,8 @@ function carMaterial(uniforms,sport,glazing=false) {
               // Separate the neutral air/lacquer interface from the
               // coloured metallic base. Grazing panels catch the skyline,
               // while vertical doors retain pigment on a bright street.
-              float clear=.046+.046*wet+fresnel*(.64+.15*wet);
-              float pigment=.22*(1.-fresnel);
+              float clear=.065+.048*wet+fresnel*(.64+.15*wet);
+              float pigment=.265*(1.-fresnel);
               metalTint=clear+pigment*sqrt(max(diffuseColor.rgb,vec3(0.)));
               intensity=mix(.36,1.,up)*(1.-.54*skirt);
             }
@@ -716,16 +770,7 @@ function carMaterial(uniforms,sport,glazing=false) {
               diffuseColor.a+=shade*(1.-diffuseColor.a)*.61;
               outgoingLight*=1.-shade*.21;
               if(clearPane>.5){
-                // Ceramic frit shields the bonded edge and the sensor behind the mirror.
-                float rise=bladePitch.z+.025-vPanel.z;
-                float halfWidth=bladePitch.x<.72?.829-.117*rise:.793-.171*rise;
-                float sideEdge=halfWidth-abs(vPanel.x);
-                float margin=min(rise,sideEdge);
-                vec2 dots=vec2(vPanel.x,rise)*165.;
-                float pitch=length(fract(dots)-.5);
-                float screenDoor=(1.-smoothstep(.14,.34,pitch))*(1.-smoothstep(.28,.84,fwidth(dots.x)));
-                float frit=(1.-smoothstep(.014,.048,margin))*screenDoor;
-                frit=max(frit,1.-smoothstep(.007,.017,margin));
+                float frit=ldBond(vMapUv,vPanel);
                 diffuseColor.a=mix(diffuseColor.a,.945,frit);
                 outgoingLight*=1.-.65*frit;
               }
@@ -742,7 +787,12 @@ function carMaterial(uniforms,sport,glazing=false) {
             float glancing=1.-smoothstep(.06,.58,incidence);
             diffuseColor.a=.061+.055*sideGlass+.045*glancing+.43*wet*film.b;
             outgoingLight=vec3(.005,.012,.019)+vec3(.31,.39,.44)*wet*max(0.,slope.y+.33*slope.x);
-            interiorOptics(vPanel,vPart,rainUV,film,outgoingLight,diffuseColor.a);
+            float daylight=.52;
+            #ifdef USE_ENVMAP
+              daylight=smoothstep(.32,.91,envMapIntensity);
+            #endif
+            vec3 through=inverseTransformDirection(-viewDir,viewMatrix);
+            interiorOptics(vPanel,vPart,rainUV,film,vMapUv,localSurface,through,map,daylight,outgoingLight,diffuseColor.a);
           }
           if(body) {
             // A little of the tail-lamp energy reflects off the adjacent lacquer.
@@ -755,6 +805,24 @@ function carMaterial(uniforms,sport,glazing=false) {
             // Roof overhang and the lower door cards occlude direct street light.
             outgoingLight*=mix(.14,.49,smoothstep(.42,1.23,vPanel.y));
             outgoingLight+=interior.x*vec3(.001,.003,.004)*smoothstep(.47,1.03,vPanel.y);
+            if(cockpitView>.5){
+              // Occlusion falls off from the window seal, outer door and
+              // instrument brow. A low strip of footwell light grazes the
+              // moulded lower edge without bleaching out the top pad.
+              bool tall=halfSize.y>2.45;
+              float shelf=tall?.954:.81;
+              float start=tall?1.284:.559;
+              float u=(vPanel.z-start)/(tall?.783:.663);
+              float pad=smoothstep(.0,.044,vPanel.y-shelf)*smoothstep(-.112,.061,u);
+              float side=1.-smoothstep(.567,.794,abs(vPanel.x));
+              float slot=smoothstep(.61,.98,u);
+              vec2 brow=(vPanel.xz-vec2(tall?.41:.374,start+.018))*vec2(4.43,5.8);
+              float scoop=1.-smoothstep(.75,1.26,length(brow));
+              float form=(.83+.48*side)*(1.-.66*slot)*(1.-.6*scoop);
+              outgoingLight*=mix(1.,form,pad);
+              vec2 strip=vec2(vPanel.y-shelf+.049,vPanel.z-start+.018);
+              outgoingLight+=vec3(.004,.026,.037)*interior.x*exp(-620.*dot(strip,strip));
+            }
           }
           #ifdef USE_INSTANCING
             // The wheel well shadows the upper part of each wheel.
@@ -1026,6 +1094,8 @@ function greenhouse(b,spec,panes) {
     return [width(z)*.906-rise*(van?.107:spec.crossover?.173:spec.estate?.246:spec.liftback?.286:.35),height(z)-min(rise*.36,.069),z];
   };
   const pillarThickness = sport ? .081 : .059;
+  const headlining=finishes(0x343941,.72,.018,.028);
+  const piping=finishes(0x48464a,.62,.12,.025);
   const sideAt = (z,t,offset=0) => {
     const [x,y] = roofEdge(z);
     return [lerp(width(z)*.904,x,t)+offset,lerp(baseY(z),y,t),z];
@@ -1041,7 +1111,31 @@ function greenhouse(b,spec,panes) {
           [s*(w-pillarThickness),lerp(t,y,.48),z],[s*(w-.021),lerp(t,y,.69),z],[s*w,y,z]];
       });
       const centre=strips.map(r=>r.slice(0,4));
-      if(mat===glass)panes.grid(centre,a===front?windscreen:glass,s<0);
+      if(mat===glass){
+        const first=panes.uv.length;
+        panes.grid(centre,a===front?windscreen:glass,s<0);
+        if(a===front){
+          windscreenEdges(panes.uv,first,centre,end);
+          // A padded, folded return follows the glass to its lower seal.
+          // The inside of the pillar is wider than the painted outside.
+          const lining=strips.map((r,i)=>{
+            const [x,y,z]=r[3],t=i/(strips.length-1);
+            const w=abs(x),outer=abs(r[5][0]);
+            return [[s*w,y-.007,z-.006],[s*(w-.002),y-.021,z-.016],
+              [s*(w+.009),y-.037,z-.037],[s*(outer-.029),r[5][1]-.041,z-.053],
+              [s*(outer-.009),r[5][1]-.033-t*.023,z-.049],[s*outer,r[5][1]-.014,z-.023]];
+          });
+          b.grid(lining,headlining,s>0);
+          b.line(lining.map(r=>r[1]),.004,black);
+          b.line(lining.map(r=>r[2]),.0013,piping);
+          b.line(lining.map(r=>r[4]),.005,black);
+          const foot=lining.at(-1);
+          b.grid([foot,foot.map(([x,y,z])=>[x-s*.024,y-.042,z-.063])],black,s>0);
+          const cowl=centre.at(-1).map(([x,y,z])=>[x,y-.012,z-.016]);
+          b.line(cowl,.013,black);
+          b.line(cowl.map(([x,y,z])=>[x,y-.004,z-.018]),.005,graphite);
+        }
+      }
       else {
         b.grid(centre,mat,s<0);
         b.grid(centre.map(r=>r.map(([x,y,z])=>[x,y-.028,z])),black,s>0);
@@ -1174,6 +1268,9 @@ function greenhouse(b,spec,panes) {
     b.line([-.83,-.49,-.24,0,.26,.57,.83].map(t=>line(t,.021)),.0053,arm);
     b.line([onScreen(pivot,end-.025,.02),line(.405,.022),line(0,.025)],.009,arm);
     b.line([line(-.074,.024),line(.071,.024)],.012,joint);
+    b.line([line(-.62,.013),line(-.43,.021),line(-.067,.025),line(.31,.021),line(.56,.013)],.0037,arm);
+    b.box(...line(0,.022),.032,.011,.017,joint);
+    b.box(...onScreen(pivot,end-.022,.017),.052,.024,.039,black);
   }
   // Roof antenna and the low strip inside the rear glass.
   if (!van&&!spec.longRoof&&!spec.liftback) {

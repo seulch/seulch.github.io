@@ -1,3 +1,5 @@
+import {reflectedBlockGLSL} from './window-cast.js';
+import {rainSkyGLSL} from './sky-state.js';
 import {displayGLSL,spillGLSL} from './shopfront-light.js';
 import {roadWear} from './carriageway.js';
 import {signalVertex} from './traffic.js';
@@ -13,6 +15,7 @@ import {parkFloor} from './parkland.js';
 const common=`
   uniform sampler2D lightField,asphalt,normalField,mirror;
   uniform float wet,day,hour,clock,mirrorPass;
+  ${rainSkyGLSL}
   uniform mat4 mirrorVP;
   uniform vec4 head,blueLight;
   uniform vec4 failedLamps[4];
@@ -54,11 +57,15 @@ const common=`
     // Soft blue skylight in the distance, warmer aerosol glare into the sun.
     // Rain increases extinction and recovers the longer veil on wet roads.
     float weather=mix(.000011,.000022,wet);
-    float mist=1.-exp(-(weather*min(268.,d)+.00074+.00032*wet)*d*(1.-(.708-.194*wet)*day));
+    // A low layer of spray obscures the bases of buildings before the
+    // floors above it. Preserve the density along the road itself.
+    float height=1.-exp(-max(0.,wp.y-3.)*.054);
+    float mist=1.-exp(-(weather*min(268.,d)+.00074+.00032*wet)*d*
+        (1.-(.708-.194*wet)*day)*(1.-height*day*(.21+.32*overcast)));
     float forward=max(0.,dot(wp-cameraPosition,solarAxis)/max(.01,d));
     float scatter=forward*forward;
     scatter*=scatter;
-    return mix(c,haze+solarColor*vec3(.39,.351,.29)*scatter*day*(1.-.74*wet),mist);
+    return mix(c,haze+solarColor*vec3(.39,.351,.29)*scatter*day*(1.-.74*wet)*(1.-.91*overcast),mist);
   }
   vec2 hash2(vec2 p){
     vec3 a=fract(vec3(p.xyx)*vec3(.1031,.11369,.13787));
@@ -145,7 +152,17 @@ const blockFS=common+skylineGLSL+`
   uniform sampler2D atlas,sunrise,noon,edgeAtlas,hotelAtlas;
   uniform samplerCube streetProbe;
   ${displayGLSL}
+  ${reflectedBlockGLSL}
   uniform vec3 probeOrigin;
+  vec3 skyInGlass(vec3 ray,vec2 uv,float mip){
+    vec3 c=vec3(0.);
+    if(overcast<1.){
+      c=textureLod(noon,vec2(uv.x,clamp(uv.y,.506,.994)),mip).rgb;
+      if(day<.92)c=mix(textureLod(sunrise,uv,2.2).rgb,c,smoothstep(.33,.92,day));
+    }
+    if(overcast>0.)c=mix(c,rainySky(textureLod(noon,rainUV(ray),mip).rgb),overcast);
+    return c;
+  }
   vec3 glazing(vec3 N,vec3 V,float distanceToEye,float mip){
     if(distanceToEye>55.||mirrorPass>.5)return vec3(0.);
     // Approximate the reflected ray hitting the building across the street.
@@ -260,7 +277,7 @@ const blockFS=common+skylineGLSL+`
     vec3 spill=L.rgb*(.72+.43*contact)*groundFalloff;
     vec3 skyFill=(.075+.31*sky)*vec3(.56,.73,1.12);
     vec3 lighting=skyFill+spill*(1.-.953*day)+.043;
-    lighting+=day*((.48+.87*sky)*vec3(.79,.94,1.16)+lambert*(3.31-1.78*wet)*solarColor*vec3(1.,.875,.695));
+    lighting+=day*((.48+.87*sky)*vec3(.79,.94,1.16)*(1.-.14*overcast)+lambert*(3.31-1.78*wet)*(1.-.84*overcast)*solarColor*vec3(1.,.875,.695));
     lighting+=headlights(wp)+emergency(wp)*.8;
     float shadowing=shadeAt(wp,N);
     float ambient=.43+.57*contact;
@@ -272,7 +289,7 @@ const blockFS=common+skylineGLSL+`
       vec3 ray=reflect(-V,N);
       vec2 skyUV=vec2(.638+(atan(ray.z,ray.x)-atan(solarAxis.z,solarAxis.x))/6.283185,
         .501+asin(clamp(ray.y,-1.,1.))/3.14159);
-      vec3 outside=mix(haze*.27,textureLod(noon,skyUV,2.1).rgb,smoothstep(-.05,.44,ray.y));
+      vec3 outside=mix(haze*.27,skyInGlass(ray,skyUV,2.1),smoothstep(-.05,.44,ray.y));
       c=base*(.62+.29*lobby)*(1.-day*.49)+base*base*(1.6+.9*lobby)*(1.-.94*day);
       c+=glazing(N,V,d,.74)*(.195+.31*fresnel)+day*outside*(.24+.38*fresnel)*(.65+.35*shadowing);
       c*=1.-.53*fresnel;
@@ -386,31 +403,27 @@ const blockFS=common+skylineGLSL+`
       vec3 coat=coating<.24?vec3(.51,1.01,.94):coating<.46?vec3(1.02,.852,.721):
         coating<.76?vec3(.62,.827,1.17):vec3(.93,.988,1.05);
       vec3 ray=reflect(-V,N);
+      vec2 bow=(suite-.5)*.012+sin(6.283185*cell)*vec2(.0048,.0031);
+      ray=normalize(ray+vec3(N.z*bow.x,bow.y,-N.x*bow.x)*(.42+.58*business));
+      vec4 across=vec4(0.);
+      if(windowCount>0&&d<139.&&mirrorPass<.5&&porch<.5){
+        across=opposite(wp,ray,d);
+        across.a*=1.-smoothstep(89.,139.,d);
+      }
       if(day>.005){
-        vec2 jitter=(suite-.5)*.0046+vec2(.00069,-.00173)*sin(3.14159*cell);
+        vec2 jitter=bow*.08;
         float angle=(atan(ray.z,ray.x)-atan(solarAxis.z,solarAxis.x))/6.283185;
         vec2 uv=vec2(angle+.638,.501+asin(clamp(ray.y,0.,1.))/3.14159)+jitter;
-        vec3 outside=textureLod(noon,uv,1.94).rgb;
-        if(day<.92)outside=mix(textureLod(sunrise,uv,2.2).rgb,outside,smoothstep(.33,.92,day));
+        vec3 outside=skyInGlass(ray,uv,1.94);
         float viewSky=smoothstep(-.04,.464,ray.y)*(.22+.78*sky);
         float shadow=mix(.55,1.,smoothstep(.0,.15,cell.y));
         vec3 fill=mix(haze*vec3(.113,.165,.184),outside*coat,viewSky);
         vec3 backing=finishId==3.?vec3(.44,.874,.831):
           finishId==5.?vec3(.471,.699,.939):finishId==6.?vec3(.986,.799,.61):vec3(.839,.903,.965);
-        // Opposite rooflines project onto the same virtual facade plane
-        // across adjacent panes. They slide naturally with the viewing ray.
-        vec3 plane=wp+ray*(34./max(.41,abs(dot(N,ray))));
-        float u=dot(plane.xz,vec2(N.z,-N.x))/27.+coating;
-        float face=floor(u);
-        vec2 other=hash2(vec2(face,coating*247.));
-        float rise=15.+other.x*other.x*71.;
-        float silhouette=(1.-smoothstep(rise-1.2,rise+1.2,plane.y))*smoothstep(.0,.025,min(fract(u),1.-fract(u)));
-        float row=smoothstep(.08,.22,fract(plane.y/3.94));
-        float column=smoothstep(.061,.127,fract(9.*u));
-        float band=1.-.42*row*column;
-        vec3 reflected=mix(vec3(.029,.046,.067),vec3(.151,.167,.191),other.y)*band*coat;
-        fill=mix(fill,reflected,.79*silhouette*(1.-smoothstep(83.,161.,d)));
-        float pane=.826+.154*suite.x+.046*staining;
+        // The reflected wall replaces the sky even where the street probe
+        // cannot see it. Keep a little transmission through the glass.
+        fill=mix(fill,across.rgb*coat,.93*across.a);
+        float pane=.88+.164*suite.x+.046*staining;
         // Spandrel glass behind the floor slab is darker and more diffuse
         // than a clear window but carries the same continuous skyline.
         vec3 skyGlass=day*fill*mix(vec3(1.),backing,business*.77)*pane;
@@ -418,10 +431,12 @@ const blockFS=common+skylineGLSL+`
         float spandrel=business*(1.-ceramic)*(.37+.41*curtain);
         masonry+=skyGlass*spandrel*(.293+.258*spec);
         float sunSpot=max(dot(ray,solarAxis)+jitter.x*.073,0.);
-        float gleam=pow(min(1.,sunSpot),785.)*shadowing*(1.-wet*.79);
+        float gleam=(1.-across.a)*pow(min(1.,sunSpot),785.)*shadowing*(1.-wet*.79)*(1.-.94*overcast);
         view+=solarColor*gleam*day*(.66+1.22*business);
         masonry+=solarColor*gleam*day*.123*spandrel;
       }
+      float darkOffice=(1.-day)*(.26+.56*curtain+.36*spec)*(1.-.58*occupied);
+      view+=across.rgb*coat*across.a*darkOffice;
       view+=spec*vec3(.017,.039,.056)*(sky+.26);
       // Recesses catch a sliver of ceiling light on the cill beneath an
       // occupied room. Keep this attached to the unit across every view.
@@ -546,7 +561,7 @@ const deckFS=common+`
     base*=1.-.185*polished-.25*rubber-.122*shoulder;
     varnish*=1.-.22*polished+.19*shoulder;
     vec3 light=(.132+.39*L.a)*vec3(.44,.62,.94)+L.rgb*(.91-.857*day);
-    light+=day*((.79+1.54*L.a)*vec3(.76,.887,1.14)+vec3(1.,.88,.734)*solarColor*solarAxis.y*(2.68-1.62*wet));
+    light+=day*((.79+1.54*L.a)*vec3(.76,.887,1.14)+vec3(1.,.88,.734)*solarColor*solarAxis.y*(2.68-1.62*wet)*(1.-.84*overcast));
     vec3 carLight=headlights(wp);
     light+=carLight*(1.-.83*day)+emergency(wp);
     float sh=shadeAt(wp,vec3(0.,1.,0.));
@@ -615,7 +630,7 @@ const deckFS=common+`
       float alpha=mix(.31+.22*filmRough,.055+.089*filmRough,wet);
       vec3 lights=lampSpec(lampA,V,microN,wp,alpha)+lampSpec(lampB,V,microN,wp,alpha);
       vec3 sunGlint=solarColor*vec3(1.,.886,.739)*lobe(microN,V,solarAxis,alpha);
-      vec3 sparkle=lights*(1.-day)*1.16+sunGlint*day*(1.82-.75*wet);
+      vec3 sparkle=lights*(1.-day)*1.16+sunGlint*day*(1.82-.75*wet)*(1.-.961*overcast);
       c+=min(vec3(3.2),sparkle)*sh*(.48+.75*wet)*(1.-smoothstep(26.,58.,d));
     }
     if(kind<1.1&&wet>.12&&d<43.){

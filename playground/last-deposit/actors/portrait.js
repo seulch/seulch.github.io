@@ -2,6 +2,37 @@
 // weights and mouth topology. The source mesh stays intact for the far LOD.
 const {abs,min,max}=Math;
 
+// Orthographic pigment projections share the six original head silhouettes.
+// Column, row (bottom up), pupil height and half-spacing, then center offset.
+export const portraits={
+  joon:[0,1,1.6483,.0323,.0023],mina:[1,1,1.6411,.035,.00065],tae:[2,1,1.6408,.0325,.0002],
+  patrol:[0,0,1.6268,.0337,0],student:[1,0,1.6506,.0323,.0007],elder:[2,0,1.648,.0348,.0015]
+};
+
+// Depth at the pupil on each close scan. The source socket contains deep
+// folds from the photographed eyelash line. A projected iris would otherwise
+// bend sharply over them, especially when viewed past the nose in profile.
+const corneaDepth={joon:.0756,mina:.07893,tae:.0846};
+function modelEyes(model,pos,norm,near,count,smoothstep,Vector3){
+  const [,,height,half,axis]=portraits[model],peak=corneaDepth[model];
+  const n=new Vector3(),tangent=new Vector3();
+  for(let i=0;i<pos.count;i++){
+    if(i<count&&!near.has(i))continue;
+    const x=pos.getX(i)-axis,y=pos.getY(i)-height,u=abs(x)-half;
+    if(abs(u)>.021||y<-.018||y>.013||pos.getZ(i)<.04)continue;
+    const fade=(1-smoothstep(abs(u),.009,.021))*(1-smoothstep(abs(y),.0048,y<0?.018:.013));
+    // A round sclera and a tighter central corneal cap. Flatten the curve
+    // approaching each canthus so it flows into the bridge and cheek.
+    const bulge=Math.exp(-10500*(u*u+y*y));
+    const lid=y<0?7:13;
+    const z=peak-.0014+.0014*bulge-.104*u+.05*y-19*u*u-lid*y*y;
+    pos.setZ(i,pos.getZ(i)*(1-fade)+z*fade);
+    tangent.set(Math.sign(x)*(.104+38*u+29.4*u*bulge),-.05+2*lid*y+29.4*y*bulge,1).normalize();
+    n.fromBufferAttribute(norm,i).lerp(tangent,fade).normalize();
+    norm.setXYZ(i,n.x,n.y,n.z);
+  }
+}
+
 export function refineHead(source,model,{Vector3,BufferAttribute,BufferGeometry,MathUtils}){
   const {smoothstep}=MathUtils;
   if(model!=='mina'&&model!=='joon'&&model!=='tae')return source;
@@ -44,15 +75,23 @@ export function refineHead(source,model,{Vector3,BufferAttribute,BufferGeometry,
     }
   }
 
-  const splits=new Map(),cuts=[],faces=[];
+  const [,,height,half,axis]=portraits[model];
+  const splits=new Map(),cuts=[];
+  const faces=[],near=new Set();
+  for(const i of ids){
+    const {x,y,z}=points[i].p;
+    if(z>.04&&abs(abs(x-axis)-half)<.021&&y>height-.018&&y<height+.013)near.add(i);
+  }
   const edge=(i,j)=>{
     const a=points[i],b=points[j];
     if(!a||!b||lipEdge.getX(i)||lipEdge.getX(j))return 0;
+    const fine=near.has(i)||near.has(j);
+    const len=a.p.distanceToSquared(b.p);
+    if(len<=(fine?.0032:.0115)**2)return 0;
     const key=min(i,j)*count+max(i,j);
     if(splits.has(key))return splits.get(key);
-    const len=a.p.distanceToSquared(b.p);
-    const mid=len>.0115**2?count+cuts.length:0;
-    if(mid)cuts.push([i,j]);
+    const mid=count+cuts.length;
+    cuts.push([i,j]);
     splits.set(key,mid);
     return mid;
   };
@@ -126,6 +165,7 @@ export function refineHead(source,model,{Vector3,BufferAttribute,BufferGeometry,
     v.addScaledVector(normal,rise);
     set(pos,count+k,v);set(norm,count+k,normal);
   }
+  modelEyes(model,pos,norm,near,count,smoothstep,Vector3);
   geo.setIndex(faces);
   return geo;
 }

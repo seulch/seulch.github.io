@@ -1,5 +1,5 @@
 import * as T from 'three';
-export {windowOpticsGLSL} from './window-optics.js';
+export {windowOpticsGLSL,windscreenEdges} from './window-optics.js';
 import {driverSeat,mirrorInterval,driverEye} from './camera-modes.js';
 
 const cabins=new WeakMap(), views=new WeakMap();
@@ -9,6 +9,7 @@ const {sin,cos,abs,min,max}=Math;
 // The seat, instruments and column all use this same sprung body transform.
 export function registerCabin(group,state){
   state.uniforms.filmMotion={value:new T.Vector4()};
+  state.uniforms.cabinEye={value:new T.Vector3()};
   cabins.set(group,state);
 }
 export function clearCockpit(camera){
@@ -42,6 +43,9 @@ export function placeDriver(camera,car,look,pitch,reduced){
   // The near plane is just ahead of the seated head and behind the steering
   // rim at full lock. Rotate the gaze independently around the driver's eye.
   const eye=driverEye(origin,seat,car.collision,reduced);
+  // A laminated reflection belongs to the glass, even when the spring,
+  // seat belt or the driver's view moves the eye off the nominal position.
+  uniforms.cabinEye.value.copy(eye);
   const inclination=seat.pitch+max(-.36,min(.48,pitch));
   aim.set(sin(look),-inclination,cos(look)).add(eye);
   skin.updateWorldMatrix(true,false);

@@ -10,7 +10,7 @@ const finish=(color,rough=.71,kind=.025,light=0,metal=.035)=>({
 });
 const leather=finish(0x252833,.52,.035), weave=finish(0x464749,.78,.038);
 const hide=finish(0x2b2a2e,.69,.038), charcoal=finish(0x15161b,.7), black=finish(0x090d14,.51);
-const grille=finish(0x383e45,.49,.043,0,.31),bevel=finish(0x555c62,.31,.02,0,.62);
+const grille=finish(0x33373c,.45,.043,0,.36),bevel=finish(0x555c62,.31,.02,0,.62);
 const stitch=finish(0x78726c), satin=finish(0x898c90,.32,.02,0,.72);
 const fabric=finish(0x363539,.85), trim=finish(0x363b45,.42,.02,0,.5);
 const glass=finish(0x17252d,.12,.238,0,.77);
@@ -213,6 +213,12 @@ export function trimCabin(b,spec) {
     b.grid([ring(1,.002),ring(.985,.007),ring(.94,.008)],black);
     b.grid([ring(.935,.008),ring(.91,.0085),ring(.89,.006)],bevel);
     b.grid([ring(.89,.006),ring(.67,.006),ring(.01,.006)],grille);
+    b.grid([ring(.936,.0083),ring(.918,.009),ring(.899,.0083)],satin);
+    if(!oval){
+      // A narrow brushed bridge over the rear line of the speaker guard.
+      const strip=(t,h)=>[-.073,.073].map(x=>dashPoint(x,t,h));
+      b.grid([strip(.375,.007),strip(.381,.01),strip(.396,.008)],bevel);
+    }
   }
   speaker(0,.464,.182,.132,false);
   for(const side of [-1,1]){
@@ -226,9 +232,35 @@ export function trimCabin(b,spec) {
       b.grid([.72,.792].map(t=>[dashPoint(x-.002,t,.007),dashPoint(x+.002,t,.007)]),charcoal);
     }
   }
+  // A recessed register faces each front passenger. The taper of the
+  // metal reveal continues into the sill trim on the doors.
+  for(const side of [-1,1]){
+    const x=side*.653,z=dash-.077;
+    const vent=(w,h,d)=>points(16,a=>[x+w*Math.sign(cos(a))*abs(cos(a))**.26,
+      y+.002+h*Math.sign(sin(a))*abs(sin(a))**.42,z+d]);
+    b.grid([vent(.084,.048,.032),vent(.08,.047,-.004),vent(.073,.042,-.014)],charcoal,true);
+    b.grid([vent(.074,.043,-.012),vent(.073,.04,-.016),vent(.069,.036,-.015)],satin,true);
+    b.grid([vent(.069,.036,-.015),vent(.067,.034,.002),vent(.001,.001,.002)],black,true);
+    for(let i=-2;i<=2;i++){
+      const w=.135-.008*abs(i);
+      b.box(x,y+.003+i*.012,z-.006,w,.006,.011,trim,.207);
+      b.box(x,y+.005+i*.012,z-.012,w-.004,.0017,.002,bevel);
+    }
+    b.box(x+.011*side,y+.001,z-.016,.029,.009,.015,black);
+    b.box(x+.011*side,y+.002,z-.024,.026,.006,.004,satin);
+    b.line([[side*.564,y-.048,z-.017],[side*.692,y-.048,z-.017]],.0021,bevel);
+    // An inset, directional slot washes the quarter-light with warm air.
+    const duct=(dx,t,h)=>dashPoint(side*(.856+dx),t,h);
+    b.grid([.478,.558,.661,.719].map(t=>[duct(-.036,t,.0045),duct(.043,t,.005)]),black,side<0);
+    for(let i=0;i<5;i++){
+      const t=.501+.045*i;
+      b.grid([[duct(-.035,t,.005),duct(.041,t,.005)],[duct(-.035,t+.011,.009),duct(.041,t+.011,.009)]],trim,side<0);
+    }
+    b.line([duct(-.043,.473,.005),duct(-.044,.706,.005),duct(.044,.718,.006)],.0015,bevel);
+  }
   b.box(0,y-.018,dash-.065,1.477,.023,.02,trim);
   b.line([[-.726,y-.052,dash-.067],[-.16,y-.032,dash-.078],[.725,y-.052,dash-.067]],.004,tint);
-  for(const x of [-.622,-.167,.173,.654]){
+  for(const x of [-.167,.173]){
     b.box(x,y-.113,dash-.064,.13,.057,.013,black);
     for(let i=-1;i<=1;i++)b.box(x,y-.113+i*.014,dash-.075,.126,.004,.013,satin);
   }
@@ -263,7 +295,9 @@ export function trimCabin(b,spec) {
   for(const s of [-1,1])b.line([[track,wheelY,wheelZ+.039],[track+s*.159,wheelY+.024,wheelZ+.054]],.008,trim);
   const z=van?1.135:sport?.286:.354;
   const mz=van?1.315:sport?.460:.517,my=van?1.623:roof-.154;
-  b.line([[0,crown-.073,z],[.083,my+.018,mz+.034]],.011,black);
+  // Mount the stem behind the mirror glass, including on the taller roof.
+  b.line([[.027,crown-.079,z+.051],[.079,my+.059,mz+.004],[.094,my+.043,mz+.032],[.094,my+.003,mz+.036]],.0085,black);
+  b.box(.04,crown-.077,z+.057,.091,.05,.088,charcoal,-.36);
   const mirror=(scale,d)=>points(24,a=>{
     const round=t=>Math.sign(t)*abs(t)**.29;
     const x=.121*round(cos(a))*scale,v=.035*round(sin(a))*scale;
@@ -272,6 +306,8 @@ export function trimCabin(b,spec) {
   b.grid([mirror(.01,.049),mirror(.75,.043),mirror(.97,.028),mirror(1,.012),
     mirror(.996,.002),mirror(.93,0)],black);
   b.grid([mirror(.93,.001),mirror(.005,.001)],glass);
+  b.box(.104,my-.036,mz+.006,.04,.006,.016,charcoal);
+  b.box(.108,my-.037,mz-.003,.006,.0014,.0018,cyan);
   b.box(0,crown-.047,z-.175,.137,.032,.207,charcoal);
   b.box(0,crown-.089,z+.007,.087,.077,.043,black,-.36);
   for(const s of [-1,1])b.box(s*.346,crown-.066,z-.181,.337,.027,.176,leather,.149);
