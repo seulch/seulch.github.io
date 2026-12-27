@@ -6,6 +6,8 @@ import {places,limits,streetSamples,rng,snapRoad,offset,road,heading,dist,clamp,
 import {approach,advance,passengerRoute,crossesVehicle,walkAround,crewDetour} from './transfer.js';
 import {recordDamage} from './vehicles/damage.js';
 import {makeSteam} from './vehicles/steam.js';
+import {makeWreckage} from './vehicles/wreckage.js';
+import {driveIntent,recoverTraffic} from './vehicles/handling.js';
 import {makeCar,updateCar,groundCar,setCarDamage,setCarColor,setCarOccupants,poseBoarding,posePassenger,finishBoarding} from './vehicles.js';
 import {makeActor,animateActor,setOutfit,trackFootContacts} from './actors.js';
 import {makeContacts} from './actors/contact.js';
@@ -256,6 +258,7 @@ export class StreetLife{
     this.onCrash=(c,event)=>this.crash(c,event);
     this.effects();
     this.steam=makeSteam(group);
+    this.wreckage=makeWreckage(group,ground);
     this.spawnStep();
     if(s.heat)this.raise(s.heat);
   }
@@ -478,24 +481,13 @@ export class StreetLife{
   }
   drive(dt,keys,parking=false,touch){
     const c=this.p.car,s=this.s;
-    const brake=parking||keys.has('Space')||!!touch?.brake;
+    const hand=!parking&&(keys.has('Space')||!!touch?.brake);
     const turn=parking?0:clamp(Number(keys.has('KeyA'))-Number(keys.has('KeyD'))+(touch?.x||0),-1,1);
     const throttle=Number(keys.has('KeyW')||!!touch?.gas)-Number(keys.has('KeyS')||!!touch?.reverse);
-    const stopping=c.speed*throttle<0;
-    const factor=c.type==='van'?.72:c.type==='tuner'?1.19:1;
-    const top=(31+s.engine*3)*factor;
-    c.steer=blend(c.steer,turn,10,dt);
-    if(brake||!throttle){
-      const drag=brake?23:2.25+abs(c.speed)*.095;
-      c.speed=Math.sign(c.speed)*max(0,abs(c.speed)-drag*dt);
-    }else{
-      c.speed+=throttle*dt*(stopping?20:(10+s.engine*1.7)*factor*(1-.63*abs(c.speed)/top));
-      c.speed=clamp(c.speed,-10,top);
-    }
-    if(brake&&abs(c.speed)>7&&this.skid<=0){this.audio.fx('brake');this.skid=.5;}
-    const rate=c.steer*clamp(c.speed/5,-1,1)*(1.92-abs(c.speed)*.022)*(brake?1.6:1);
+    const rate=driveIntent(c,dt,throttle,turn,hand,parking,wetness(s),s.engine);
+    if(hand&&abs(c.speed)>7&&this.skid<=0){this.audio.fx('brake');this.skid=.5;}
     this.moveCar(c,dt,rate);
-    c.brake=brake||stopping;c.roll=blend(c.roll||0,c.steer*c.speed*.0015,8,dt);
+    c.roll=blend(c.roll||0,clamp(rate*c.speed,-c.lateralGrip,c.lateralGrip)*.0022,8,dt);
     this.p.x=c.x;this.p.z=c.z;this.p.yaw=c.yaw;this.p.speed=roadSpeed(c);
   }
   walkPlayer(dx,dz){
@@ -503,6 +495,7 @@ export class StreetLife{
   }
   moveCar(c,dt,rate){
     const before=c.folded||0;
+    if(c!==this.p.car&&(c.recover||c.spin||c.slip||c.task==='parked'))c.roadWet=wetness(this.s);
     const result=travel(c,dt,rate,this.cars,this.props,this.onProp,this.onCrash);
     if(c===this.p.car&&c.folded!==undefined&&before!==c.folded)this.audio.fx('crash',.16,'metal',abs(c.speed));
     return result;
@@ -511,6 +504,7 @@ export class StreetLife{
     const player=this.p.car,{other}=event;
     const involved=c===player||other&&other===player;
     if(!involved&&dist(c,this.p)>70)return;
+    if(event.material==='streetlamp'||event.material==='utility pole')this.ground?.hitLamp?.(event);
     if(involved&&event.approach>2.4&&(c===player?other:c)?.task==='patrol')this.raise(max(2,this.s.heat));
     // Respond to each contact at its actual point in the sweep. A rear-end
     // collision may push a second car into a third in the same tick.
@@ -518,7 +512,11 @@ export class StreetLife{
       const last=car.collision;
       if(last&&last.age<.31&&Math.hypot(last.x-hit.x,last.z-hit.z)<1.6&&hit.loss<last.severity*23+2)return;
       const {severity,material,slide}=markImpact(car,hit);
-      if(recordDamage(car,hit))setCarDamage(car.model,car.damage);
+      if(recordDamage(car,hit)){
+        const bumper=car.model.userData.bumper,missing=bumper.missing||0;
+        setCarDamage(car.model,car.damage);
+        this.wreckage.emit(car,hit,bumper.missing&~missing);
+      }
       if(car===player){
         if(hit.loss>4.1)this.hurt(injury(hit.loss));
         this.audio.fx('crash',severity,material,slide);
@@ -551,7 +549,13 @@ export class StreetLife{
         dist(c,places.garage)<48&&dot(c,places.garage)>0)stop=true;
       if(!stop)stop=this.cars.some(o=>o!==c&&o.active&&abs(o.x-c.x)<8&&abs(o.z-c.z)<8&&
         lateral(c,o)<1.72&&dot(c,o)>0&&dot(c,o)<6.6);
-      c.brake=stop;c.speed=blend(c.speed,stop?0:c.cruise,stop?6:1.3,dt);
+      c.brake=stop;
+      const pace=blend(c.speed,stop?0:c.cruise,stop?6:1.3,dt);
+      if(c.rejoin>0){
+        // Reapply the throttle progressively after the driver recovers.
+        c.speed+=clamp(pace-c.speed,-9*dt,(6.1-c.rejoin*2.4)*dt);
+        c.rejoin=max(0,c.rejoin-dt);
+      }else c.speed=pace;
       c.stuck=stop?c.stuck+dt:0;
       steerLane(c,false,dt,0,0,this);
       if(dist(c,p)>165||c.stuck>10&&dist(c,p)>28)this.recycle(c,false);
@@ -868,7 +872,7 @@ export class StreetLife{
       if(c.collision&&(c.collision.age+=dt)>1.35)c.collision=null;
       if(!c.active||c===p.car)continue;
       if(c.recover>0&&c.task!=='parked'){
-        c.recover=max(0,c.recover-dt);c.brake=true;
+        recoverTraffic(c,dt);c.brake=true;
         c.steer=blend(c.steer,0,6,dt);
         if(c.recover<=0)continue;
       }else if(c.task!=='parked')continue;
@@ -951,6 +955,7 @@ export class StreetLife{
       }
     }
     this.steam(this.cars,p,dt,quality);
+    this.wreckage.tick(this.cars,p,dt);
     this.contacts.update(false,dt,rain,quality);
     for(const f of this.trails)if(this.time>=f.userData.expire)f.visible=false;
     this.muzzle.intensity*=.52;

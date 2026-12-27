@@ -1129,7 +1129,7 @@ export async function createInteriors(scene,city) {
   const baked={value:0};
   function fetchBake(id){
     if(!bakes.has(id)){
-      const texture=loader.load(new URL('./interiors/'+id+'-light.webp?v=12',import.meta.url).href);
+      const texture=loader.load(new URL('./interiors/'+id+'-light.webp?v=13',import.meta.url).href);
       texture.flipY=false;
       texture.generateMipmaps=false;
       texture.minFilter=T.LinearFilter;

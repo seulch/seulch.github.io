@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {places,streetSamples,rng} from './map.js';
+import {places,rng} from './map.js';
 import * as streetMap from './map.js';
 import {streetPlan,poseLoose} from './street-obstacles.js';
 
@@ -202,7 +202,7 @@ class Section {
 // One reusable quad for the halo and the pool of light. Each placement is
 // eight floats. Sector culling keeps distant lamps off the GPU entirely.
 function lampBatch(){
-  const pos=[],colors=[],size=[];
+  const pos=[],colors=[],size=[],heads=[];
   function glow(x,y,z,r,color,power,ground=false,downlight=false){
     pos.push(x,y,z);size.push(ground?-r:r);
     colors.push(color[0],color[1],color[2],downlight?-power:power);
@@ -215,13 +215,23 @@ function lampBatch(){
     geometry.setAttribute('center',new T.InstancedBufferAttribute(new Float32Array(pos),3));
     geometry.setAttribute('tint',new T.InstancedBufferAttribute(new Float32Array(colors),4));
     geometry.setAttribute('extent',new T.InstancedBufferAttribute(new Float32Array(size),1));
+    for(const {first,light} of heads){
+      const {center,tint}=geometry.attributes;
+      light.halos={first,center,tint};
+    }
     geometry.instanceCount=size.length;
     const box=new T.Box3().setFromArray(pos).expandByScalar(10);
     geometry.boundingSphere=box.getBoundingSphere(new T.Sphere());
     const mesh=new T.Mesh(geometry,material);mesh.renderOrder=2;
     return mesh;
   }
-  return {glow,build};
+  function lamp(light){
+    const tone=light.wide?[.55,.86,1]:[1,.63,.28];
+    heads.push({first:size.length,light});
+    glow(light.x,light.y+.01,light.z,2.1,tone,.205);
+    glow(light.x,.03,light.z,5.2,tone,.069,true);
+  }
+  return {glow,build,lamp};
 }
 function lampMaterial(day){
   return new T.ShaderMaterial({
@@ -741,17 +751,6 @@ function frame(section,origin,yaw=origin.yaw){
   return [local,{glow}];
 }
 
-function shadeLamps(lights,p){
-  const {x,z,yaw,width,oneway}=p;
-  const dx=-Math.cos(yaw),dz=Math.sin(yaw);
-  const tone=width>=10?[.55,.86,1]:[1,.63,.28];
-  for(let s=1;s>=(oneway?1:-1);s-=2){
-    const d=s*(width/2+.5-2.4);
-    lights.glow(x+dx*d,6.89,z+dz*d,2.1,tone,.205);
-    lights.glow(x+dx*d,.03,z+dz*d,5.2,tone,.069,true);
-  }
-}
-
 // Static detail close to a wall has its own short draw distance. The wheels,
 // fairings, fork and cargo case all share the sign atlas and a single mesh.
 function courier(b,variant){
@@ -1022,7 +1021,7 @@ export async function dressStreets(world,environment){
   // behind the overlook. No piers extend into either of the driving lanes.
   footbridge(...at(plan.bridge));
 
-  for(const p of streetSamples)shadeLamps(sector(p).lamps,p);
+  for(const [site,light] of world.userData.lamps.lookup)sector(site.p).lamps.lamp(light);
   for(const {frame,p} of plan.gantries)gantry(...at(frame),destination(p),p.width,p.oneway);
   for(const frame of plan.stops)busStop(...at(frame),0,0,-1);
   // Small, separately pivoted meshes for the few movable items. Their

@@ -10,6 +10,7 @@ import {tireSpray} from './splash.js';
 import {streetProps} from './street-props.js';
 import {roadPaint} from './boulevard.js';
 import {streetlamp,treeWell,utilityLines} from './roadside.js';
+import {lampDamage} from './lamp-damage.js';
 import {avenue} from './avenue.js';
 import {makeFoliage} from './foliage.js';
 import {makeRoomLight} from './room-light.js';
@@ -69,15 +70,17 @@ function plant(batch,point,h,id){
     batch.face(0,0,-.02,width,height,Math.cos(a),Math.sin(a),'#b4babe',rect);
   }
 }
-function makeSector(q,mat,leaves,glassMat,ground){
+function makeSector(q,mat,leaves,glassMat,ground,lamps){
   const batch=new Batch(),trees=new Batch(),glass=new Batch();
   trees.plants=q.plants=[];
   if(!q.profiled)batch.curb=ground.curb;
   for(const r of q.roads)roadPaint(batch,r);
   q.profiled=true;
-  for(const {p,x,side,transformer,planting} of q.lights){
+  const spans=[];
+  for(const site of q.lights){
+    const {p,x,side,transformer,planting}=site;
     batch.origin(p,p.yaw);
-    streetlamp(batch,p,side,transformer);
+    spans.push(streetlamp(batch,p,side,transformer));
     if(planting){
       treeWell(batch,p,x);
       plant(trees,planting,planting.h,planting.variant);
@@ -103,6 +106,7 @@ function makeSector(q,mat,leaves,glassMat,ground){
   const result=[];
   if(batch.idx.length){
     const block=batch.mesh(mat);
+    for(let i=0;i<q.lights.length;i++)lamps.bind(q.lights[i],block.geometry.attributes,spans[i]);
     // One packed orientation per vertex keeps distant rooms pinned to the
     // parcel. Recovering an angle from screen derivatives flickers at 150 m.
     const heading=new Int16Array(batch.v.length/3);
@@ -125,6 +129,7 @@ function makeSector(q,mat,leaves,glassMat,ground){
 }
 function citySectors(world,mat,leaves,glassMat,ground){
   const nearby=avenue(world,mat.uniforms);
+  const lamps=world.userData.lamps;
   const groups=new Map(),size=streetSectorSize,active=new Set();
   // Mesh lifetimes belong to this scene. The placement arrays are shared
   // with collision and remain unchanged when a district unloads.
@@ -132,7 +137,7 @@ function citySectors(world,mat,leaves,glassMat,ground){
   let lastX,lastZ,lastQ;
   const pending=[];
   function build(q,p){
-    q.items=makeSector(q,mat,leaves,glassMat,ground);
+    q.items=makeSector(q,mat,leaves,glassMat,ground,lamps);
     active.add(q);
     for(const mesh of q.items){
       mesh.visible=mesh.material!==glassMat||dist(p,q)<147;
@@ -154,6 +159,7 @@ function citySectors(world,mat,leaves,glassMat,ground){
     for(const q of active){
       const d=dist(p,q);
       if(d>limit+190){
+        lamps.release(q);
         for(const mesh of q.items){world.remove(mesh);mesh.geometry.dispose();}
         q.items=q.plants=null;active.delete(q);
       }else for(const mesh of q.items)mesh.visible=d<(mesh.material===glassMat?147:limit+68);
@@ -227,46 +233,49 @@ export async function createCity(renderer,scene){
   const movingLights=roadLighting(u),props=streetProps(world),spray=tireSpray(world,u);
   const leaves=makeFoliage(toTex(tree,true),u);
   const ground=wheelGround(surfaces);
-  const update=citySectors(world,mat,leaves,makeShopGlass(u),ground),showWires=utilityLines(world,streetSamples);
+  const lamps=world.userData.lamps=lampDamage(streetPlan(streetMap),streetMap.inside);
+  ground.hitLamp=lamps.hit;
+  const update=citySectors(world,mat,leaves,makeShopGlass(u),ground),showWires=utilityLines(world,streetSamples,lamps);
   const landGroup=new T.Group();world.add(landGroup);
   land(landGroup,surfaces,deck);
   const street=new T.Mesh(new T.PlaneGeometry(6800,5400),deck(0));street.rotation.x=-Math.PI/2;world.add(street);
   const shopLight=new T.PointLight(0x89ceff,28,11);scene.add(shopLight);
   const nightLamp=new T.Color(0xffb561),whiteLamp=new T.Color(0xb1e4ff);
   let lastX=Infinity,lastZ=Infinity,nearest,second;
-  const lampPositions=[];
-  for(const p of streetSamples)for(const side of p.oneway?[-1]:[-1,1])
-    lampPositions.push({...offset(p,p.yaw,0,side*(p.width/2-1.9)),wide:p.width>=10});
+  const lampPositions=lamps.lights;
   // The nearest lights also scatter in the air between the eye and visible surfaces.
   const airLights=Array.from({length:6},()=>new T.Vector4(0,-999,0,0));
   const neighbors=[];
-  function lightPlayer(player,daylight){
-    if(Math.abs(lastX-player.x)+Math.abs(lastZ-player.z)>1.65){
+  function lightPlayer(player,daylight,time){
+    if(lamps.update(time)||Math.abs(lastX-player.x)+Math.abs(lastZ-player.z)>1.65){
       lastX=player.x;lastZ=player.z;neighbors.length=0;
+      u.failedCount.value=lamps.outages(player,u.failedLamps.value);
       for(const light of lampPositions){
+        if(!light.output)continue;
         const dx=light.x-lastX,dz=light.z-lastZ,dd=dx*dx+dz*dz;
         if(dd<4900){light.dist=dd;neighbors.push(light);}
       }
       if(neighbors.length<2){
         for(const light of lampPositions){
+          if(!light.output)continue;
           const d=(light.x-lastX)**2+(light.z-lastZ)**2;
           if(d>=4900){light.dist=d;neighbors.push(light);}
         }
       }
       neighbors.sort((a,b)=>a.dist-b.dist);
       [nearest,second]=neighbors;
-      for(let i=0;i<airLights.length;i++){
-        const l=neighbors[i];
-        if(l)airLights[i].set(l.x,6.88,l.z,(l.wide?-1:1)*clamp((55-Math.sqrt(l.dist))/20,0,1));
-        else airLights[i].w=0;
-      }
     }
-    streetLight.position.set(nearest.x,6.81,nearest.z);
+    for(let i=0;i<airLights.length;i++){
+      const l=neighbors[i];
+      if(l)airLights[i].set(l.x,l.y,l.z,(l.wide?-1:1)*l.output*clamp((55-Math.sqrt(l.dist))/20,0,1));
+      else airLights[i].w=0;
+    }
+    streetLight.position.set(nearest.x,nearest.y-.07,nearest.z);
     streetLight.color.copy(nearest.wide?whiteLamp:nightLamp);
-    streetLight.distance=18;streetLight.intensity=95*(1-daylight*.96);
-    shopLight.position.set(second.x,6.8,second.z);
+    streetLight.distance=18;streetLight.intensity=95*(1-daylight*.96)*nearest.output;
+    shopLight.position.set(second.x,second.y-.08,second.z);
     shopLight.color.copy(second.wide?whiteLamp:nightLamp);
-    shopLight.distance=16;shopLight.intensity=81*(1-daylight*.96);
+    shopLight.distance=16;shopLight.intensity=81*(1-daylight*.96)*second.output;
   }
   function setInterior(inside){
     world.visible=!inside;streetLight.visible=shopLight.visible=!inside;
@@ -337,7 +346,7 @@ export async function createCity(renderer,scene){
     u.day.value=daylight+.5*(morning-daylight);u.hour.value=clock;
     ambient.intensity=.51+morning*1.31;sun.intensity=.71+daylight*(2.86-1.17*wet);rim.intensity=.76+morning*.28;
     scene.environmentIntensity=.38+daylight*.62;
-    update(player,quality);showWires(player);lightPlayer(player,daylight);
+    update(player,quality);showWires(player);lightPlayer(player,daylight,time);
     rain.update(time,wet,daylight,quality,renderer.domElement.height,camera);
     movingLights(player,cars,quality);props(player,quality);spray(player,cars,wet,time,quality);
     u.clock.value=time;u.wet.value=wet;u.lodDistance.value=[201,266,334][quality];

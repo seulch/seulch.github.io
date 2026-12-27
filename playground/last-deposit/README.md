@@ -48,6 +48,8 @@ Progress uses one local browser save. Starting a new story or free roam replaces
 
 ## Driving and impacts
 
+Rain reduces grip across the district, so brake earlier on wet roads. Hold **S** or **Brake / R** to slow down and keep holding to select reverse after a short pause. **Space** or the parking brake button locks the rear wheels. Release it and steer into the slide to recover. Wheel rotation, tire smoke and rubber tracks follow each tire separately.
+
 A hard frontal impact damages the vehicle. A glancing hit keeps momentum along the obstruction. Reverse or steer away to get clear. Holding the accelerator against the same wall will leave the car stopped. Turn on **Reduced camera motion** in Settings to disable the impact jolt.
 
 Cars and pedestrians share [street object positions](street-obstacles.js) with the renderer. The [contact calculations](collision.js) use the dimensions of each vehicle, including the longer van. [Movement](street-physics.js) checks both the body and its rotating corners, transfers momentum between cars and uses separate responses for heavy fixtures and lighter items. A parked scooter, sign or bin can tip over. When several objects are struck together, each checks its landing space against walls and other debris. A delivery scooter pinned between the bumper and a wall rocks under load, falls as the vehicle backs away and can slide along the pavement on the next contact. Tires follow the mapped sidewalk triangles and the raised and dropped curb sections, including granite median edges. Each wheel can climb separately. The [front and rear profiles](vehicles/crumple.js) follow the damaged mesh. For example, a lamp post can settle into the middle of a dent while the corners of the bumper remain intact. Side clearance still uses the original vehicle width. Cars can skid and spin but stay upright.
@@ -55,6 +57,8 @@ Cars and pedestrians share [street object positions](street-obstacles.js) with t
 A side impact can send a parked car sliding across several lanes. Its weight, the point of contact and the available tire grip determine how far it moves and how quickly it spins. The hood and trunk fold separately from their supports. The plate twists on its bracket and the lamp mounts can give way.
 
 Hard hits leave [localized damage](vehicles/damage.js) on both vehicles in a player collision. Contact direction and speed determine which panels crumple, where paint scrapes, and how the occupants move against their belts. Damaged glass can crack, individual lamps can go out, and a crushed radiator can vent steam. Choose **Workshop → Repair** at the garage to restore the car. Checkpoints and exports remember up to four damage areas on the current car and any required mission vehicle. Older saves keep their original vehicle health.
+
+A severe hit can knock out a streetlamp. Steel poles can bend above the base. On wired utility poles the arm can give way while the mast stays in place. Broken lamps and scattered parts remain local to the current play session. The road lighting accounts for the four nearest failed lamps. A torn-off plate stays missing on the saved car until repair, even after the loose pieces have cleared.
 
 Patrol cars brake before an officer steps out through an unobstructed door. Officers and guards check parked cars and fallen objects as they move, and can go around a row of vehicles.
 
@@ -66,7 +70,7 @@ Nearby pedestrians watch for traffic in both directions, including reversing or 
 
 New desktop players start on Balanced. New mobile players start on Performance. Saved graphics choices take priority. High increases the visibility range, mirror resolution and rain density. Performance reduces those costs and disables multisampling, live street shadows, light scattering and screen-space ambient occlusion. These three modes can reduce render resolution if frame times rise. Native uses High effects at the display pixel ratio, with a budget of 8.3 million pixels and adaptive resolution disabled. The frame counter shows the actual render dimensions. Start with Balanced on laptops.
 
-The cockpit has working instruments, navigation and mirrors. All three mirrors share one rear camera at a reduced refresh rate. Nearby vehicles can appear slightly offset in the side mirrors. Press V twice from chase view to see over the hood.
+The cockpit has working instruments, navigation and mirrors. Rain collects on the glass between wiper sweeps, and damage affects the view through the windshield. The outside hood camera gives you a clear view past cracked glass. All three mirrors share one rear camera at a reduced refresh rate. Nearby vehicles can appear slightly offset in the side mirrors. Press V twice from chase view to see over the hood.
 
 The [distant city](MAP.md) uses the same building footprints as the street underneath, with additional mapped buildings and terrain beyond the playable district. Two stadiums on the east bank, Lotte World Tower and N Seoul Tower have custom silhouettes. Their architecture is approximate.
 

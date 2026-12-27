@@ -1,6 +1,8 @@
 import * as T from 'three';
 import {blend,clamp,delta,dist,inside,mix} from './map.js';
 import {smooth} from './transfer.js';
+import {near} from './street-physics.js';
+import {ChaseClearance} from './sightline.js';
 import {heightAfterLanding} from './movement.js';
 import {clearCockpit,placeDriver} from './vehicles/cockpit.js';
 
@@ -10,9 +12,10 @@ const {sin,cos,min,max,abs,PI}=Math;
 export class FollowCamera{
   constructor(){
     this.aimAt=new T.Vector3();
+    this.boom=new ChaseClearance(near);
     this.reset();
   }
-  reset(){this.fresh=true;this.clearance=1;this.zoom=0;}
+  reset(){this.fresh=true;this.clearance=1;this.zoom=this.boom.offset=0;}
   place(g,dt,instant=false){
     const {camera,life,foot,indoor,eyeLevel}=g,p=life.p,vehicle=p.car,boarding=life.boarding;
     const reduced=g.ui.prefs.reducedMotion,aim=p.aim&&!vehicle&&!indoor&&!boarding;
@@ -82,13 +85,15 @@ export class FollowCamera{
       const shoulder=mix(.44,.68,zoom)*(1-ride);
       const lift=mix(indoor?2.23:mix(1.91,1.68,zoom),2.42+(reduced?0:min(.72,speed*.032)),ride);
       const base=1.6+p.y*.55-.34*stance-.072*land;
-      const x=-s*len-c*shoulder,z=-c*len+s*shoulder;
+      let x=-s*len-c*shoulder,z=-c*len+s*shoulder;
       let space=1;
       if(!indoor){
+        space=this.boom.resolve(px,pz,s,c,len,lift+pitch*len,shoulder,ride,dt,snap,speed,reduced);
+        x=this.boom.x;z=this.boom.z;
         const steps=Math.ceil(len/.14);
         for(let i=1;i<=steps;i++){
           if(inside(px+x*i/steps,pz+z*i/steps,.154)){
-            space=max(.045,(i-1)/steps);break;
+            space=min(space,max(.045,(i-1)/steps));break;
           }
         }
       }
@@ -98,6 +103,11 @@ export class FollowCamera{
       const height=max(.58,base+(lift-1.6+pitch*len)*fraction);
       pos.set(px+x*fraction,height,pz+z*fraction);
       target.set(px+s*5,p.y*.30+mix(1.32,1.08,ride)-.29*stance-.047*land-pitch*5,pz+c*5);
+      if(!indoor&&this.boom.offset){
+        const lead=5/Math.hypot(x+c*shoulder,z-s*shoulder);
+        target.x=px-(x+c*shoulder)*lead;
+        target.z=pz-(z-s*shoulder)*lead;
+      }
       if(indoor){
         g.rooms.camera(p,camera,target);
         const clearance=dist(pos,p)/Math.hypot(x,z);

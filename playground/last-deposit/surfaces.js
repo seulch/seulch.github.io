@@ -11,13 +11,31 @@ const common=`
   uniform float wet,day,hour,clock,mirrorPass;
   uniform mat4 mirrorVP;
   uniform vec4 head,blueLight;
+  uniform vec4 failedLamps[4];
+  uniform int failedCount;
   uniform vec3 haze,solarAxis;
   varying vec3 wp;
   varying vec2 coord;
   vec4 irradiance(vec2 p){
     vec2 uv=(p+vec2(2260.,1760.))/vec2(4860.,3330.);
     vec4 data=texture2D(lightField,vec2(uv.x,1.-uv.y));
-    return vec4(data.rgb*data.rgb*2.605,clamp((data.a-.125)/.875,0.,1.));
+    vec3 rgb=data.rgb*data.rgb*2.605;
+    if(failedCount>0){
+      // Subtract the same 6.91 m, 72-unit emitter used by street-probes
+      // and the 21 m falloff in irradiance.cpp. Keep indirect shop spill.
+      vec3 direct=vec3(0.);
+      for(int i=0;i<failedCount;i++){
+        vec4 bulb=failedLamps[i];
+        vec2 delta=p-bulb.xy;
+        float r2=dot(delta,delta);
+        if(r2>=441.)continue;
+        float k=1.-r2/441.,range=r2+47.7481;
+        vec3 light=bulb.z<0.?vec3(.53,.78,1.):vec3(1.,.63,.29);
+        direct+=light*(bulb.w*k*k*497.52*inversesqrt(range)/range);
+      }
+      rgb=max(.072*rgb,rgb-direct);
+    }
+    return vec4(rgb,clamp((data.a-.125)/.875,0.,1.));
   }
   ${beams}
   vec3 emergency(vec3 p){
@@ -446,6 +464,7 @@ const deckFS=common+`
 export function makeSurfaces(textures,mirror,shadows){
   const uniforms={};
   for(const [k,value] of Object.entries({...carUniforms(),...textures,lodDistance:201,mirror:mirror.texture,wet:1,day:0,hour:0,clock:0,
+    failedLamps:Array.from({length:4},()=>new T.Vector4()),failedCount:0,
     streetProbe:null,probeOrigin:new T.Vector3(),mirrorPass:0,mirrorVP:new T.Matrix4(),head:new T.Vector4(),
     blueLight:new T.Vector4(),haze:new T.Color('#16293a')}))uniforms[k]={value};
   Object.assign(uniforms,shadows);

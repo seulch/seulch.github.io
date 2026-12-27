@@ -1,5 +1,6 @@
 import {BufferGeometry} from 'three';
-import {endPress,bumperProfile} from './crumple.js';
+import {endPress,bumperProfile,parts} from './crumple.js';
+import {lostPlates} from './scatter.js';
 import {lampPower} from './damage.js';
 
 const {abs,min,max,sign,sin}=Math;
@@ -34,7 +35,7 @@ function isolate(mesh){
 // The same displacement field is sampled by the metal, trim, lens caps and
 // glazing. Rebuild from rest on new hits only, so saves reproduce the shape
 // exactly and overlapping impacts can't fold a car inside out.
-function press({clean,crushed,moved},marks,spec){
+function press({clean,crushed,moved},marks,spec,missing){
   const {W,axle}=spec;
   const pos=crushed.attributes.position,src=clean.attributes.position.array,dst=pos.array;
   dst.set(src);
@@ -81,6 +82,11 @@ function press({clean,crushed,moved},marks,spec){
     if(abs(src[i])<=W)dst[i]=max(-W,min(W,dst[i]));
     dst[i+1]=max(src[i+1]-.101,min(src[i+1]+.316,dst[i+1]));
     dst[i+2]=max(src[i+2]-.457,min(src[i+2]+.457,dst[i+2]));
+    // Collapse the detached plate and its fasteners behind the support
+    // beam, removing them from both the render and the measured profile.
+    if(missing&&clean.attributes.panelKind.array[i/3]===parts.plate&&(missing&(src[i+2]>0?1:2))){
+      dst[i]=0;dst[i+1]=.4;dst[i+2]=sign(src[i+2])*(spec.L-.59);
+    }
     moved[i/3]=src[i]!==dst[i]||src[i+1]!==dst[i+1]||src[i+2]!==dst[i+2];
   }
   pos.needsUpdate=true;
@@ -119,6 +125,7 @@ function normals(clean,crushed,moved,p){
 export function setBodywork(state,marks){
   const {uniforms,spec,bumper}=state;
   bumper.active=marks.length>0;
+  bumper.missing=lostPlates(marks,spec.L);
   uniforms.hitCount.value=marks.length;
   for(const [i,d] of marks.entries()){
     uniforms.hits.value[i].set(d.x,d.z,d.depth*(1-.33*d.slide)/.42,d.span);
@@ -135,7 +142,7 @@ export function setBodywork(state,marks){
     return;
   }
   state.panels??=[state.skin,state.panes,state.distant].map(isolate);
-  for(const part of state.panels)press(part,marks,spec);
+  for(const part of state.panels)press(part,marks,spec,bumper.missing);
   // Measure the repaired or crushed shell only when its vertices change.
   // Do not pull a surviving corner inward to match a narrow pole dent.
   const shell=state.panels[0].crushed,lenses=state.panels[1].crushed;

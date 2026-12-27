@@ -17,7 +17,9 @@ export function streetPlan(world){
     plan.obstacles.push({...place(q,x,z),yaw:q.yaw,w,l,h,kind,motion:q.motion});
   }
   function post({x,z},r,h,kind){
-    plan.obstacles.push({x,z,r,h,kind});
+    const foot={x,z,r,h,kind};
+    plan.obstacles.push(foot);
+    return foot;
   }
   sectors(world,plan,post);
   roadFurniture(world,plan,box);
@@ -124,14 +126,14 @@ function sectors({roads,streetSamples,solids,places,parks,offset,rng,inside,road
     for(const p of q.lights)for(const side of p.oneway?[-1]:[-1,1]){
       const x=side*(p.width/2+.5),power=side===1&&p.width<=9;
       const transformer=power&&(random()>.47||dist(p,places.garage)<10);
-      post(offset(p,p.yaw,0,x),.19,power?9.82:7.14,power?'utility pole':'streetlamp');
+      const foot=post(offset(p,p.yaw,0,x),.19,power?9.82:7.14,power?'utility pole':'streetlamp');
       let planting=null;
       if(random()<(p.width<7?.19:.7)){
         const t=offset(p,p.yaw,4.2,x);
         if(!inside(t.x,t.z,.8)&&!road(t)&&dist(t,places.loading)>6&&dist(t,places.station)>7)
           planting=tree(t,5.7+random()*3.4,random()>.47);
       }
-      lights.push({p,x,side,transformer,planting});
+      lights.push({p,x,side,transformer,planting,foot});
     }
     q.lights=lights;
     q.trees=q.trees.map(p=>tree(p,6.4+random()*6,random()>.6)).filter(Boolean);

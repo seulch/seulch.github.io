@@ -1,5 +1,6 @@
 import {propBody,pushProp,stepProp} from './loose-props.js';
 import * as map from './map.js';
+import {resetHandling,rollingSide} from './vehicles/handling.js';
 import {streetObstacles,loosePose} from './street-obstacles.js';
 import {streetIndex,carBox,bodyHit,diskHit,collider,impact,dimensions,overlaps,vehicleHit,mirrorBox,bumperHit,bumperBox} from './collision.js';
 
@@ -299,7 +300,7 @@ export function settle(car){
   }
 }
 export function resetDynamics(car){
-  car.spin=car.slip=0;car.collision=null;
+  car.spin=car.slip=0;car.collision=null;resetHandling(car);
 }
 function propObstruction(a){
   if(inWater(a.x,a.z))return {nx:0,nz:0,depth:1};
@@ -312,16 +313,27 @@ export function advanceProp(o,dt,cars,props){
 // drag alone can stop a broadside skid in a fraction of a second. Use the
 // speed at the axle to share grip between sliding and rotating instead.
 function tireGrip(c,dt){
-  const sideways=c.slip||0,yaw=c.spin||0;
+  // The center moves sideways during a clean turn about the rear axle.
+  // Scrub only the excess over that motion, so a parking turn does not
+  // drag the rear tires sideways across the ground.
+  const path=c.task==='driver'?rollingSide(c):0;
+  const side=c.slip||0,sideways=side-path,yaw=c.spin||0;
   const locked=c.task==='parked'||c.recover>0&&c.task!=='driver';
-  if(!sideways&&!yaw&&!locked){c.slip=c.spin=0;return;}
+  if(!sideways&&!yaw&&!locked){c.slip=path;c.spin=0;return;}
   const roll=locked?c.speed:0;
   const axle=c.type==='van'?1.55:1.38;
   const demand=hypot(roll,sideways,yaw*axle);
   if(!demand)return;
-  const brake=max(0,1-7.6*dt/demand);
+  const grip=c.task==='driver'&&c.lateralGrip?c.lateralGrip:7.6-1.18*(c.roadWet||0);
+  const brake=max(0,1-grip*dt/demand);
   if(locked)c.speed*=brake;
-  c.slip=sideways*brake;
+  c.slip=path+sideways*brake;
+  // Turning the velocity vector can't add kinetic energy.
+  if(path&&abs(c.slip)>abs(side)){
+    const speed2=c.speed*c.speed+side*side;
+    c.slip=clamp(c.slip,-Math.sqrt(speed2),Math.sqrt(speed2));
+    c.speed=Math.sign(c.speed)*Math.sqrt(max(0,speed2-c.slip*c.slip));
+  }
   // Tread scrub and cornering forces still resist a spin during a slide.
   c.spin=Math.sign(yaw)*max(0,abs(yaw)*brake-dt*1.55*(1-abs(yaw)*axle/demand));
 }
@@ -359,6 +371,7 @@ function compress(c,a,other,b,h,budget,cars,props){
 // Positional projection removes overlap separately from the velocity
 // impulse, so holding the throttle into a wall cannot repeatedly bounce.
 export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash){
+  const driving=c.task==='driver'&&c.lateralGrip>0;
   const angular=yawRate+(c.spin||0);
   const steps=max(1,ceil((hypot(c.speed,c.slip||0)+abs(angular)*2.72)*dt/.16));
   const slice=dt/steps,a={},otherBox={};
@@ -366,6 +379,7 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash){
   function resolve(h,other){
     const closing=-c.speed*(a.s*h.nx+a.c*h.nz)-(c.slip||0)*(a.c*h.nx-a.s*h.nz);
     const event=impact(c,other,h,h.kind);
+    if(event&&driving)yawRate=0;
     if(event&&(!strongest||strongest.loss<event.loss))strongest=event;
     if(other)blocked=other;
     a.x+=h.nx*(h.depth+.0003);a.z+=h.nz*(h.depth+.0003);
@@ -376,10 +390,11 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash){
   }
   for(let i=0;i<steps;i++){
     const ox=c.x,oz=c.z,oldYaw=c.yaw;
-    // Rotate the chassis under its momentum during an impact skid. Steering
-    // changes the path through tyre grip, collision yaw must not do so.
-    const spin=(c.spin||0)*slice;
-    c.yaw+=yawRate*slice+spin;
+    // Rotate the chassis under its momentum. The driver's front wheels
+    // must earn a change of direction from tire grip, including on release
+    // of the handbrake. Traffic otherwise follows its lane directly.
+    const spin=((c.spin||0)+(driving?yawRate:0))*slice;
+    c.yaw+=((c.spin||0)+yawRate)*slice;
     if(spin){
       const f=c.speed,l=c.slip||0;
       c.speed=f*cos(spin)+l*sin(spin);c.slip=l*cos(spin)-f*sin(spin);

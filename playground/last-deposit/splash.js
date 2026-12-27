@@ -1,5 +1,6 @@
 import * as T from 'three';
 import {rng} from './map.js';
+import {tireMarks} from './vehicles/tire-marks.js';
 
 const {abs,cos,sin,min,max,hypot,floor}=Math;
 
@@ -38,6 +39,7 @@ function batch(world,name,maxCount,names,uniforms,vertexShader,fragmentShader){
 export function tireSpray(world,lighting){
   const rnd=rng(84734),history=new WeakMap();
   const uniforms={now:{value:0},day:lighting.day,lightField:lighting.lightField,mirrorPass:lighting.mirrorPass};
+  const rubber=tireMarks(batch,world,uniforms,rng(34667));
   const spray=batch(world,'Tire mist',1056,['origin','velocity','wash'],uniforms,`
     uniform float now,day,mirrorPass;
     uniform sampler2D lightField;
@@ -179,6 +181,7 @@ export function tireSpray(world,lighting){
   return (player,cars,wet,time,tier)=>{
     frame++;
     uniforms.now.value=time;
+    rubber(player,cars,wet,time,tier,frame);
     const water=max(0,(wet-.29)/.71);
     if(water){
       let traffic=tier===0?0:tier===1?2:4;

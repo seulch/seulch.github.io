@@ -1,5 +1,6 @@
 import * as T from 'three';
-import {driverSeat,mirrorInterval} from './camera-modes.js';
+export {windowOpticsGLSL} from './window-optics.js';
+import {driverSeat,mirrorInterval,driverEye} from './camera-modes.js';
 
 const cabins=new WeakMap(), views=new WeakMap();
 const aim=new T.Vector3(), origin=new T.Vector3(), turn=new T.Quaternion();
@@ -7,6 +8,7 @@ const {sin,cos,abs,min,max}=Math;
 
 // The seat, instruments and column all use this same sprung body transform.
 export function registerCabin(group,state){
+  state.uniforms.filmMotion={value:new T.Vector4()};
   cabins.set(group,state);
 }
 export function clearCockpit(camera){
@@ -35,10 +37,11 @@ export function placeDriver(camera,car,look,pitch,reduced){
     camera.updateProjectionMatrix();
   }
   uniforms.cockpitView.value=1;
+  uniforms.filmMotion.value.set(rig.wipeTime,rig.time%256,min(abs(car.speed)/29,1),reduced?0:1);
   const seat=view.seat;
   // The near plane is just ahead of the seated head and behind the steering
   // rim at full lock. Rotate the gaze independently around the driver's eye.
-  const eye=origin.copy(seat);
+  const eye=driverEye(origin,seat,car.collision,reduced);
   const inclination=seat.pitch+max(-.36,min(.48,pitch));
   aim.set(sin(look),-inclination,cos(look)).add(eye);
   skin.updateWorldMatrix(true,false);
@@ -104,6 +107,7 @@ function dashboard(view,car) {
   }
   const {texture,context:g,map,street,place,clock}=view.panel;
   const speed=Math.round(abs(car.speed)*3.6),gear=speed<1?'P':car.speed<0?'R':'D';
+  const van=car.type==='van';
   const ink='#e4f1f9',blue='#76d3f6',tint='#ff9247',gray='#7f98a7';
   const tach=min(.96,.094+abs(car.speed)%9*.072+abs(car.speed)*.004);
   g.fillStyle='#060b11';g.fillRect(0,0,400,344);
@@ -125,11 +129,12 @@ function dashboard(view,car) {
     }
     g.strokeStyle=left?blue:tint;g.lineWidth=2.7;
     g.beginPath();g.moveTo(x+17*cos(a),y+17*sin(a));g.lineTo(x+51*cos(a),y+51*sin(a));g.stroke();
-    text(left?gear:String(Math.round(tach*8)),x,y,22,ink);
+    text(left?gear:String(Math.round(tach*8)),x,van?y-16:y,22,ink);
     text(left?'SPEED':'RPM  ×1000',x,y+42,10,gray);
   }
-  text(String(speed),200,64,47,ink);
-  text('km/h',200,101,14,blue);
+  // The higher van column would otherwise mask the lower speed readout.
+  text(String(speed),200,van?34:64,van?40:47,ink);
+  text('km/h',200,van?64:101,14,blue);
   if(car.hp<55)text('CHECK',200,124,12,tint);
   g.fillStyle='#0b151e';g.fillRect(0,144,400,200);
   g.drawImage(map,124,144,276,200);

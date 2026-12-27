@@ -12,12 +12,12 @@ function touchesStairs(p,extent){
   return Math.abs(c*dx-s*dz)<stairs.w*.5+.07+extent&&Math.abs(s*dx+c*dz)<stairs.l*.5+.055+extent;
 }
 const dark='#1e2425',iron='#535e61',lit='#a9b0ae';
-function barrel(b,x,z,y,lo,hi,h,c,n=8){
+function barrel(b,x,z,y,lo,hi,h,c,n=8,cap=hi>.12){
   for(let j=0;j<n;j++){
     const a=j*TAU/n,d=a+TAU/n;
     const point=(a,y,r)=>[x+sin(a)*r,y,z+cos(a)*r];
     b.quad(point(a,y,lo),point(d,y,lo),point(d,y+h,hi),point(a,y+h,hi),new T.Color(c).multiplyScalar(.69+.26*cos(a-.82)));
-    if(hi>0.12)b.quad(point(a,y+h,hi),point(d,y+h,hi),[x,y+h,z],[x,y+h,z],c);
+    if(cap)b.quad(point(a,y+h,hi),point(d,y+h,hi),[x,y+h,z],[x,y+h,z],c);
   }
 }
 // The block renderer reuses the normal city batch. UVs beyond the facade
@@ -164,15 +164,30 @@ export function dressRoad(b,r,begin,finish){
 }
 export function streetlamp(b,p,side,transformer){
   const x=side*(p.width/2+.5),power=side===1&&p.width<=9;
-  const concrete=power?'#646157':'#4d5356';
-  barrel(b,x,0,.061,.194,.147,.6,'#36444b');
-  barrel(b,x,0,.66,.134,.078,power?9.16:6.48,concrete);
-  for(const y of [.72,.86,1.16,2.31,4.92,6.64])barrel(b,x,0,y,.14,.14,.045,iron,6);
+  const start=b.v.length;
+  barrel(b,x,0,.061,.192,.147,.6,'#36444b',10);
+  barrel(b,x,0,.063,.221,.217,.035,'#282f31',10);
+  if(power)barrel(b,x,0,.66,.134,.078,9.16,'#646157',8,true);
+  else{
+    // Tapered zinc sleeve and a break in the extrusion for the crush band.
+    const rings=[[.66,.133],[.795,.132],[.902,.131],[.973,.13],[1.2,.129],[2.18,.117],[4.72,.093],[7.14,.072]];
+    for(let i=1;i<rings.length;i++){
+      const [lo,r]=rings[i-1],[hi,t]=rings[i];
+      barrel(b,x,0,lo,r,t,hi-lo,i===2?'#d8b260':i===3?'#293238':'#59646a',8,i===7);
+    }
+    barrel(b,x,0,2.13,.122,.122,.044,'#364349',8,false);
+  }
+  for(const y of [.67,1.175,6.557]){
+    const r=y>5?.109:.141;
+    barrel(b,x,0,y,r,r,.052,iron,8,false);
+  }
   // Galvanized foot plate, anchor nuts, inspection hatch and warning bands.
   b.box(x,.098,0,.373,.038,.375,'#394549');
-  for(const d of [-1,1])b.box(x+.146*d,.133,.15,.035,.038,.035,'#747d79');
+  for(const d of [-1,1])for(const t of [-1,1])b.box(x+.134*d,.133,t*.134,.035,.038,.035,'#747d79');
   b.box(x-side*.159,.248,0,.062,.322,.149,'#28383f');
   b.box(x-side*.186,.26,0,.018,.286,.132,'#425054');
+  for(const y of [.29,.514])b.face(x-side*.196,0,y,.024,.009,0,side,'#172127');
+  b.face(x-side*.196,0,.437,.085,.043,0,side,'#cbaf5f');
   if(power){
     for(let j=0;j<5;j++){
       const a=1.017+j*.138;
@@ -197,13 +212,22 @@ export function streetlamp(b,p,side,transformer){
       }
     }
   }
-  // Curved bracket and a hood with a recessed LED lens.
+  // Formed tubular bracket. Each ring follows the tangent into the lamp.
+  const arm=b.v.length;
+  const bend=[[.03,6.64,.52],[.44,6.841,.36],[.88,6.965,.18],[1.53,7.038,.028],[2.12,7.043,0]];
+  const ring=([s,y,a],t)=>[x-side*(s-.046*sin(a)*cos(t)),y+.046*cos(a)*cos(t),.046*sin(t)];
+  for(let i=1;i<bend.length;i++)for(let k=0;k<6;k++){
+    const a=k*TAU/6,d=a+TAU/6;
+    b.quad(ring(bend[i-1],a),ring(bend[i-1],d),ring(bend[i],d),ring(bend[i],a),
+      k===0||k===5?'#838d93':k===1||k===4?'#58646a':'#303b40');
+  }
   const l=x-side*2.4;
-  b.box(x-side*1.19,7.035,0,2.41,.067,.081,'#647077');
-  b.box(l,7.01,0,.95,.11,.388,'#273138');
+  b.box(l,7.01,0,.95,.104,.388,'#273138','#657177');
   b.box(l,6.973,0,1.03,.051,.348,'#4a5151');
+  const bulb=b.v.length;
   b.box(l,6.914,0,.849,.061,.285,p.width>=10?'#c3ebff':'#ffdfb2');
-  barrel(b,x,0,.063,.229,.224,.035,'#282f31',10);
+  b.flat(l,0,6.913,.849,.285,p.width>=10?'#e6fbff':'#ffebcc');
+  return {start,arm,bulb,end:b.v.length};
 }
 export function treeWell(b,p,x){
   const z=4.2;
@@ -216,17 +240,22 @@ export function treeWell(b,p,x){
 }
 // Group wires in short, culled spans. Attach endpoints to actual poles,
 // with a separate service drop over each narrow cross street.
-export function utilityLines(world,samples){
+export function utilityLines(world,samples,lamps){
   const valid=samples.filter(p=>!p.oneway&&p.width<=9);
-  const cells=new Map(),parts=new Map();
+  const cells=new Map(),parts=new Map(),drops=new Map(),supports=new Map();
+  for(const [site,l] of lamps.lookup)if(site.side<0&&site.p.width<=9)supports.set(site.p,l);
   const key=p=>floor(p.x/62)*1000+floor(p.z/62);
   for(const s of valid){
     const p=offset(s,s.yaw,0,s.width/2+.5);s.pole=p;
     const k=key(p);if(!cells.has(k))cells.set(k,[]);cells.get(k).push(s);
   }
-  const wire=(p,q,h,end,sag,off=0)=>{
+  const wire=(p,q,h,end,sag,off=0,lamp)=>{
     const k=floor(p.x/170)*1000+floor(p.z/170);
     if(!parts.has(k))parts.set(k,[]);const arr=parts.get(k);
+    if(lamp){
+      if(!drops.has(k))drops.set(k,[]);
+      drops.get(k).push({lamp,start:arr.length});
+    }
     const dx=q.x-p.x,dz=q.z-p.z,inv=1/Math.hypot(dx,dz);
     const steps=8;
     for(let i=0;i<steps;i++)for(const n of [i,i+1]){
@@ -252,12 +281,14 @@ export function utilityLines(world,samples){
       wire(a,link,6.39,6.39,.0128*best);wire(a,link,6.29,6.29,.016*best,.04);
     }
     const target=offset(p,p.yaw,0,-p.width/2-.5);
-    if(p.edge.id%3===0||dist(p,places.garage)<27)wire(a,target,6.43,6.83,.35);
+    if(p.edge.id%3===0||dist(p,places.garage)<27)wire(a,target,6.43,6.83,.35,0,supports.get(p));
   }
   const material=new T.LineBasicMaterial({color:0x111918,transparent:true,opacity:.73,depthWrite:false});
   const wires=[];
-  for(const points of parts.values()){
+  for(const [key,points] of parts){
     const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(points,3));g.computeBoundingSphere();
+    const position=g.attributes.position;
+    for(const {lamp,start} of drops.get(key)||[])lamp.drop={position,start,rest:position.array.slice(start,start+48)};
     const obj=new T.LineSegments(g,material);world.add(obj);wires.push(obj);
   }
   return p=>{for(const o of wires){const s=o.geometry.boundingSphere;o.visible=dist(s.center,p)<s.radius+133;}};

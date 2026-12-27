@@ -177,7 +177,7 @@ float ldfStar(vec2 q,float seed,float count,float width,float px){
 }
 
 // hit = local contact X/Z, normalized crush depth and zone width (metres).
-void applyFracture(vec3 p,vec4 part,vec4 hit,vec2 halfSize,inout vec3 light,inout float alpha){
+void applyFracture(vec3 p,vec4 part,vec4 hit,vec2 halfSize,inout vec3 light,inout float alpha,float cockpit){
   if(hit.z<=.27)return;
   bool lens=part.z< -4.5;
   bool pane=part.z< -.5;
@@ -246,6 +246,10 @@ void applyFracture(vec3 p,vec4 part,vec4 hit,vec2 halfSize,inout vec3 light,inou
   float edge=1.-smoothstep(.68,1.,r);
   float width=lens?.00096:.00128+.00069*stress;
   float spokes=lens?9.:(tempered?12.:16.);
+  bool cabin=cockpit>.5&&!lens;
+  // From inside the car the dark split beside the silver fracture has to
+  // resolve against bright pavement, sky or steam as well as unlit scenery.
+  if(cabin)width=max(width*1.13,.57*px);
   float line=ldfStar(delta/extent,seed,spokes,width/extent,px/extent);
   float grit=lens?.118:(tempered?.44:.148);
   // A granular break grows in patches between stress lines, not a round stamp.
@@ -268,6 +272,22 @@ void applyFracture(vec3 p,vec4 part,vec4 hit,vec2 halfSize,inout vec3 light,inou
   // intact reflector colour comes through the opaque torn edge.
   float energy=clamp(dot(light,vec3(.23,.67,.10)),.0,.25);
   vec3 silver=vec3(.65,.83,.94)*(.235+energy+.165*sheen+.11*line);
+  if(cabin){
+    vec2 shift=vec2(.57,.86)*max(width*1.16,px*.72);
+    float rim=ldfStar((delta+shift)/extent,seed,spokes,width/extent,px/extent);
+    float glint=.64+.23*ldfNoise(floor(delta*146.)+seed).x+
+      .58*ldfKink(delta*24.+seed).y;
+    float dark=fade*edge*min(1.,rim*(1.-.84*line)+.54*chips);
+    light=mix(light,vec3(.002,.005,.012),dark);
+    alpha=max(alpha,.93*dark);
+    // The split scatters available skylight. It should not glow like an
+    // emissive sticker on a dark street.
+    vec3 sky=textureLod(streetCube,vec3(.09,.97,.226),4.6).rgb;
+    float brightness=smoothstep(.016,.37,dot(sky,vec3(.27,.64,.09))*streetStrength);
+    silver=(vec3(.68,.81,.92)+.29*sheen)*glint*mix(.235,1.,brightness);
+    if(tempered)silver*=.65;
+    opacity=min(1.,opacity*(tempered?1.04:1.27));
+  }
   if(lens&&p.z<0.)silver*=vec3(1.,.65,.6);
   light=mix(light,silver,opacity);
   alpha=mix(alpha,.982,opacity);

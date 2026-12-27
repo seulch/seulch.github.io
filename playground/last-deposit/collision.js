@@ -210,11 +210,16 @@ function velocity(car){
   const s=sin(car.yaw),c=cos(car.yaw),side=car.slip||0;
   return {x:car.speed*s+side*c,z:car.speed*c-side*s};
 }
+// On contact, carry steering yaw into the free rotation of the chassis.
+// Otherwise a rotating front corner can strike a post with no closing
+// velocity, or the old commanded turn can continue after a hard stop.
+const yawVelocity=car=>(car.spin||0)+(car.turnRate||0);
 function applyImpulse(car,x,z,spin){
   const s=sin(car.yaw),c=cos(car.yaw);
   car.speed+=x*s+z*c;
   car.slip=(car.slip||0)+x*c-z*s;
-  car.spin=clamp((car.spin||0)+spin,-spinLimit,spinLimit);
+  car.spin=clamp(yawVelocity(car)+spin,-spinLimit,spinLimit);
+  car.turnRate=0;
 }
 const arm=(car,h)=>(h.z-car.z)*h.nx-(h.x-car.x)*h.nz;
 const tangentArm=(car,h)=>(h.z-car.z)*h.nz+(h.x-car.x)*h.nx;
@@ -227,16 +232,16 @@ export function impact(car,other,h,kind){
   const va=velocity(car),vb=other?velocity(other):{x:0,z:0};
   const rx=va.x-vb.x,rz=va.z-vb.z;
   const la=arm(car,h),lb=other?arm(other,h):0;
-  const approach=-(rx*h.nx+rz*h.nz+la*(car.spin||0)-lb*(other?.spin||0));
+  const wa=yawVelocity(car),wb=other?yawVelocity(other):0;
+  const approach=-(rx*h.nx+rz*h.nz+la*wa-lb*wb);
   if(approach<=0)return;
   const ta=tangentArm(car,h),tb=other?tangentArm(other,h):0;
-  const slide=rx*h.nz-rz*h.nx+ta*(car.spin||0)-tb*(other?.spin||0);
+  const slide=rx*h.nz-rz*h.nx+ta*wa-tb*wb;
   // A collapsing nose absorbs a larger fraction of the closing velocity
   // than a springy, low-speed bumper. Avoid a second bounce while parking.
   const bounce=min(max(0,(approach-1.7)*.035),(other?.175:.134)/(1+approach*.031));
   const inv=1/a.mass+(b?1/b.mass:0);
   const loading=clamp((approach-.65)*.074,0,.55);
-  const wa=car.spin||0,wb=other?.spin||0;
   // A spinning chassis has already broken traction. Its full rotational
   // inertia must participate or a second collision can create energy.
   let ia=(abs(wa)>.00001?1:loading)/inertia(a);

@@ -454,7 +454,8 @@ export class Game{
   aimCamera(dt,instant=false){
     this.follow.place(this,dt,instant);
     const car=this.life.p.car,hit=car?.collision;
-    if(!hit||hit.age>.53||this.ui.prefs.reducedMotion||this.life.boarding)return;
+    // The cockpit already follows the restrained driver's head.
+    if(!hit||hit.age>.53||this.ui.prefs.reducedMotion||this.life.boarding||this.eyeLevel&&!this.hoodView)return;
     // The boom has already resolved obstructions. Apply one damped lurch in
     // the contact direction, in place of the generic damage roll for this hit.
     const camera=this.camera;

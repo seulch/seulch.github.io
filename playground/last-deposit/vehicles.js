@@ -1,6 +1,7 @@
 import {dimensions} from './collision.js';
 import {support} from './vehicles/ground.js';
-import {registerCabin} from './vehicles/cockpit.js';
+import {contact as tireContact} from './vehicles/scrub.js';
+import {registerCabin,windowOpticsGLSL} from './vehicles/cockpit.js';
 import {zones} from './vehicles/damage.js';
 import {parts as panel,recoil} from './vehicles/crumple.js';
 import {setBodywork} from './vehicles/bodywork.js';
@@ -424,7 +425,6 @@ function carMaterial(uniforms,sport,glazing=false) {
       uniform vec2 halfSize;
       uniform vec4 hits[${zones}],abrasion,bulbs;
       uniform int hitCount;
-      ${fractureGLSL}
       uniform vec4 interior;
       uniform float driveLights;
       uniform vec4 bladePitch;
@@ -434,6 +434,8 @@ function carMaterial(uniforms,sport,glazing=false) {
       uniform sampler2D waterMap,rearView,cabinMap;
       uniform float cockpitView;
       uniform vec4 mirrorFold;
+      ${fractureGLSL}
+      ${windowOpticsGLSL}
     ` +
       shader.fragmentShader
         .replace('#include <color_fragment>', `
@@ -701,6 +703,7 @@ function carMaterial(uniforms,sport,glazing=false) {
             float glancing=1.-smoothstep(.06,.58,incidence);
             diffuseColor.a=.061+.055*sideGlass+.045*glancing+.43*wet*film.b;
             outgoingLight=vec3(.005,.012,.019)+vec3(.31,.39,.44)*wet*max(0.,slope.y+.33*slope.x);
+            interiorOptics(vPanel,vPart,rainUV,film,outgoingLight,diffuseColor.a);
           }
           if(body) {
             // A little of the tail-lamp energy reflects off the adjacent lacquer.
@@ -754,7 +757,7 @@ function carMaterial(uniforms,sport,glazing=false) {
           if(hitCount>0&&(windowPane||id>.5)){
             for(int i=0;i<${zones};i++){
               if(i>=hitCount)break;
-              applyFracture(vPanel,vPart,hits[i],halfSize,outgoingLight,diffuseColor.a);
+              applyFracture(vPanel,vPart,hits[i],halfSize,outgoingLight,diffuseColor.a,cockpitView);
             }
           }
           #include <opaque_fragment>
@@ -1623,7 +1626,9 @@ function distant(spec) {
       b.box(s*.29,h+.089,-.218,.508,.143,.26,s<0?strobeBlue:strobeRed);
     }
   }
+  b.section(panel.plate);
   b.box(0,.49,-L-.02,.478,.108,.038,plate);
+  b.section(panel.frame);
   b.box(0,.389,L+.012,1,.22,.046,black);
   b.box(0,sill+.021,0,1.65,.101,L*1.94,gap);
   if (sport) b.box(0,.717,-L-.021,.809,.03,.036,lamp);
@@ -1681,7 +1686,8 @@ export function makeCar(type='sedan',color=0x415477) {
       spec.sport?new THREE.Vector4(.874,.486,1.182,.062):new THREE.Vector4(.815,.579,1.167,.065)}
   };
   group.userData.bulbs=uniforms.bulbs.value;
-  group.userData.tread={track:spec.W-(spec.sport?.134:.127),axle:spec.axle,width:spec.sport?.118:.107};
+  group.userData.finish={paint:uniforms.bodyColor.value,registration:plateRect(type),atlas};
+  group.userData.tread={contacts:Array.from({length:4},()=>({angle:0})),track:spec.W-(spec.sport?.134:.127),axle:spec.axle,width:spec.sport?.118:.107};
   const material = carMaterial(uniforms,spec.sport);
   const skin = new THREE.Mesh(body,material);
   skin.name='Coachwork';
@@ -1713,7 +1719,7 @@ export function makeCar(type='sedan',color=0x415477) {
   lod.addLevel(near,0).addLevel(distant,34,.12);
   group.add(lod);
   const bumper=group.userData.bumper={active:false};
-  motion.set(group, {spec,uniforms,tires,skin,panes,distant,near,bumper,roll:0,time:0,angle:NaN,lastSpeed:0,
+  motion.set(group, {spec,uniforms,tires,skin,panes,distant,near,bumper,rotating:false,time:0,angle:NaN,lastSpeed:0,
     occupants:[],cabin,seated,steering,lastTurn:0,variant:group.id%8,wipeTime:1.25+(group.id%8)*.113,pitchRate:0,heaveRate:0,leanRate:0,travel:0,accel:0});
   updateCar(group,0,0,0,false);
   registerCabin(group,motion.get(group));
@@ -1722,6 +1728,7 @@ export function makeCar(type='sedan',color=0x415477) {
 
 export function groundCar(group,ground,car,dt){
   const state=motion.get(group),{spec,skin}=state;
+  state.drive=car;
   const wing=state.uniforms.mirrorFold.value;
   // Fold quickly on impact, open again when the car is repaired.
   const f=dt?1-Math.exp(-dt*47):1;
@@ -1837,17 +1844,22 @@ export function updateCar(group,dt,speed,steer,braking,siren=false,collision=nul
   // Match the car's turn-rate curve. The inner wheel follows the tighter arc.
   const base=2*spec.axle, track=group.userData.tread.track;
   const rate=max(.68,1.92-abs(speed)*.022);
-  const angle=trim(steer,-1,1)*min(.495,Math.atan2(base*rate,max(5,abs(speed))));
+  const car=state.drive;
+  const angle=car?.task==='driver'&&Number.isFinite(car.steerAngle)?
+    car.steerAngle:trim(steer,-1,1)*min(.495,Math.atan2(base*rate,max(5,abs(speed))));
   steerCabin(state,angle,speed);
-  if (angle===state.angle && abs(speed)<.001) return;
+  const contacts=group.userData.tread.contacts;
+  if(angle===state.angle&&abs(speed)<.001&&!car?.slip&&!car?.spin&&!state.rotating)return;
+  state.rotating=!!(speed||car?.slip||car?.spin);
   state.angle=angle;
-  state.roll=(state.roll+speed*dt/spec.radius)%(PI*2);
   for(let i=0;i<4;i++) {
     const side = i%2===0 ? 1 : -1, front=i<2;
     const travel=side*(front?1:-1)*(state.support?.twist||0);
     point.set(side*track,spec.radius+travel,(front?1:-1)*spec.axle);
     const turn=front?Math.atan2(sin(angle),cos(angle)-side*track/base*sin(angle)):0;
-    wheelEuler.set(state.roll*side, (side<0?PI:0)+turn,0,'YXZ');
+    const w=tireContact(car,speed,side*track,(front?1:-1)*spec.axle,turn,contacts[i]);
+    w.angle=(w.angle+w.roll*dt/spec.radius)%(PI*2);
+    wheelEuler.set(w.angle*side, (side<0?PI:0)+turn,0,'YXZ');
     transform.compose(point,rotation.setFromEuler(wheelEuler),unit);
     tires.setMatrixAt(i,transform);
   }
