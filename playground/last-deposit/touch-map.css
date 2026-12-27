@@ -1,0 +1,81 @@
+/* Keep the atlas stationary. Only the destination index scrolls. */
+.touch-ui .panel.wide.atlas {
+  --mx:max(6px,env(safe-area-inset-left),env(safe-area-inset-right));
+  --my:max(5px,env(safe-area-inset-top),env(safe-area-inset-bottom));
+  width:min(1330px,calc(100vw - 2 * var(--mx)));
+  height:min(850px,calc(100dvh - 2 * var(--my))); max-height:none;
+  padding:clamp(8px,1.6dvh,17px); gap:clamp(7px,1.3dvh,15px);
+  grid-template-columns:minmax(0,1fr) auto auto auto; grid-template-rows:auto minmax(0,1fr);
+  grid-template-areas:"head views jobs close" "streets streets streets streets";
+  overflow:hidden; touch-action:manipulation;
+}
+.touch-ui .atlas #notice:empty,.touch-ui .atlas .row-value,.touch-ui .atlas .kicker {display:none}
+.touch-ui .atlas .panel-head h2 {font-size:clamp(23px,4.4dvh,38px);margin:0;white-space:nowrap}
+.touch-ui .atlas .close {width:44px;height:44px}
+.touch-ui .atlas .panel-actions .menu-row {min-height:44px;padding:6px 12px;gap:0;font-size:14px}
+.touch-ui .atlas .map-views button {min-height:44px;flex:1;white-space:nowrap;font-size:13px;text-align:center}
+.touch-ui .atlas .map-views button:active,.touch-ui .atlas .map-actions button:active {background:#376066}
+.touch-ui .atlas .map-actions {left:7px;top:7px;flex-wrap:nowrap}
+.touch-ui .atlas .map-actions button {width:44px;height:44px;font-size:23px}
+.touch-ui .atlas-wrap {
+  height:100%; grid-template-columns:minmax(0,1fr) minmax(197px,29%); gap:10px;
+}
+.touch-ui .atlas-sheet {display:grid;grid-template-rows:minmax(0,1fr) auto auto;min-height:0}
+.touch-ui .atlas-view {height:auto;min-height:0}
+.touch-ui .atlas .map-caption {min-height:34px;padding:6px 9px;line-height:1.2;gap:7px}
+.touch-ui .atlas .map-caption span {white-space:nowrap}
+.touch-ui .atlas .map-guide {padding-top:6px;gap:3px 10px;font-size:11px}
+.touch-ui .atlas .map-guide a {width:auto;margin-left:auto}
+.touch-ui .atlas .place-index {height:100%;min-height:0;overflow:hidden}
+.touch-ui .atlas .destinations {
+  flex:1 1 0; min-height:0; height:auto; touch-action:pan-y; overscroll-behavior:contain;
+}
+.touch-ui .atlas .map-stop {padding:7px 5px;gap:7px;min-height:45px;font-size:14px}
+.touch-ui .atlas .map-stop:active {background:#203b43}
+.touch-ui .atlas :is(.map-stop,.map-views button,.map-actions button) {-webkit-tap-highlight-color:transparent}
+@media (max-width:600px), (max-width:780px) and (orientation:portrait) {
+  .touch-ui .panel.wide.atlas {
+    grid-template-columns:minmax(0,1fr) auto auto;
+    grid-template-rows:auto auto minmax(0,1fr);
+    grid-template-areas:"head jobs close" "views views views" "streets streets streets";
+  }
+  .touch-ui .atlas-wrap {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1.35fr) minmax(0,1fr);gap:6px}
+  .touch-ui .atlas .map-caption {font-size:13px}
+  .touch-ui .atlas .map-guide {gap:3px 12px}
+  .touch-ui .atlas .map-guide a {width:100%;text-align:right}
+}
+@media (max-height:540px) and (min-width:480px) and (orientation:landscape) {
+  .touch-ui .panel.wide.atlas {
+    grid-template-columns:minmax(0,1fr) auto auto auto;grid-template-rows:auto minmax(0,1fr);
+    grid-template-areas:"head views jobs close" "streets streets streets streets";
+    padding:7px 9px;gap:7px;
+  }
+  .touch-ui .atlas-wrap {grid-template-columns:minmax(0,1fr) minmax(179px,29%);grid-template-rows:minmax(0,1fr);gap:8px}
+  .touch-ui .atlas .map-guide {font-size:10px;gap:2px 8px;padding-top:4px}
+  .touch-ui .atlas .map-guide a {width:auto}
+  .touch-ui .atlas .map-caption {font-size:12px}
+  .touch-ui .atlas .map-stop {gap:4px;font-size:13px}
+  .touch-ui .atlas .panel-actions .menu-row,.touch-ui .atlas .map-views button {font-size:13px;padding-inline:9px}
+}
+@media (max-width:740px) {
+  .touch-ui .atlas .panel-actions .menu-row {padding-inline:9px;font-size:13px}
+  .touch-ui .atlas .panel-actions svg {display:none}
+  .touch-ui .atlas .panel-actions {gap:5px}
+  .touch-ui .atlas .map-views button {padding-inline:7px;font-size:12px}
+}
+@media (max-width:540px) and (min-width:480px) and (orientation:landscape) {
+  .touch-ui .panel.wide.atlas {
+    grid-template-columns:minmax(0,1fr) auto auto;
+    grid-template-areas:"views jobs close" "streets streets streets";
+    padding:6px;
+  }
+  .touch-ui .atlas .panel-head {position:absolute;clip-path:inset(50%);height:1px;width:1px;overflow:hidden}
+  .touch-ui .atlas-wrap {grid-template-columns:minmax(0,1fr) 157px;gap:5px}
+  .touch-ui .atlas .map-views button {padding-inline:4px}
+  .touch-ui .atlas .map-caption {font-size:11px}
+  .touch-ui .atlas .map-stop {font-size:12px;padding-inline:3px}
+}
+@media (max-width:360px) {
+  .touch-ui .atlas .map-caption {font-size:12px;padding:5px 7px}
+  .touch-ui .atlas .map-guide {font-size:10px}
+}

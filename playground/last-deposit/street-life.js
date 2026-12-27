@@ -312,10 +312,11 @@ export class StreetLife{
     }
     this.damageFlash=.35;
   }
-  drive(dt,keys,parking=false){
+  drive(dt,keys,parking=false,touch){
     const c=this.p.car,s=this.s;
-    const brake=parking||keys.has('Space'),turn=parking?0:Number(keys.has('KeyA'))-Number(keys.has('KeyD'));
-    const throttle=Number(keys.has('KeyW'))-Number(keys.has('KeyS'));
+    const brake=parking||keys.has('Space')||!!touch?.brake;
+    const turn=parking?0:clamp(Number(keys.has('KeyA'))-Number(keys.has('KeyD'))+(touch?.x||0),-1,1);
+    const throttle=Number(keys.has('KeyW')||!!touch?.gas)-Number(keys.has('KeyS')||!!touch?.reverse);
     const stopping=c.speed*throttle<0;
     const factor=c.type==='van'?.72:c.type==='tuner'?1.19:1;
     const top=(31+s.engine*3)*factor;

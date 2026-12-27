@@ -318,6 +318,7 @@ export class Navigation {
   }
 
   open(back,resume){
+    const touch=document.documentElement.classList.contains('touch-ui');
     const g=this.game,{s,ui,life}=g,p=g.worldPosition(),stop=places[s.waypoint],task=mission(s);
     const active=g.target(),job=g.gigs.target(),story=task&&places[task.at],purpose=job||story;
     const current=this.path();
@@ -338,6 +339,8 @@ export class Navigation {
         '" title="'+(selected?'Clear GPS':'Set GPS to '+q.name)+'"><b>'+number(i)+'</b>'+
         '<span>'+q.name+'</span><small>'+meters(length(routeOptions[i]))+'</small></button>';
     }).join('');
+    const mapHint=touch?'Drag to pan. Pinch or tap plus and minus to zoom. Tap a numbered stop to set GPS.':
+      'Drag or use arrow keys to pan. Scroll or use plus and minus to zoom. Choose a numbered stop to set GPS.';
     const body=`
     <div class="map-views" role="group" aria-label="Map area">
       <button aria-pressed="true" data-view="local">Gangnam · 강남</button>
@@ -345,7 +348,7 @@ export class Navigation {
     </div>
     <div class="map-wrap atlas-wrap"><div class="atlas-sheet">
       <div class="atlas-view">
-        <canvas id="map" width="1720" height="960" tabindex="0" aria-label="Street map. Drag or use arrow keys to pan. Scroll or use plus and minus to zoom. Choose a numbered stop to set GPS."></canvas>
+        <canvas id="map" width="1720" height="960" tabindex="0" aria-label="Street map. ${mapHint}"></canvas>
         <div class="map-actions">
           <button data-zoom="out" title="Zoom out" aria-label="Zoom out">−</button>
           <button data-zoom="in" title="Zoom in" aria-label="Zoom in">+</button>
@@ -377,7 +380,7 @@ export class Navigation {
     const resize=()=>{
       const w=canvas.clientWidth,h=canvas.clientHeight;
       if(!w||!h)return;
-      const ratio=clamp(865/w,2,2.6);
+      const ratio=touch?2:clamp(865/w,2,2.6);
       const nextW=Math.round(w*ratio),nextH=Math.round(h*ratio);
       if(W===nextW&&H===nextH)return;
       const factor=scale?scale/localScale:resume?.zoom||1,city=overview&&scale===metroScale;
@@ -387,7 +390,7 @@ export class Navigation {
       scale=city?metroScale:localScale*factor;
     };
     resize();
-    let hover=-1,drag=null,points=[],frame=0,awaiting=false,ignoreClick=false;
+    let hover=-1,points=[],frame=0,awaiting=false;
     const project=q=>({x:(q.x-focus.x)*scale+W/2,y:(q.z-focus.z)*scale+H/2});
     const cityView=()=>scale<localScale*.66;
     const shade=()=>{
@@ -439,7 +442,7 @@ export class Navigation {
         c.restore();
       }else blit(base.image,limits);
       const self=project(p);
-      const occupied=[[self.x,self.y,23,23],[136,58,136,56],[W-55,55,50,50],[110,H-35,109,35]];
+      const occupied=[[self.x,self.y,23,23],touch?[147,55,147,55]:[136,58,136,56],[W-55,55,50,50],[110,H-35,109,35]];
       const space=(x,y,w,h)=>x>w&&x<W-w&&y>h&&y<H-h&&
         !occupied.some(([a,b,u,v])=>Math.abs(a-x)<w+u&&Math.abs(b-y)<h+v);
       points=[];
@@ -449,7 +452,7 @@ export class Navigation {
         for(const dest of sites){
           const raw=project(dest);let {x,y}=raw;
           if(x>-24&&y>-24&&x<W+24&&y<H+24){
-            for(let k=0;k<42&&!space(x,y,26,26);k++){
+            for(let k=0;k<72&&!space(x,y,26,26);k++){
               const u=k*.785,r=56+Math.floor(k/8)*27;
               x=raw.x+Math.cos(u)*r;y=raw.y+Math.sin(u)*r;
             }
@@ -542,8 +545,8 @@ export class Navigation {
       const r=canvas.getBoundingClientRect();
       return {x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height};
     };
-    const pick=({x,y})=>{
-      let index=-1,range=Math.max(30,13*W/canvas.clientWidth);
+    const pick=({x,y},finger=false)=>{
+      let index=-1,range=Math.max(30,(finger?21:13)*W/canvas.clientWidth);
       points.forEach((pt,i)=>{
         const icon=Math.hypot(pt.x-x,pt.y-y),tip=Math.hypot(pt.raw.x-x,pt.raw.y-y);
         // The small dot at the end of a displaced pin’s leader is clickable too.
@@ -573,30 +576,54 @@ export class Navigation {
       const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?310:1);
       zoom(Math.exp(clamp(-delta*.0028,-.6,.6)),coords(e));
     },{passive:false});
+    // Keep the ground point below the pinch midpoint fixed, including when
+    // both fingers pan together. Rebase the remaining finger on every lift.
+    const contacts=new Map();
+    let gesture=null,swiped=false,finger=false;
+    const pair=()=>{
+      const [a,b]=contacts.values();
+      if(!b)return a;
+      return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,span:Math.max(1,Math.hypot(b.x-a.x,b.y-a.y))};
+    };
+    const anchor=()=>{
+      const pt=pair();
+      gesture=pt&&{...pt,scale,worldX:focus.x+(pt.x-W/2)/scale,worldZ:focus.z+(pt.y-H/2)/scale};
+    };
     canvas.onpointerdown=e=>{
       if(e.button!==0)return;
-      drag={...coords(e),start:focus};ignoreClick=false;
+      finger=e.pointerType==='touch';
+      swiped=contacts.size>0;
+      contacts.set(e.pointerId,coords(e));anchor();
       canvas.setPointerCapture(e.pointerId);
+      if(finger)update(-1);
     };
     canvas.onpointermove=e=>{
       const pt=coords(e);
-      if(drag){
-        const dx=pt.x-drag.x,dy=pt.y-drag.y;
-        if(!ignoreClick&&Math.hypot(dx,dy)<7)return;
-        ignoreClick=true;canvas.style.cursor='grabbing';update(-1);
-        pose({x:drag.start.x-dx/scale,z:drag.start.z-dy/scale},scale);
-      }else{
+      if(contacts.has(e.pointerId)){
+        contacts.set(e.pointerId,pt);
+        const mid=pair(),d=gesture;
+        if(!swiped&&Math.hypot(mid.x-d.x,mid.y-d.y)<(finger?8:3)*W/canvas.clientWidth)return;
+        swiped=true;awaiting=false;canvas.style.cursor='grabbing';update(-1);
+        const next=d.span?clamp(d.scale*mid.span/d.span,overview?metroScale:localScale,Math.max(3,localScale*8)):d.scale;
+        if(d.span&&overview&&next<=metroScale*1.005)pose(center(overview.bounds),metroScale);
+        else pose({x:d.worldX-(mid.x-W/2)/next,z:d.worldZ-(mid.y-H/2)/next},next);
+      }else if(!gesture&&e.pointerType!=='touch'){
         const i=pick(pt);canvas.style.cursor=i>=0||cityView()&&inside(pt)?'pointer':'grab';update(i);
       }
     };
-    canvas.onpointerup=canvas.onpointercancel=()=>{drag=null;canvas.style.cursor='grab';};
+    canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{
+      if(!contacts.delete(e.pointerId))return;
+      if(e.type!=='pointerup')swiped=true;
+      anchor();
+      if(!gesture)canvas.style.cursor='grab';
+    };
     canvas.onpointerleave=()=>update(-1);
     canvas.onclick=e=>{
-      if(ignoreClick){ignoreClick=false;return;}
-      const pt=coords(e),i=pick(pt);
+      if(swiped||gesture)return;
+      const pt=coords(e),i=pick(pt,finger);
       if(i>=0)go(sites[i]);else if(cityView()&&inside(pt))viewLocal();
     };
-    canvas.ondblclick=e=>zoom(1.9,coords(e));
+    canvas.ondblclick=e=>{if(!swiped&&!finger)zoom(1.9,coords(e));};
     canvas.onkeydown=e=>{
       const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
       if(d)pose({x:focus.x+d[0]*190/scale,z:focus.z+d[1]*190/scale},scale);
@@ -627,10 +654,22 @@ export class Navigation {
         e.preventDefault();(list[sites.indexOf(stop||story)]||list[0]).focus();
       }
     },{signal:ui.signal()});
+    let swipe=null;
+    container.onpointerdown=e=>{
+      swipe=e.pointerType==='touch'?{x:e.clientX,y:e.clientY,top:container.scrollTop}:null;
+    };
+    container.onpointermove=e=>{
+      if(swipe&&Math.hypot(e.clientX-swipe.x,e.clientY-swipe.y)>8)swipe.moved=true;
+    };
+    container.onpointercancel=()=>{if(swipe)swipe.moved=true;};
     list.forEach((btn,i)=>{
-      btn.onpointerenter=btn.onfocus=()=>update(i);
+      btn.onpointerenter=e=>{if(e.pointerType!=='touch')update(i);};
+      btn.onfocus=()=>{if(!touch||btn.matches(':focus-visible'))update(i);};
       btn.onblur=()=>update(-1);
-      btn.onclick=()=>go(sites[i]);
+      btn.onclick=e=>{
+        if(e.detail&&swipe&&(swipe.moved||Math.abs(container.scrollTop-swipe.top)>3))return;
+        go(sites[i]);
+      };
       btn.onkeydown=e=>{
         const step={ArrowDown:1,ArrowUp:-1,Home:-list.length,End:list.length,PageDown:6,PageUp:-6}[e.key];
         if(step){e.preventDefault();list[clamp(i+step,0,list.length-1)].focus();}
@@ -647,6 +686,7 @@ export class Navigation {
       const oldWidth=W,oldHeight=H;
       resize();
       if(oldWidth!==W||oldHeight!==H){
+        if(gesture){swiped=true;contacts.clear();gesture=null;}
         const point=container.contains(document.activeElement)?document.activeElement:chosen;
         if(point)container.scrollTop=point.offsetTop-container.offsetTop-container.clientHeight/2;
       }

@@ -52,6 +52,11 @@ export class Hud{
     }else if(s.waypoint){
       title=places[s.waypoint].name;cap='GPS · '+places[s.waypoint].kr;detail='Follow the marked route. Clear GPS in the city map to resume.';
     }
+    if(g.touch.active){
+      detail=detail.replace('Enter on foot with E.','Tap the entrance on foot.')
+        .replace('and press E.', 'and tap the action button.')
+        .replace('press J or click to attack','hold the attack button');
+    }
     const root=$('hud'),boarding=!!life.boarding,driving=!!p.car&&!boarding;
     if(this.title!==title||this.caption!==cap||this.cash!==s.cash||this.heat!==s.heat||
        this.room!==g.indoor||this.hint!==detail){
@@ -97,8 +102,10 @@ export class Hud{
     if(!g.indoor&&Math.min(p.x-limits.x1,limits.x2-p.x,p.z-limits.z1,limits.z2-p.z)<23)
       prompt='District boundary · turn back toward Gangnam';
     if(g.indoor&&help?.text==='Local services')prompt=key('B','Local services');
+    if(g.touch.active&&prompt.includes('<kbd>'))prompt='';
     html('prompt',boarding||p.aim?'':prompt);
     const local=(g.indoor||dist(p,site)<9)&&!s.heat&&(!driving||Math.abs(p.speed)<2);
+    g.touch.update({near,driving,boarding,local,help,gun});
     const action=local&&help?.text!=='Local services'?key('B','Services'):
       driving?(Math.abs(p.speed)>.6?key('Space','Handbrake'):prompt?'':key('F','Exit')):
       !g.indoor?key('Shift','Sprint'):'';

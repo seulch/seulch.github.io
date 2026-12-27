@@ -10,39 +10,46 @@
   <link rel="icon" href="./art/icon.svg">
   <link rel="preload" href="./art/cover.webp" as="image">
   <link rel="preload" href="./art/anton.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./game.css?v=4">
-  <link rel="stylesheet" href="./hud.css?v=4">
+  <link rel="stylesheet" href="./game.css?v=5">
+  <link rel="stylesheet" href="./hud.css?v=5">
+  <link rel="stylesheet" href="./touch.css?v=5">
+  <link rel="stylesheet" href="./touch-map.css?v=5">
   <script type="importmap">
     {"imports":{
       "three":"./vendor/three.module.min.js",
       "three/addons/":"./vendor/addons/",
-      "./lens.js":"./lens.js?v=4",
-      "./roadside.js":"./roadside.js?v=4",
-      "./foliage.js":"./foliage.js?v=4",
-      "./surfaces.js":"./surfaces.js?v=4",
-      "./game.js":"./game.js?v=4",
-      "./city.js":"./city.js?v=4",
-      "./map.js":"./map.js?v=4",
-      "./session.js":"./session.js?v=4",
-      "./facades.js":"./facades.js?v=4",
-      "./streets.js":"./streets.js?v=4",
-      "./street-life.js":"./street-life.js?v=4",
-      "./actors.js":"./actors.js?v=4",
-      "./vehicles.js":"./vehicles.js?v=4",
-      "./interiors.js":"./interiors.js?v=4",
-      "./actors/locomotion.js":"./actors/locomotion.js?v=4",
-      "./actors/contact.js":"./actors/contact.js?v=4",
-      "./actors/details.js":"./actors/details.js?v=4",
-      "./vehicles/cabin.js":"./vehicles/cabin.js?v=4",
-      "./vehicles/boarding.js":"./vehicles/boarding.js?v=4",
-      "./navigation.js":"./navigation.js?v=4",
-      "./follow.js":"./follow.js?v=4",
-      "./movement.js":"./movement.js?v=4",
-      "./transfer.js":"./transfer.js?v=4",
-      "./hud.js":"./hud.js?v=4"
+      "./lens.js":"./lens.js?v=5",
+      "./roadside.js":"./roadside.js?v=5",
+      "./foliage.js":"./foliage.js?v=5",
+      "./surfaces.js":"./surfaces.js?v=5",
+      "./game.js":"./game.js?v=5",
+      "./city.js":"./city.js?v=5",
+      "./map.js":"./map.js?v=5",
+      "./session.js":"./session.js?v=5",
+      "./facades.js":"./facades.js?v=5",
+      "./streets.js":"./streets.js?v=5",
+      "./street-life.js":"./street-life.js?v=5",
+      "./actors.js":"./actors.js?v=5",
+      "./vehicles.js":"./vehicles.js?v=5",
+      "./interiors.js":"./interiors.js?v=5",
+      "./actors/locomotion.js":"./actors/locomotion.js?v=5",
+      "./actors/contact.js":"./actors/contact.js?v=5",
+      "./actors/details.js":"./actors/details.js?v=5",
+      "./vehicles/cabin.js":"./vehicles/cabin.js?v=5",
+      "./vehicles/boarding.js":"./vehicles/boarding.js?v=5",
+      "./navigation.js":"./navigation.js?v=5",
+      "./follow.js":"./follow.js?v=5",
+      "./movement.js":"./movement.js?v=5",
+      "./transfer.js":"./transfer.js?v=5",
+      "./platform.js":"./platform.js?v=5",
+      "./touch.js":"./touch.js?v=5",
+      "./touch-input.js":"./touch-input.js?v=5",
+      "./gigs.js":"./gigs.js?v=5",
+      "./puzzles.js":"./puzzles.js?v=5",
+      "./hud.js":"./hud.js?v=5"
     }}
   </script>
-  <script type="module" src="./main.js?v=4"></script>
+  <script type="module" src="./main.js?v=5"></script>
 </head>
 <body>
   <main id="stage">
@@ -63,6 +70,7 @@
         </svg>
         <span id="gear"></span><b id="velocity"></b><span class="unit">KM/H</span><small id="vehicle"></small>
       </div><div id="way" hidden></div><div id="reticle"></div>
+      <div id="touch-controls" aria-label="Touch controls" hidden></div>
       <div id="prompt"></div><div id="toast" role="status"></div><div id="quick"></div><div id="fps"></div>
     </div>
     <section id="title">

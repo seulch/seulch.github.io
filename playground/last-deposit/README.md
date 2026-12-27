@@ -1,12 +1,22 @@
 # Last Deposit
 
-[Play in a desktop browser](https://seulch.github.io/playground/last-deposit/) · [Matt An’s Playground](https://seulch.github.io/#playground)
+[Play in a browser](https://seulch.github.io/playground/last-deposit/) · [Matt An’s Playground](https://seulch.github.io/#playground)
 
 Joon is midway through his night shift when his mother calls. The moving truck has arrived, and her ₩180 million housing deposit is missing. He and two childhood friends have until dawn to find it. The nine chapters follow their search through Gangnam, from a receipt in a moving box to a choice on live television.
 
 ## Playing
 
-Use a keyboard and mouse with a WebGL 2 browser. Click the expand icon on the title screen for fullscreen. Settings include four graphics levels, adaptive resolution, a frame counter, reduced camera motion, audio and mouse sensitivity. Performance depends on the device, resolution and browser.
+Use a WebGL 2 browser with hardware acceleration. The game automatically selects touch controls on phones and tablets, and keyboard and mouse on desktop. To change that choice, open **Settings → Controls** and select **Auto**, **Touch** or **Keyboard**. Your selection is remembered on this device.
+
+### Touch
+
+- Drag the left stick to walk or strafe. Push it fully forward to sprint. Swipe the scene to turn and look around.
+- Tap the highlighted action to enter a car or interact at a location. The shop icon opens local services.
+- In the car, drag the stick left or right to steer. Hold **Gas** to accelerate. Hold **Brake / R** to stop and keep holding to reverse. **Exit** appears at low speed.
+- Tap aim or crouch to toggle it. Hold attack and drag to adjust aim. Tap the weapon and ammo display to cycle equipment, or the circular arrow to reload.
+- Tap the objective for details. Tap the minimap to open the map, drag to pan, pinch to zoom and tap a destination to set GPS. Use the top buttons to change camera or pause.
+
+### Keyboard and mouse
 
 | Input | Action |
 | --- | --- |
@@ -38,7 +48,7 @@ Progress uses one local browser save. Starting a new story or free roam replaces
 
 ## Graphics
 
-Balanced is the default. High increases the visibility range, mirror resolution and rain density. Performance reduces those costs and disables multisampling, the local shadow map, light scattering and screen-space ambient occlusion. These three modes can reduce render resolution if frame times rise. Native uses High effects at the display pixel ratio, with a budget of 8.3 million pixels and adaptive resolution disabled. The frame counter shows the actual render dimensions. Start with Balanced on laptops.
+New desktop players start on Balanced. New mobile players start on Performance. Saved graphics choices take priority. High increases the visibility range, mirror resolution and rain density. Performance reduces those costs and disables multisampling, the local shadow map, light scattering and screen-space ambient occlusion. These three modes can reduce render resolution if frame times rise. Native uses High effects at the display pixel ratio, with a budget of 8.3 million pixels and adaptive resolution disabled. The frame counter shows the actual render dimensions. Start with Balanced on laptops.
 
 The district combines a [baked street lighting map](MAP.md) with a moving shadow camera. Near the player, a six-sided capture of the street supplies reflections for the paint, glass and windows. A separate mirrored camera provides wet-road reflections. The postprocessor combines the linear image, depth-based contact shading, glow and light scattering before mapping highlights to the display. HDR buffers use half floats where supported. The game falls back to eight-bit color on other devices.
 

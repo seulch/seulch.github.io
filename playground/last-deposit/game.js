@@ -12,6 +12,7 @@ import {chapters,endings} from './story.js';
 import {save,mission,nightTime,wetness,money,weapons,wallClock,names} from './session.js';
 import {offset,move,places,dist,clamp,blend,delta,nearestPlace} from './map.js';
 import {Hud} from './hud.js';
+import {TouchControls} from './touch.js';
 import {FollowCamera} from './follow.js';
 import {FootMotion,recenter} from './movement.js';
 
@@ -40,7 +41,7 @@ export class Game{
     this.life=new StreetLife(this.scene,this.s,this.audio,t=>this.say(t));
     this.gigs=new Gigs(this);this.navigation=new Navigation(this);this.hud=new Hud(this);
     this.staff=new Map();this.guest=makeActor('civilian',4);this.staff.set('clinic',this.guest);this.guest.visible=false;this.scene.add(this.guest);
-    this.input();
+    this.touch=new TouchControls(this);this.input();
     this.ui.progress('Warming up the renderer');
     // Compile the separate indoor light setup and upload the room atlas behind the loading screen.
     const prepared=this.city.prepareStreet(this.life.p,this.quality);
@@ -91,21 +92,26 @@ export class Game{
     const canvas=$('scene');
     canvas.addEventListener('contextmenu',e=>e.preventDefault());
     canvas.addEventListener('mousedown',e=>{
-      if(this.ui.mode()!=='play')return;
+      if(this.ui.mode()!=='play'||e.sourceCapabilities?.firesTouchEvents||this.touch.active&&e.button===0&&!document.pointerLockElement)return;
       if(e.button===0&&!this.life.boarding&&!this.freeLook){this.keys.add('Fire');this.tapFire=true;}
       if(e.button===2)this.keys.add('Aim');
     });
     addEventListener('mouseup',e=>this.keys.delete(e.button===2?'Aim':'Fire'));
     addEventListener('mousemove',e=>{
       if(this.ui.mode()!=='play'||this.life.boarding||!this.freeLook&&!this.keys.has('Aim')&&!document.pointerLockElement)return;
-      if(!this.freeLook)this.centerLook=false;
-      this.view-=clamp(e.movementX,-85,85)*.0036*this.ui.prefs.sensitivity;
-      this.pitch=clamp(this.pitch+clamp(e.movementY,-80,80)*.003*this.ui.prefs.sensitivity,-.44,.61);
-      this.steerUntil=this.time+1.25;
+      this.look(e.movementX,e.movementY,.0036);
     });
     document.addEventListener('pointerlockchange',()=>this.keys.delete('Fire'));
   }
+  look(dx,dy,gain){
+    if(this.life.boarding)return;
+    if(!this.freeLook)this.centerLook=false;
+    this.view-=clamp(dx,-85,85)*gain*this.ui.prefs.sensitivity;
+    this.pitch=clamp(this.pitch+clamp(dy,-80,80)*gain*(5/6)*this.ui.prefs.sensitivity,-.44,.61);
+    this.steerUntil=this.time+1.25;
+  }
   release(){
+    this.touch?.reset();
     this.keys.clear();this.tapFire=false;this.stopping=null;
     if(this.life?.boarding)this.life.boarding.next=null;
     if(this.freeLook)this.centerLook=true;
@@ -127,8 +133,12 @@ export class Game{
     const c=chapters[this.s.chapter];
     this.ui.dialogue(c.intro,()=>{
       if(this.s.chapter!==0)return this.ui.play();
-      this.ui.panel('Chapter 01 · Gangnam','Half a Flight','<p>Your car is parked beside the garage. Follow the orange route to Mom’s apartment. Watch for the entrance marker, stop by the curb and continue on foot.</p><div class="controls"><div>Walk / drive <kbd>W A S D</kbd></div><div>Enter / exit car <kbd>F</kbd></div><div>Interact <kbd>E</kbd></div><div>Map <kbd>M</kbd></div></div>',
-        [{...this.ui.row('Find Mom',this.ui.play,'↵'),primary:true},this.ui.row('All controls',()=>this.ui.help(this.ui.play))]);
+      const guide=this.touch.active?
+        '<p>Drag the left stick to move or steer. Swipe the street to look around. Tap <strong>Enter Dusk GT</strong> beside your car, then hold <strong>Gas</strong>.</p>':
+        '<div class="controls"><div>Walk / drive <kbd>W A S D</kbd></div><div>Enter / exit car <kbd>F</kbd></div><div>Interact <kbd>E</kbd></div><div>Map <kbd>M</kbd></div></div>';
+      const brief=()=>this.ui.panel('Chapter 01 · Gangnam','Half a Flight','<p>Your car is parked beside the garage. Follow the orange route to Mom’s apartment. Watch for the entrance marker, stop by the curb and continue on foot.</p>'+guide,
+        [{...this.ui.row('Find Mom',this.ui.play,'↵'),primary:true},this.ui.row('All controls',()=>this.ui.help(brief))]);
+      brief();
     });
   }
   say(text){$('toast').textContent=text;this.messageUntil=this.time+3.3;}
@@ -274,7 +284,7 @@ export class Game{
     const job=this.gigs.prompt();if(job)return go(job,()=>this.gigs.interact());
     if(step&&!this.gigs.task()&&dist(p,target)<(p.car?17:5.25)){
       if(life.activeGuards)return note('Defeat security · '+life.activeGuards+' left');
-      if(step.take)return note('Use F beside the marked vehicle');
+      if(step.take)return note(this.touch.active?'Tap Enter beside the marked vehicle':'Use F beside the marked vehicle');
       if(step.mode==='foot'&&p.car)return note(abs(p.speed)>3?'Stop at the curb':'Leave vehicle');
       if(step.mode==='car'&&!p.car)return note('Bring a car to this location');
       if(step.keep&&p.car!==life.required)return note('Bring the marked vehicle');
@@ -293,7 +303,7 @@ export class Game{
   interact(){
     const option=this.context();
     if(option)option.run();else if(this.indoor)this.say('Walk to the door to exit');
-    else this.say('Approach the marker · M opens the city map');
+    else this.say(this.touch.active?'Move closer to the marker':'Approach the marker · M opens the city map');
   }
   finish(step){
     const {s,ui}=this;
@@ -369,10 +379,10 @@ export class Game{
   }
   updateHUD(){this.hud.update();this.lastHud=this.time;}
   onFoot(dt){
-    const {keys,life}=this,p=life.p;
-    p.aim=!this.freeLook&&!this.indoor&&(keys.has('Aim')||keys.has('Fire')||keys.has('KeyJ'));
+    const {keys,life,touch}=this,p=life.p;
+    p.aim=!this.freeLook&&!this.indoor&&(touch.aim||touch.fire||keys.has('Aim')||keys.has('Fire')||keys.has('KeyJ'));
     const strafe=Number(keys.has('KeyA'))-Number(keys.has('KeyD'));
-    const forward=Number(keys.has('KeyW'))-Number(keys.has('KeyS'));
+    const forward=clamp(Number(keys.has('KeyW'))-Number(keys.has('KeyS'))+touch.y,-1,1);
     const sidestep=!!(p.aim||document.pointerLockElement||this.freeLook||this.centerLook);
     const turnInput=sidestep?0:strafe;
     const rotation=this.foot.turn(turnInput,dt);
@@ -383,9 +393,9 @@ export class Game{
       if(abs(delta(this.view,p.yaw))<.006){this.centerLook=false;this.view=p.yaw;}
     }
     if(!this.freeLook&&!this.centerLook)p.yaw=this.view;
-    p.hide=keys.has('KeyX')&&p.y<.01&&p.vy<=0;
-    const run=keys.has('ShiftLeft')||keys.has('ShiftRight');
-    this.foot.intent(dt,p.yaw,forward,sidestep?strafe:0,run,p.hide,p.aim,this.indoor,p.y>0);
+    p.hide=(touch.crouch||keys.has('KeyX'))&&p.y<.01&&p.vy<=0;
+    const run=touch.sprint||keys.has('ShiftLeft')||keys.has('ShiftRight');
+    this.foot.intent(dt,p.yaw,forward,clamp((sidestep?strafe:0)+touch.x,-1,1),run,p.hide,p.aim,this.indoor,p.y>0);
     const {dx,dz}=this.foot;
     const {x,z}=p;
     if(this.indoor)this.rooms.move(p,dx,dz,.3);
@@ -408,7 +418,7 @@ export class Game{
     p.vy-=15*dt;p.y=max(0,p.y+p.vy*dt);
     if(!p.y){p.vy=0;if(air)this.foot.landing=0;}
     p.speed=this.foot.resolved(dt,p.x-x,p.z-z,!p.y);
-    if(!this.indoor&&!this.freeLook&&(this.tapFire||keys.has('Fire')||keys.has('KeyJ')))life.shoot(this.view);
+    if(!this.indoor&&!this.freeLook&&(this.tapFire||touch.fire||keys.has('Fire')||keys.has('KeyJ')))life.shoot(this.view);
     this.tapFire=false;
   }
   step(dt){
@@ -428,12 +438,12 @@ export class Game{
       }
     }else if(p.car){
       const parking=this.stopping===p.car;
-      this.tapFire=false;this.life.drive(dt,this.keys,parking);p.aim=p.hide=false;
+      this.tapFire=false;this.life.drive(dt,this.keys,parking,this.touch);p.aim=p.hide=false;
       if(parking&&abs(p.speed)<=.24){
         this.stopping=null;this.key({code:'KeyF'});this.keys.delete('KeyF');
         return;
       }
-      if(this.time>this.steerUntil&&!this.keys.has('Aim')&&!this.freeLook){
+      if(this.time>this.steerUntil&&!this.keys.has('Aim')&&!this.freeLook&&!this.touch.looking){
         this.view=recenter(this.view,p.yaw,6.9,dt);
         if(this.centerLook)this.pitch=blend(this.pitch,0,7,dt);
         if(abs(delta(this.view,p.yaw))<.006)this.centerLook=false;

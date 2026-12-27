@@ -2,6 +2,8 @@
 import { clear, dist, inside, limits, offset, places, road, route, snapRoad } from './map.js';
 import { mission, money } from './session.js';
 
+const interact=()=>document.documentElement.classList.contains('touch-ui')?'tap the action button':'press E';
+
 const fares = [
   ['station','hotel','A passenger with two suitcases needs the last airport bus from the Seorin.'],
   ['club','clinic','A sound engineer is taking an overnight bag to a friend on the ward.'],
@@ -81,10 +83,10 @@ function offers(number,best,trial) {
   const fee = 1000*Math.round(38+length/65);
   return [
     {kind:'taxi',name:'Night fare',stops:fareStops,pay:fare,
-      body:km(taxiLength)+' · '+passenger+' Pull up in any car and press E at both curbs. Keep the same car undamaged for a '+money(15000)+' tip.'},
+      body:km(taxiLength)+' · '+passenger+' Pull up in any car and '+interact()+' at both curbs. Keep the same car undamaged for a '+money(15000)+' tip.'},
     {kind:'courier',name:'Special delivery',stops,pay:fee,seconds,
-      body:km(length)+' · '+packageNote+' Meet each contact outside on foot and press E. You have '+time(seconds)+' after pickup. Finish with 30 seconds left for an extra '+money(16000)+'.'},
-    {...trial,body:km(trial.length)+' · Stop in the eastbound lanes and press E in any car. Pass all seven gates in order within '+time(trial.seconds)+'. Beat '+time(trial.medal)+' for an extra '+money(24000)+'.'+(best?' Personal best · '+split(best):'')}
+      body:km(length)+' · '+packageNote+' Meet each contact outside on foot and '+interact()+'. You have '+time(seconds)+' after pickup. Finish with 30 seconds left for an extra '+money(16000)+'.'},
+    {...trial,body:km(trial.length)+' · Stop in the eastbound lanes and '+interact()+' in any car. Pass all seven gates in order within '+time(trial.seconds)+'. Beat '+time(trial.medal)+' for an extra '+money(24000)+'.'+(best?' Personal best · '+split(best):'')}
   ];
 }
 
@@ -148,7 +150,7 @@ export class Gigs {
         found?'View print':photo.place,!found&&!!lock);
     });
     const hint=this.collected===prints.length?'Every photograph has been returned. Select a print to read its caption.':
-      'Track a missing photograph. Walk to its marker and press E. Earn '+money(9000)+' per print and a '+money(65000)+' bonus for the complete set.';
+      'Track a missing photograph. Walk to its marker and '+interact()+'. Earn '+money(9000)+' per print and a '+money(65000)+' bonus for the complete set.';
     panel('Street archive · '+this.collected+' / '+prints.length,'Lost photographs',
       '<p>'+(lock||hint)+'</p>',rows,back);
   }
@@ -183,18 +185,18 @@ export class Gigs {
     if(!job)return null;
     const stop=this.target(), first=job.index===0;
     let hint='', title=job.name;
-    if(job.kind==='photo') hint='Find the print outside '+stop.place+'. Approach on foot and press E.';
+    if(job.kind==='photo') hint='Find the print outside '+stop.place+'. Approach on foot and '+interact()+'.';
     if(job.kind==='taxi') {
-      hint=(first?'Pick up at ':'Drop off at ')+stop.name+'. Stop at the curb and press E.';
+      hint=(first?'Pick up at ':'Drop off at ')+stop.name+'. Stop at the curb and '+interact()+'.';
       if(!first&&!this.player.car)hint='Return to the car carrying your passenger.';
     }
     if(job.kind==='courier') {
       title=first?'Collect the parcels':'Delivery '+job.index+' / 2';
-      hint='Meet the contact outside '+stop.name+'. Press E on foot.';
+      hint='Meet the contact outside '+stop.name+'. Approach on foot and '+interact()+'.';
     }
     if(job.kind==='trial') {
       title=first?job.name:'Teheran loop · '+job.index+' / 7';
-      hint=first?'Face east on Teheran-ro. Stop in a car and press E to start.':stop.hint;
+      hint=first?'Face east on Teheran-ro. Stop in a car and '+interact()+' to start.':stop.hint;
     }
     const timer=first||!job.seconds?'':time(Math.max(0,Math.ceil(job.seconds-job.elapsed)));
     return {title,hint,timer};

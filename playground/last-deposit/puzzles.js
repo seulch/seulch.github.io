@@ -134,11 +134,104 @@ const style = `
     .nodes{ width:145px } #dial{ width:127px; margin-bottom:6px } .controls{ margin-top:8px }
     .progress,.pips{ margin:6px 0 } .paper,.copy{ grid-template-rows:28px repeat(var(--rows),32px); padding-bottom:8px }
   }
+  :host(.touch) {
+    --safe-x:max(6px,env(safe-area-inset-left),env(safe-area-inset-right));
+    --safe-y:max(6px,env(safe-area-inset-top),env(safe-area-inset-bottom));
+    --available:calc(100dvh - 2 * var(--safe-y));
+    padding:var(--safe-y) var(--safe-x); grid-template-columns:minmax(0,1fr);
+    -webkit-touch-callout:none; -webkit-user-select:none;
+  }
+  :host(.touch) article { max-height:var(--available); overscroll-behavior:contain }
+  :host(.touch) kbd { display:none }
+  :host(.touch) button,:host(.touch) #help,:host(.touch) #exit { min-height:44px }
+  :host(.touch) #exit { padding:5px 9px; color:var(--text) }
+  :host(.touch) header { padding-block:2px }
+  :host(.touch) footer { padding-block:6px; min-height:58px }
+  :host(.touch) .controls button.primary:only-child { min-width:60% }
+  :host(.touch) .paper .entry { cursor:pointer }
+  :host(.touch) .paper .entry:active { background:#d8d3c0 }
+  :host(.touch) button.entry { min-height:0; margin-bottom:2px }
+  :host(.touch) .record { gap:7px }
+  :host(.touch) .paper,:host(.touch) .copy {
+    grid-template-rows:36px repeat(var(--rows),clamp(46px,7.5dvh,52px)); padding-bottom:10px;
+  }
+  :host(.touch) .node { min-height:0 }
+  :host(.touch) .scope { touch-action:manipulation }
+  :host(.touch) .node.good:hover { background:var(--ice) }
+  :host(.touch) button.primary:not(:disabled):active { background:#ffac80 }
+  :host(.touch) .controls button:not(.primary):active { color:var(--ice); border-color:var(--ice) }
+  @media (max-width:540px), (max-height:550px) {
+    :host(.touch) header,:host(.touch) footer { padding-inline:12px }
+    :host(.touch) #hint { font-size:14px; margin:9px 0 14px }
+    :host(.touch) .controls { margin-top:10px; gap:6px }
+    :host(.touch) .controls button { padding:9px 10px }
+    :host(.touch) #board [data-do^=turn] { min-width:70px }
+    :host(.touch) .instrument { padding:11px }
+    :host(.touch) button.entry { padding:0 5px }
+    :host(.touch) .paper,:host(.touch) .copy { padding-inline:5px }
+    :host(.touch) .paper .entry { flex-direction:column; align-items:flex-start; justify-content:center; gap:2px }
+    :host(.touch) .entry small { font-size:11px }
+    :host(.touch) .entry { font-size:clamp(12px,3.5vw,15px) }
+    :host(.touch) .stamp { display:none }
+    :host(.touch) #note { font-size:13px }
+    :host(.touch) .nodes { width:min(246px,100%,38dvh) }
+    :host(.touch) #dial { width:min(241px,36dvh,90%) }
+  }
+  @media (max-height:670px) and (max-width:540px) {
+    :host(.touch) main { padding:8px 10px }
+    :host(.touch) h2 { font-size:22px }
+    :host(.touch) .nodes { width:min(205px,100%,34dvh) }
+    :host(.touch) footer { min-height:52px; padding-block:4px }
+    :host(.touch) header { padding-block:0 }
+    :host(.touch) #hint { font-size:13px; margin:7px 0 11px }
+    :host(.touch) .progress { margin:6px 0 }
+    :host(.touch) .instrument { padding:8px }
+    :host(.touch) .pips { margin:8px auto }
+    :host(.touch) .paper,:host(.touch) .copy { grid-template-rows:29px repeat(var(--rows),46px) }
+  }
+  /* The task and feedback remain visible beside the instrument on a
+     rotated phone, including the last row and the action buttons. */
+  @media (max-height:550px) and (min-width:480px) and (orientation:landscape) {
+    :host(.touch) article {
+      display:grid; width:min(920px,100%); grid-template-columns:minmax(155px,32%) minmax(0,1fr);
+      grid-template-rows:auto auto auto 1fr auto; grid-template-areas:
+        "head board" "task board" "steps board" "hint board" "note board";
+      min-height:min(372px,var(--available)); align-items:start;
+    }
+    :host(.touch) main { display:contents }
+    :host(.touch) header { grid-area:head; gap:6px; padding:0 5px 0 12px }
+    :host(.touch) header .cap { font-size:10px; letter-spacing:.06em; gap:6px }
+    :host(.touch) header .cap:before { display:none }
+    :host(.touch) main>.row { grid-area:task; flex-direction:column-reverse; align-items:start; gap:6px; margin:9px 12px 0 }
+    :host(.touch) h2 { font-size:clamp(21px,6.6dvh,28px); line-height:1.12 }
+    :host(.touch) .index { font-size:11px }
+    :host(.touch) .progress { grid-area:steps; margin:9px 12px 0 }
+    :host(.touch) #hint { grid-area:hint; font-size:13px; margin:8px 12px; line-height:1.28 }
+    :host(.touch) #board {
+      grid-area:board; align-self:stretch; display:flex; flex-direction:column;
+      justify-content:center; min-width:0; padding:7px 10px; border-left:1px solid var(--line);
+    }
+    :host(.touch) .paper,:host(.touch) .copy {
+      grid-template-rows:26px repeat(var(--rows),clamp(38px,calc((var(--available) - 50px) / 6),51px));
+      padding-bottom:6px; padding-inline:7px
+    }
+    :host(.touch) .entry { font-size:13px }
+    :host(.touch) .instrument { padding:8px }
+    :host(.touch) .nodes { width:clamp(144px,calc(var(--available) - 132px),248px) }
+    :host(.touch) .pips { margin:6px auto 8px }
+    :host(.touch) #dial { width:clamp(140px,calc(var(--available) - 117px),235px); margin:3px auto 8px }
+    :host(.touch) .scope { height:clamp(90px,calc(var(--available) - 176px),195px); margin:9px 0 }
+    :host(.touch) footer { grid-area:note; flex-wrap:wrap; gap:4px; min-height:62px; padding:6px 12px }
+    :host(.touch) #note { flex:1 1 95px; font-size:12px }
+    :host(.touch) #help { padding-inline:7px; min-height:40px }
+  }
 `;
 
 export function puzzle(parent,type,title,onWin,onCancel) {
   const [label,count,instruction] = modes[type];
   const host = document.createElement('div');
+  const touch=document.documentElement.classList.contains('touch-ui');
+  host.classList.toggle('touch',touch);
   const root = host.attachShadow({mode:'open'});
   const controller = new AbortController(), timers = new Set();
   const previousFocus=document.activeElement;
@@ -159,6 +252,12 @@ export function puzzle(parent,type,title,onWin,onCancel) {
         <button id="help" data-do="assist" aria-pressed="false" hidden>Assist <kbd>H</kbd></button></footer>
     </article>`;
   const $=selector=>root.querySelector(selector);
+  if(touch) $('#hint').textContent={
+    search:'Compare the records. Tap the one row that differs.',
+    trace:'Watch the orange pads. Tap them in the same order.',
+    safe:'Turn the dial to 100%, then tap Set ring.',
+    circuit:'Tap when the orange line is inside the striped band. Catch three pulses.'
+  }[type];
   $('#heading').textContent=title;
   parent.replaceChildren(host);
   $('article').focus({preventScroll:true});
@@ -207,7 +306,7 @@ export function puzzle(parent,type,title,onWin,onCancel) {
     $('#count').textContent=pad(round+1)+' / '+pad(total);
     root.querySelectorAll('.progress i').forEach((p,i)=>p.className=i<round?'on':i===round?'current':'');
     game={search,trace,safe,circuit}[type]({
-      $, board:$('#board'), title, round, total, level, advance, miss, say, later,
+      $, board:$('#board'), title, round, total, level, advance, miss, say, later, touch,
       assist:()=>assisted, animate:fn=>{frame=requestAnimationFrame(fn);}
     });
   }
@@ -219,7 +318,10 @@ export function puzzle(parent,type,title,onWin,onCancel) {
     game.help();
   }
   const listen=(target,event,fn)=>target.addEventListener(event,fn,{signal:controller.signal,capture:true});
+  const panel=$('article');
+  let tap=null;
   listen(root,'click',e=>{
+    if(e.detail&&tap&&(tap.moved||Math.abs(tap.top-panel.scrollTop)>3))return;
     const action=e.target.closest('[data-do]')?.dataset.do;
     if(!action) return;
     if(action==='exit') { if(round!==total) finish(false); }
@@ -246,9 +348,15 @@ export function puzzle(parent,type,title,onWin,onCancel) {
   });
   listen(window,'keyup',e=>game?.release?.(e.key.toLowerCase()));
   listen(window,'blur',()=>game?.stop?.());
-  for(const event of ['pointerdown','pointermove','pointerup','pointercancel']) {
+  for(const event of ['pointerdown','pointermove','pointerup','pointercancel','lostpointercapture']) {
     listen(root,event,e=>{
-      if(event==='pointerdown')tabbing=false;
+      if(event==='pointerdown'){
+        tabbing=false;
+        if(!e.isPrimary){if(tap)tap.moved=true;return;}
+        tap=e.pointerType==='touch'?{x:e.clientX,y:e.clientY,top:panel.scrollTop}:null;
+      }else if(tap&&(event==='pointercancel'||event==='pointermove'&&Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>9)){
+        tap.moved=true;
+      }
       if(!busy)game?.pointer?.(e);
     });
   }
@@ -258,7 +366,7 @@ export function puzzle(parent,type,title,onWin,onCancel) {
 
 // Records are fictional props. Each comparison is generated from a single
 // original so there is exactly one changed line even on repeat visits.
-function search({$,board,title,round,total,level,advance,miss,say,assist}) {
+function search({$,board,touch,title,round,total,level,advance,miss,say,assist}) {
   const final=round===total-1;
   const key=title.toLowerCase();
   const [file,field,mark,altered] =
@@ -319,11 +427,11 @@ function search({$,board,title,round,total,level,advance,miss,say,assist}) {
     }
   }
   if(assist()) help();
-  else say('Select the changed row or press 1–'+n+'.');
+  else say(touch?'Tap either side of the changed row.':'Select the changed row or press 1–'+n+'.');
   return {click:a=>inspect(Number(a.slice(3))),key:k=>inspect(Number(k)-1),help};
 }
 
-function trace({$,board,round,level,advance,miss,say,assist,later}) {
+function trace({$,board,touch,round,level,advance,miss,say,assist,later}) {
   const size=Math.min(7,4+round+Math.floor(level/2));
   const path=[random(9)];
   while(path.length<size) {
@@ -375,7 +483,7 @@ function trace({$,board,round,level,advance,miss,say,assist,later}) {
       replay.disabled=false;
       replay.className='';
       replay.innerHTML='Replay <kbd>R</kbd>';
-      say('Select the pads in order or use 1–9. Replay as often as needed.');
+      say(touch?'Tap the pads in order. Replay as often as needed.':'Select the pads in order or use 1–9. Replay as often as needed.');
       if(assist()) help();
     },240+size*beat);
   }
@@ -408,9 +516,9 @@ function trace({$,board,round,level,advance,miss,say,assist,later}) {
   };
 }
 
-function safe({$,board,round,level,advance,miss,say,assist,later}) {
+function safe({$,board,touch,round,level,advance,miss,say,assist,later}) {
   const ticks=60, turn=2*Math.PI;
-  let pos=random(ticks), hold=0, drag=null, lastKey='';
+  let pos=random(ticks), hold=0, drag=null, owner=null, lastKey='';
   const target=(pos+14+random(33))%ticks;
   const tolerance=()=>assist()?3:(level===0&&round<2?1:0);
   const delta=()=>((target-pos+90)%60)-30;
@@ -440,12 +548,13 @@ function safe({$,board,round,level,advance,miss,say,assist,later}) {
     meter.forEach((m,i)=>m.className=i<Math.floor(pct*24/100)?'on':'');
     if(pct===100) say('Signal locked. Set the ring now.');
     else if(assist())say('Turn '+(delta()>0?'right →':'left ←')+' until the signal locks.');
-    else say('Drag the dial or hold ← / →. Tap for a single step.');
+    else say(touch?'Drag the dial, or hold Left or Right. Tap once to fine-tune.':'Drag the dial or hold ← / →. Tap for a single step.');
   }
   function stop() {
     clearTimeout(hold);
     hold=0;
     drag=null;
+    owner=null;
     lastKey='';
   }
   function rotate(amount) {
@@ -473,21 +582,24 @@ function safe({$,board,round,level,advance,miss,say,assist,later}) {
       return Math.atan2(e.clientY-rect.top-rect.height*.5,e.clientX-rect.left-rect.width*.5);
     };
     if(e.type==='pointerdown') {
-      if(e.button!==0||!e.isPrimary)return;
+      if(e.button!==0||!e.isPrimary||owner!==null)return;
       const turner=e.target.closest('[data-do^=turn]');
       if(turner) {
         turner.setPointerCapture(e.pointerId);
         start(turner.dataset.do==='turnL'?-1:1,'pointer');
+        owner=e.pointerId;
       } else if(dial.contains(e.target)) {
         stop();
+        owner=e.pointerId;
         dial.setPointerCapture(e.pointerId);
         drag=angle();
       }
-    } else if(e.type==='pointermove'&&drag!==null) {
+    } else if(e.pointerId!==owner)return;
+    else if(e.type==='pointermove'&&drag!==null) {
       const d=angle()-drag;
       const steps=Math.round(Math.atan2(Math.sin(d),Math.cos(d))*ticks/turn);
       if(steps) { rotate(steps); drag+=steps*turn/ticks; }
-    } else if(e.type==='pointerup'||e.type==='pointercancel')stop();
+    } else if(e.type==='pointerup'||e.type==='pointercancel'||e.type==='lostpointercapture')stop();
   }
   redraw();
   return {
@@ -500,7 +612,7 @@ function safe({$,board,round,level,advance,miss,say,assist,later}) {
   };
 }
 
-function circuit({$,board,round,level,advance,miss,say,assist,animate}) {
+function circuit({$,board,touch,round,level,advance,miss,say,assist,animate}) {
   let cursor=.035, target=.32+Math.random()*.33, dir=1, hits=0, prior=0, ready=0, complete=false;
   const band=()=>assist()?.275:.186-.015*level-.011*round;
   const bars=range(104).map(i=>{
@@ -554,7 +666,7 @@ function circuit({$,board,round,level,advance,miss,say,assist,animate}) {
       show();
     }
   }
-  say('Click the monitor or press Space inside the target.');
+  say(touch?'Tap the monitor or Capture pulse when the line is in the band.':'Click the monitor or press Space inside the target.');
   show();
   animate(tick);
   return {click:capture,key:k=>{ if(k===' '||k==='enter')capture(); },

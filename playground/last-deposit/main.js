@@ -2,17 +2,31 @@ import {chapters} from './story.js';
 import {fresh,readSave,save,backup,restore,money,mission} from './session.js';
 import {Soundscape} from './audio.js';
 import {puzzle} from './puzzles.js';
+import {isMobile,usesTouch} from './platform.js';
 
 const $=id=>document.getElementById(id);
 const layer=$('layer'),title=$('title'),hud=$('hud'),loading=$('loading');
-const prefs={quality:1,adaptive:true,music:true,volume:68,stats:false,sensitivity:1,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches};
+const schemes=['auto','touch','keyboard'];
+const prefs={quality:isMobile?0:1,controls:'auto',adaptive:true,music:true,volume:68,stats:false,sensitivity:1,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches};
 try{
   const opt=JSON.parse(localStorage.getItem('last-deposit.settings'));
   for(const k of Object.keys(prefs))if(typeof opt?.[k]===typeof prefs[k])prefs[k]=opt[k];
 }catch{}
-if(![0,1,2,3].includes(prefs.quality))prefs.quality=1;
+if(![0,1,2,3].includes(prefs.quality))prefs.quality=isMobile?0:1;
+if(!schemes.includes(prefs.controls))prefs.controls='auto';
 prefs.volume=Math.max(0,Math.min(100,prefs.volume));
 prefs.sensitivity=Math.max(.25,Math.min(2.5,prefs.sensitivity));
+const touch=()=>usesTouch(prefs.controls);
+const canFullscreen=!!document.fullscreenEnabled;
+document.documentElement.dataset.platform=isMobile?'mobile':'desktop';
+title.querySelector('.screen').hidden=!canFullscreen;
+function syncControls(){
+  document.documentElement.classList.toggle('touch-ui',touch());
+  const arrow=title.querySelector('.main-action b');
+  arrow.textContent=touch()?'→':'↵';
+  arrow.setAttribute('aria-hidden','true');
+}
+syncControls();
 function remember(){
   try{localStorage.setItem('last-deposit.settings',JSON.stringify(prefs));}catch{}
 }
@@ -22,7 +36,7 @@ function menu(){
   mode='title';title.inert=false;title.removeAttribute('aria-hidden');title.hidden=false;trail.length=0;hud.hidden=layer.hidden=loading.hidden=true;
   $('start-label').textContent=saveData?'Continue':'Start story';
   $('new-game').hidden=!saveData;
-  $('resume-label').innerHTML=saveData?(saveData.free?'Free roam':'Chapter '+(saveData.chapter+1)+' · '+chapters[saveData.chapter].title)+' <em></em> '+money(saveData.cash):'Single player <em></em> Keyboard &amp; mouse';
+  $('resume-label').innerHTML=saveData?(saveData.free?'Free roam':'Chapter '+(saveData.chapter+1)+' · '+chapters[saveData.chapter].title)+' <em></em> '+money(saveData.cash):'Single player <em></em> '+(touch()?'Touch controls':'Keyboard &amp; mouse');
   if(launcher){select(launcher);launcher=null;}
 }
 function show(kind,content,onBack){
@@ -93,10 +107,11 @@ const icons={
 const icon=path=>'<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="'+path+'"/></svg>';
 function panel(cap,name,body,rows=[],onBack=null,wide=false){
   const last=rememberPanel(cap.split(' · ')[0]+' / '+name),heading='<header class="panel-head"><div class="kicker">'+cap+'</div><h2 id="panel-title">'+name+'</h2></header>';
-  const close=onBack?'<button class="close" aria-label="Close" title="Back (Esc)" data-back>'+icon('M6 6l12 12M18 6L6 18')+'</button>':'';
+  const close=onBack?'<button class="close" aria-label="Close" title="'+(touch()?'Back':'Back (Esc)')+'" data-back>'+icon('M6 6l12 12M18 6L6 18')+'</button>':'';
   const markup=rows.map(({label,value,disabled,primary,pressed},i)=>{
     const glyph=Object.hasOwn(icons,label)?icon(icons[label]):'';
     const toggle=pressed===undefined?'':' aria-pressed="'+pressed+'"';
+    if(touch()&&['P','M','Esc','↵','<kbd>J</kbd>'].includes(value))value=primary?'→':'';
     return '<button class="'+(primary?'main-action':'menu-row')+'" data-index="'+i+'" '+(disabled?'disabled':'')+toggle+'>'+
       '<span class="row-label">'+glyph+label+'</span><span class="row-value">'+value+'</span></button>';
   }).join('');
@@ -123,7 +138,8 @@ function dialogue(lines,done){
     const faces={Joon:'0 0',Mina:'100% 0',Tae:'0 100%',Mom:'100% 100%'};
     const face=faces[who]?'<div class="portrait" style="background-position:'+faces[who]+'"></div>':
       '<div class="portrait call">'+who.charAt(0)+'</div>';
-    show('dialogue','<div class="speech" role="dialog" aria-modal="true" aria-label="Story dialogue">'+face+'<div class="words"><strong>'+who+'<span class="mini">'+(idx+1)+' / '+lines.length+'</span></strong><p aria-live="polite">'+text+'</p><footer><button data-skip>Skip scene <kbd>Esc</kbd></button><button data-next><kbd>Space</kbd> '+(idx===lines.length-1?'Continue':'Next')+'</button></footer></div></div>',null);
+    const key=k=>touch()?'':'<kbd>'+k+'</kbd>';
+    show('dialogue','<div class="speech" role="dialog" aria-modal="true" aria-label="Story dialogue">'+face+'<div class="words"><strong>'+who+'<span class="mini">'+(idx+1)+' / '+lines.length+'</span></strong><p aria-live="polite">'+text+'</p><footer><button data-skip>Skip scene '+key('Esc')+'</button><button data-next>'+key('Space')+' '+(idx===lines.length-1?'Continue':'Next')+'</button></footer></div></div>',null);
     next=()=>{if(++idx<lines.length)draw();else done();};skip=done;
     select(layer.querySelector('[data-next]'));
   };
@@ -134,12 +150,38 @@ function challenge(step,success){
   puzzle(layer,step.minigame,step.action,success,play);
 }
 function help(onBack){
+  if(touch()){
+    const guide=(name,items)=>'<section><h3>'+name+'</h3><dl>'+items.map(([label,action])=>
+      '<div><dt>'+label+'</dt><dd>'+action+'</dd></div>').join('')+'</dl></section>';
+    panel('Field guide · Touch','How to play','<p>Follow the orange route. Pull up near the marker and finish on foot. Tap your objective to see the directions again.</p><div class="touch-guide">'+
+      guide('On foot',[
+        ['Left stick','Drag to walk or strafe. Push all the way to sprint.'],
+        ['Look around','Swipe across the scene to turn and look up or down.'],
+        ['Jump','Tap Jump to clear a low obstacle.'],
+        ['Nearby actions','Tap the prompt to enter a car or building, interact or use local services.']
+      ])+guide('Driving',[
+        ['Steer','Drag the left stick sideways. Hold the gas to accelerate.'],
+        ['Brake','Hold to slow down, then keep holding to reverse.'],
+        ['Handbrake','Hold for tight turns. Tap the horn to sound it.'],
+        ['Get out','Slow down and tap the exit prompt.']
+      ])+guide('In a fight',[
+        ['Aim or crouch','Tap each button to switch it on or off.'],
+        ['Attack','Hold to attack. Drag while holding to adjust your aim.'],
+        ['Weapons','Tap your weapon to cycle through your loadout. Tap Reload to refill the magazine.']
+      ])+guide('Getting around',[
+        ['Map','Tap Map at the top to find jobs or set a GPS destination.'],
+        ['Camera','Tap Camera to switch your view on foot or in a car.'],
+        ['Pause','Tap Pause for settings, checkpoint exports and your casebook.']
+      ])+'</div><p>To lose the police, turn corners or switch cars out of sight. Slip into a building once they lose you.</p>',[],onBack,true);
+    return;
+  }
   const lines=[['W S','Move forward / back'],['A D','Turn or steer'],['Shift','Sprint'],['Space','Jump / handbrake'],['F','Enter / leave vehicle'],['E','Interact / enter building'],['B','Local services'],['M','City map and GPS'],['Tab','Recall objective'],['J / click','Attack'],['Right drag','Aim and turn camera'],['← →','Rotate camera'],['↑ ↓','Tilt view'],['C','Toggle mouse look'],['Hold left Alt','Look around without aiming'],['V','First person / hood camera'],['G','Show / hide HUD and GPS'],['1 – 7','Select weapon'],['R','Reload'],['X','Crouch to hide'],['H','Horn'],['P / Esc','Pause / back']];
   panel('Field guide','How to play','<p>Follow the orange route. Park near the marker and finish on foot. To escape police, turn corners, change vehicles out of sight, or slip into a building when they lose you.</p><div class="controls">'+lines.map(([k,v])=>'<div><span>'+v+'</span><kbd>'+k+'</kbd></div>').join('')+'</div><p>Checkpoints save automatically on this device. Export a copy from Settings before clearing browser data.</p>',[],onBack,true);
 }
 function settings(onBack){
   const state=game?.s||saveData,again=()=>settings(onBack);
   const apply=k=>{
+    if(k==='controls')syncControls();
     remember();
     if(k==='quality'||k==='adaptive')game?.configure();
     game?.mix(true);
@@ -149,27 +191,39 @@ function settings(onBack){
     return {...row(label,change,disabled?'Fixed':prefs[k]?'On':'Off',disabled),pressed:disabled?undefined:prefs[k]};
   };
   const range=(name,key,lo,hi,step)=>'<label class="setting"><span>'+name+'</span><input aria-label="'+name+'" type="range" min="'+lo+'" max="'+hi+'" step="'+step+'" value="'+prefs[key]+'" data-option="'+key+'"><output>'+displaySetting(key)+'</output></label>';
-  panel('Last Deposit','Settings',range('Master volume','volume',0,100,1)+range('Mouse sensitivity','sensitivity',.25,2.5,.05),[
+  const cycle=(k,options,labels,label)=>{
+    const i=options.indexOf(prefs[k]);
+    const change=(increment=1)=>{
+      prefs[k]=options[(i+increment+options.length)%options.length];apply(k);again();
+    };
+    return {...row(label,change,labels[i]),cycle:true};
+  };
+  const rows=[
     toggle('Music','music'),
-    row('Graphics',()=>{prefs.quality=(prefs.quality+1)%4;apply('quality');again();},['Performance','Balanced','High','Native · up to 4K'][prefs.quality]),
+    cycle('quality',[0,1,2,3],['Performance','Balanced','High','Native · up to 4K'],'Graphics'),
+    cycle('controls',schemes,[isMobile?'Auto · Touch':'Auto · Keyboard','Touch','Keyboard'],'Controls'),
     toggle('Adaptive resolution','adaptive',prefs.quality===3),
     toggle('Reduced camera motion','reducedMotion'),
     toggle('Frame counter','stats'),
-    row('Fullscreen',fullscreen,document.fullscreenElement?'Exit':'Enter'),
+    ...(canFullscreen?[row('Fullscreen',fullscreen,document.fullscreenElement?'Exit':'Enter')]:[]),
     row('Export checkpoint',()=>{if(game)game.checkpoint();backup(game?.s||saveData);notice('Checkpoint exported as a JSON file.');},'JSON',!state),
     row('Import checkpoint',()=>$('import').click(),'JSON'),
     row('Back',onBack,'Esc')
-  ],onBack);
+  ];
+  panel('Last Deposit','Settings','<div class="settings-sliders">'+range('Master volume','volume',0,100,1)+
+    range(touch()?'Look sensitivity':'Mouse sensitivity','sensitivity',.25,2.5,.05)+'</div>',rows,onBack);
   const box=layer.firstElementChild;box.classList.add('preferences');
-  // Left and right cycle graphics in either direction. The sliders retain
-  // their native fine-grained steps.
-  const graphics=box.querySelector('[data-index="1"]');
-  graphics.onkeydown=e=>{
-    if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
-    e.preventDefault();prefs.quality=(prefs.quality+(e.key==='ArrowLeft'?3:1))%4;
-    apply('quality');again();
-  };
-  box.querySelector('[data-index="5"]').setAttribute('data-fullscreen','');
+  rows.forEach(({cycle,fn,label},i)=>{
+    const button=box.querySelector('[data-index="'+i+'"]');
+    if(fn===fullscreen)button.setAttribute('data-fullscreen','');
+    if(label==='Export checkpoint')button.classList.add('export');
+    if(!cycle)return;
+    button.classList.add('cycle');
+    button.onkeydown=e=>{
+      if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+      e.preventDefault();fn(e.key==='ArrowLeft'?-1:1);
+    };
+  });
 }
 function displaySetting(k){return k==='volume'?prefs[k]+'%':prefs[k].toFixed(2)+'×'}
 function notice(text){
@@ -226,7 +280,7 @@ async function launch(state){
     game.start();
   }catch(error){
     console.error(error);loading.hidden=true;
-    panel('Unable to start','Connection interrupted','<p>Last Deposit needs WebGL 2 and a desktop browser with hardware acceleration. Check your connection and reload. Your previous save is unchanged.</p>',[row('Reload',()=>location.reload())]);
+    panel('Unable to start','Connection interrupted','<p>Last Deposit needs WebGL 2 and hardware acceleration. Check your connection and reload. Your previous save is unchanged.</p>',[row('Reload',()=>location.reload())]);
   }
 }
 function startNew(free){

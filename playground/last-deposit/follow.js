@@ -106,6 +106,8 @@ export class FollowCamera{
     camera.updateMatrixWorld();this.fresh=false;
   }
   setFov(camera,target,dt,snap){
+    // Keep both sides of a car visible when turning a phone upright.
+    target+=clamp((1-camera.aspect)*34,0,22);
     const fov=snap?target:blend(camera.fov,target,18,dt);
     if(abs(camera.fov-fov)>.0008){
       camera.fov=fov;camera.updateProjectionMatrix();

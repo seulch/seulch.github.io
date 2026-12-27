@@ -157,8 +157,9 @@ kbd{border:1px solid #f5f5ef88;padding:3px 7px;border-radius:3px;font:inherit;fo
 .setting input[type=range]{margin:0;display:block;width:100%;min-width:0;cursor:pointer;accent-color:#ff834b}
 .setting input:focus-visible{outline:none}
 .preferences output{font-size:14px;color:#c0dade;font-variant-numeric:tabular-nums;text-align:right}
-.preferences [data-index="1"] .row-value:after{content:" ↻";color:var(--cyan);font-size:15px}
-.preferences [data-index="6"]{margin-top:11px}
+.preferences .cycle .row-value:after{content:" ↻";color:var(--cyan);font-size:15px}
+.preferences .cycle svg{display:none}
+.preferences .export{margin-top:11px}
 #notice:not(:empty){background:#4f311f6b;padding:11px 13px;font-size:14px;line-height:1.45}
 .panel .paused-task strong{display:block;color:var(--cyan);margin-bottom:2px}
 .panel .main-action{min-height:48px;padding:12px 16px;margin:12px 0}
@@ -218,7 +219,7 @@ kbd{border:1px solid #f5f5ef88;padding:3px 7px;border-radius:3px;font:inherit;fo
   .panel.preferences,.panel.paused{width:min(95vw,880px)}
   .panel.preferences .panel-actions,.panel.paused .panel-actions{display:grid;grid-template-columns:1fr 1fr;gap:0 21px}
   .panel .menu-row,.preferences .setting{font-size:14px;min-height:38px;padding:8px 7px}
-  .preferences [data-index="6"]{margin-top:0}
+  .preferences .export{margin-top:0}
   .panel .main-action{margin:0;padding:8px 10px;min-height:39px;font-size:15px}
   .panel .menu-row .row-label{gap:8px}
   .panel .menu-row .row-value{font-size:12px}
@@ -354,4 +355,118 @@ kbd{border:1px solid #f5f5ef88;padding:3px 7px;border-radius:3px;font:inherit;fo
   .panel.wide.atlas{gap:6px;padding:9px}
   .atlas-view{height:155px}
   .atlas .destinations{height:100px}
+}
+
+/* Menus remain inside the usable viewport even when Safari moves its toolbar.
+   The play surface can still fill the whole screen behind them. */
+.touch-ui{
+  --menu-t:max(8px,env(safe-area-inset-top));--menu-b:max(8px,env(safe-area-inset-bottom));
+  --menu-l:max(12px,env(safe-area-inset-left));--menu-r:max(12px,env(safe-area-inset-right));
+  -webkit-text-size-adjust:100%;
+}
+.touch-ui body{-webkit-user-select:none;-webkit-touch-callout:none}
+.touch-ui :is(#title,#loading,#layer){-webkit-tap-highlight-color:transparent}
+.touch-ui :is(#title,#layer) :is(a,button){touch-action:manipulation}
+.touch-ui :is(#title,#layer) button:active:not(:disabled){filter:brightness(1.25)}
+.touch-ui .menu-top,.touch-ui #menu-foot{left:max(var(--gutter),var(--menu-l));right:max(var(--gutter),var(--menu-r))}
+.touch-ui .menu-top{top:max(2.5dvh,var(--menu-t))}
+.touch-ui #menu-foot{bottom:max(2.5dvh,var(--menu-b))}
+.touch-ui .menu-top :is(a,button),.touch-ui #menu-foot button{min-width:44px;min-height:44px}
+.touch-ui #menu-foot button{flex:none}
+.touch-ui #menu-buttons{gap:2px}
+.touch-ui #menu-buttons button{min-height:44px}
+.touch-ui #menu-buttons .main-action{min-height:51px;gap:20px}
+.touch-ui #menu-buttons .main-action b{font-size:24px}
+.touch-ui #layer:not(.challenge):not(:has(.atlas)){
+  padding:var(--menu-t) var(--menu-r) var(--menu-b) var(--menu-l);
+  grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);
+}
+.touch-ui #layer .panel:not(.atlas){max-height:100%;max-width:100%;scroll-padding-top:90px}
+.touch-ui .panel:not(.atlas) .close{width:44px;height:44px}
+.touch-ui .panel:not(.atlas) .panel-head{
+  position:sticky;z-index:3;top:0;isolation:isolate;min-height:46px;padding-block:1px;
+}
+.touch-ui .panel:not(.atlas) .panel-head:before{
+  content:"";position:absolute;inset:-38px 0 0;z-index:-1;background:#101e25;
+}
+.touch-ui .panel:not(.atlas):before{z-index:4;pointer-events:none}
+.touch-ui .panel:not(.atlas){background:#101e25}
+.touch-ui .panel :is(.menu-row,.setting){min-height:48px}
+.touch-ui .setting input[type=range]{height:36px;touch-action:pan-y}
+.touch-ui .preferences .setting{padding-block:6px}
+.touch-ui .preferences .cycle .row-value{white-space:nowrap;max-width:none}
+.touch-ui .setting input[type=range]::-webkit-slider-thumb{scale:1.28}
+.touch-ui .panel.paused .main-action .row-value{font-size:20px;line-height:1}
+.touch-guide{display:grid;grid-template-columns:1fr 1fr;gap:4px 30px}
+.touch-guide h3{font-size:19px;color:var(--cyan);margin:10px 0}
+.touch-guide dl,.touch-guide dd{margin:0}
+.touch-guide dl>div{display:grid;grid-template-columns:30% 1fr;gap:11px;border-top:1px solid var(--line);padding:10px 0;font-size:15px}
+.touch-guide dt{font-weight:750}
+.touch-guide dd{color:#c8d9dd}
+.touch-ui .dialogue .speech{width:min(100%,916px);max-height:95%;margin-bottom:3dvh;overscroll-behavior:contain}
+.touch-ui .dialogue .words footer{font-size:15px}
+.touch-ui .dialogue .words button{min-width:77px;min-height:44px}
+.touch-ui .dialogue .words [data-next]{justify-content:flex-end;gap:14px;padding-right:4px;font-weight:800}
+.touch-ui .dialogue .words [data-next]:after{width:8px;height:8px}
+@media(orientation:portrait){
+  .touch-ui #title{background-position:74% center}
+}
+@media(max-width:800px){
+  .touch-guide{grid-template-columns:1fr}
+  .touch-guide dl>div{font-size:14px}
+}
+@media(max-width:559px){
+  .touch-ui .dialogue .speech{grid-template-columns:1fr;padding:14px 16px 3px;margin-bottom:min(3dvh,20px)}
+  .touch-ui .dialogue .portrait{position:absolute;top:12px;left:16px;width:46px;height:46px;border-radius:50%;border:1px solid #a1b4be66}
+  .touch-ui .dialogue .portrait.call{font-size:25px}
+  .touch-ui .dialogue .words{padding:0;gap:9px}
+  .touch-ui .dialogue .words strong{min-height:43px;align-items:center;padding-left:58px;font-size:16px}
+  .touch-ui .dialogue .words p{font-size:17px}
+  .touch-ui .dialogue .words footer{border-top:1px solid var(--line);margin-top:4px}
+}
+@media(max-height:575px) and (min-width:540px){
+  .touch-ui #title:before{content:"";position:absolute;inset:0;background:linear-gradient(95deg,#040a1080,transparent 42%,#040a10c9)}
+  .touch-ui .menu-top{top:var(--menu-t)}
+  .touch-ui #menu-foot{bottom:var(--menu-b)}
+  .touch-ui #menu-foot #resume-label{display:block;font-size:10px}
+  .touch-ui .lockup{
+    left:max(6vw,var(--menu-l));right:max(6vw,var(--menu-r));top:calc((100% + var(--menu-t) - var(--menu-b))/2);
+    transform:translateY(-50%);display:grid;grid-template-columns:1fr minmax(202px,39%);grid-template-rows:1fr auto 1fr;align-items:center;
+  }
+  .touch-ui #title .hangul{display:flex;align-self:end;font-size:13px}
+  .touch-ui #title h1{font-size:min(17dvh,10vw);margin:13px 0}
+  .touch-ui #title .strap{align-self:start;font-size:10px}
+  .touch-ui #menu-buttons{display:flex;grid-area:1/2/4/3;gap:0;margin:0}
+  .touch-ui #menu-buttons button{min-width:0;width:100%;font-size:16px}
+  .touch-ui #menu-buttons .main-action{padding:8px 14px;margin-bottom:3px;min-height:46px}
+  .touch-ui .panel{--pad:11px 14px}
+  .touch-ui .panel :is(.menu-row,.setting,.main-action){min-height:44px;font-size:14px}
+  .touch-ui .panel .panel-head h2{font-size:28px;line-height:1.04;margin:4px 0 10px}
+  .touch-ui .preferences .panel-head .kicker{display:none}
+  .touch-ui .preferences .panel-head h2{margin:5px 0 10px}
+  .touch-ui .preferences .setting{grid-template-columns:auto 1fr 40px;padding:4px 5px;gap:7px}
+  .touch-ui .preferences .setting input[type=range]{height:32px}
+  .touch-ui .preferences .settings-sliders,.touch-ui .preferences .panel-actions,.touch-ui .paused .panel-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:17px}
+  .touch-ui .preferences .export{margin-top:0}
+  .touch-ui .panel p{font-size:15px;margin:4px 0 9px}
+  .touch-ui .dialogue .speech{margin-bottom:1dvh}
+  .touch-ui .dialogue .portrait{width:107px;height:107px;max-height:none;align-self:center}
+  .touch-ui .dialogue .words{padding:11px 15px 4px;gap:4px}
+}
+@media(max-height:345px) and (min-width:540px){
+  .touch-ui #menu-buttons button{min-height:40px}
+  .touch-ui #menu-buttons .main-action{min-height:42px}
+  .touch-ui .panel .panel-head .kicker{display:none}
+  .touch-ui .panel .panel-head h2{margin:5px 0}
+  .touch-ui .panel .main-action{margin:6px 0}
+  .touch-ui .panel .paused-task{margin:0 0 8px}
+}
+@media(max-width:539px) and (max-height:660px){
+  .touch-ui #title h1{font-size:min(15vw,10dvh);margin-block:10px}
+  .touch-ui #menu-buttons{margin-top:15px;gap:0}
+  .touch-ui .lockup{top:50%;transform:translateY(-50%)}
+}
+@media(max-width:359px){
+  .touch-ui .panel .menu-row,.touch-ui .preferences .setting{font-size:14px}
+  .touch-ui .panel.preferences .setting{grid-template-columns:98px 1fr 40px}
 }
