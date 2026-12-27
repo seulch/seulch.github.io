@@ -139,7 +139,7 @@ export function followHair(flow,rig,dt,low){
   const sway=Math.sin(phase-.88)*pace*.0056;
   // The lower sweep trails a head turn, even when the feet have stopped.
   const turn=signedUnit(rig.heading||0)*.0052-.009*signedUnit((rig.turn||0)/3.5)
-    -.0052*(rig.presence?.look||0);
+    -.0052*(rig.presence?.look||0)-.024*(rig.storyTurn||0);
   const lift=.0047*signedUnit(rig.accel||0)+.0029*pace*Math.cos(phase*2);
   const w=1-Math.exp(-dt*13);
   flow.x+=(sway+turn-flow.x)*w;

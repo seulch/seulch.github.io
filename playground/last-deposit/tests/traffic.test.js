@@ -163,3 +163,61 @@ test('sparse roads share retries across cars and fill promptly on returning to t
     for(const c of flow.pool)if(c.active)assert.ok(dist(c,life.p)<[124,164,187][quality]);
   }
 });
+
+test('drivers follow the painted lane grid through every cut in a divided road',()=>{
+  let samples=0;
+  for(const tile of streetPlan(map).sectors.values())for(const {piece} of tile.roads){
+    const source=roads[piece.id],plan=roadLanes(source);
+    if(!plan.paired||piece===source)continue;
+    const paint=roadLanes(piece),start=dist(source.a,piece.a);
+    assert.equal(plan.count,paint.count,source.name+' #'+source.id);
+    if(start>.01)assert.ok(plan.cuts.some(z=>abs(z-start)<1e-5));
+    for(let i=0;i<plan.count;i++)for(let j=0;j<=5;j++){
+      const z=piece.len*j/5;
+      assert.ok(abs(plan.lane(i+.5,z+start)-paint.lane(i+.5,z))<1e-5);
+      samples++;
+    }
+  }
+  assert.ok(samples>100);
+  assert.equal(roadLanes(roads[2936]).count,3);
+  const pinch=roads[4427],p=roadLanes(pinch),z=pinch.len/2;
+  assert.ok(p.lane(4.5,z)<p.left(z)-p.busWidth-1.4);
+});
+
+test('a slow crossing car and a fast arrival take turns on the actual unsignalled side street',()=>{
+  const a=roads[2119],b=roads[2116];
+  const fast=car(a,0,a.len-14,7.42),slow=car(b,0,b.len-4.4,1.98);
+  fast.serial=25;slow.serial=26;
+  const life=scene({...a.a,yaw:a.yaw},[fast,slow]);
+  for(let i=0;i<8*60;i++){
+    life.time+=dt;life.flow.frame++;
+    for(const c of life.cars)driveTraffic(c,life,dt,()=>0);
+    assert.ok(!vehicleHit(carBox(fast),carBox(slow)));
+    assert.equal(fast.cool+slow.cool,0);
+  }
+  for(const c of life.cars){
+    const beyond=(c.x-a.b.x)*sin(c.yaw)+(c.z-a.b.z)*cos(c.yaw);
+    assert.ok(beyond>4,'neither car should gridlock in the crossing');
+  }
+});
+
+test('traffic approaches from beyond the visible avenue and avoids a one-way map cutoff',()=>{
+  for(const quality of [0,1,2])for(const r of [roads[4062],roads[1444]]){
+    const p={...location(r,1,37),yaw:r.yaw};
+    const life=scene(p),{flow}=life;
+    life.time=60;
+    flow.allocate(life,quality);
+    let forward=0;
+    for(let i=0;i<20;i++){
+      const c={type:'sedan',serial:1,model:{},task:'traffic'};
+      assert.ok(flow.place(life,c,false));
+      assert.notEqual(c.edge.id,4986);
+      assert.notEqual(c.edge.id,4062);
+      if((c.x-p.x)*sin(p.yaw)+(c.z-p.z)*cos(p.yaw)>0){
+        assert.ok(dist(c,p)>[85,119,165][quality]);
+        forward++;
+      }
+    }
+    if(r.id===1444)assert.ok(forward>0);
+  }
+});

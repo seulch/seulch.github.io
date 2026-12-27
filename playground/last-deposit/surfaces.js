@@ -1,3 +1,4 @@
+import {roadWear} from './carriageway.js';
 import {signalVertex} from './traffic.js';
 import {skylineGLSL} from './skyline.js';
 import {visibilityGLSL} from './street-shadows.js';
@@ -40,6 +41,7 @@ const common=`
     return vec4(rgb,clamp((data.a-.125)/.875,0.,1.));
   }
   ${beams}
+  ${roadWear}
   vec3 emergency(vec3 p){
     vec2 q=p.xz-blueLight.xy;
     return vec3(blueLight.z,blueLight.w*.16,blueLight.w)*exp(-.016*dot(q,q)-p.y*.17);
@@ -263,7 +265,7 @@ const blockFS=common+skylineGLSL+`
       c=base*(.62+.29*lobby)*(1.-day*.49)+base*base*(1.6+.9*lobby)*(1.-.94*day);
       c+=glazing(N,V,d,.74)*(.195+.31*fresnel)+day*outside*(.24+.38*fresnel)*(.65+.35*shadowing);
       c*=1.-.53*fresnel;
-    }else if(streetEdge){
+    }else if(streetEdge&&!(px.y>1536.&&px.x>3072.)){
       // Continuous wetness across gutter joints, granite kerbs and the ironwork
       // set flush with the roadway. Metals keep a sharper reflected highlight.
       float metal=step(512.,px.y)*(1.-step(1024.,px.y));
@@ -295,6 +297,10 @@ const blockFS=common+skylineGLSL+`
       wear*=mix(.24,1.,smoothstep(.032,.077,chips+.17*staining));
       if(wear<.16)discard;
       float track=texture2D(asphalt,uv/6.2).r;
+      vec3 tirePath=wheelPathsAt(uv,d);
+      float polish=tirePath.r+.28*tirePath.g;
+      wear*=1.-.43*polish;
+      if(chips+.051*track<.027+.031*polish)discard;
       float rubbed=smoothstep(.025,.131,.57*chips+.43*track);
       c=base*(.17+.65*wear)*(.29+lighting*.72)*shadowing*(.52+.56*rubbed);
       c+=reflection(wp,n*vec2(.021,.052),.005)*wet*.24;
@@ -455,6 +461,14 @@ const deckFS=common+`
     vec3 light=lamp.w<0.?vec3(.53,.79,1.):vec3(1.,.59,.288);
     return light*energy*lobe(N,V,normalize(lamp.xyz-point),roughness);
   }
+  // Separate the slow variations of the road bed from millimetre-scale
+  // grain. The grain changes the reflection, never the water level.
+  float roadBed(vec2 p){
+    vec2 i=floor(p),w=fract(p);
+    w=w*w*(3.-2.*w);
+    return mix(mix(hash2(i).x,hash2(i+vec2(1.,0.)).x,w.x),
+               mix(hash2(i+vec2(0.,1.)).x,hash2(i+1.).x,w.x),w.y);
+  }
   uniform vec4 stairwell;
   uniform float kind;
   void main(){
@@ -469,15 +483,39 @@ const deckFS=common+`
     float court=kind==0.?smoothstep(.536,.639,plot.r):0.;
     float contact=.52+.48*smoothstep(.035,.397,plot.g);
     float shelter=smoothstep(.048,.463,plot.b);
+    vec3 tracks=kind==0.&&court<.01?wheelPathsAt(p,d):vec3(0.);
+    // Use a second intact section of the scan at the long fracture. Choose
+    // where to retain the fissure at metre scales, keeping the fine aggregate.
     vec2 st=p/6.2;
+    vec2 other=st+vec2(.344,.297);
+    vec2 stoneUV=fract(st);
+    float crack=1.-smoothstep(.011,.074,abs(stoneUV.x-.126));
+    float fissure=1.-smoothstep(.008,.036,abs(stoneUV.x-.768));
+    float sectionAge=roadBed(mat2(.37,.22,-.22,.37)*p);
+    float mixScan=clamp(crack+.85*fissure,0.,1.);
+    float relief=smoothstep(.47,.93,sectionAge);
     vec3 ard=texture2D(asphaltARD,st).rgb;
     vec2 grain=texture2D(normalField,st).rg-.5;
     vec2 bumps=texture2D(normalField,p/21.9).rg-.5;
-    float field=texture2D(asphalt,p/32.).r;
-    float mottling=texture2D(asphalt,p/11.+.26).r;
+    float field=textureLod(asphalt,p/32.,4.65).r;
+    float mottling=textureLod(asphalt,p/11.+.26,3.73).r;
+    float age=smoothstep(.064,.127,mottling+.02*(field-.1));
+    mixScan*=.97-.62*relief;
+    vec3 coarse=texture2D(asphalt,st).rgb;
+    if(kind==0.){
+      coarse=mix(coarse,texture2D(asphalt,other).rgb,mixScan);
+      ard=mix(ard,texture2D(asphaltARD,other).rgb,mixScan);
+      grain=mix(grain,texture2D(normalField,other).rg-.5,mixScan);
+    }
+    float polished=tracks.r*(.65+.39*age);
+    float rubber=tracks.g*(.89+.61*clamp(1.-age,0.,1.));
+    float shoulder=tracks.b*(.62+.35*age);
     float gutter=1.-smoothstep(.006,.187,abs(plot.r-.469));
-    float basin=.61*field+.39*mottling+.011*gutter;
-    float poolMask=smoothstep(.109,.142,basin+.095*(wet-.79)+.052*(.51-ard.b));
+    // Fast traffic displaces water. Rain fills the wheel ruts beside the
+    // polished track and collects along repairs and raised paint.
+    float basin=.091+.35*(field-.093)+.13*(mottling-.093)+.052*(sectionAge-.5)+.016*gutter+.007*shoulder;
+    basin+=.017*tracks.r*(.62-tracks.r)*3.2-.009*polished;
+    float poolMask=smoothstep(.094,.136,basin+.086*(wet-.79)+.004*(.51-ard.b));
     poolMask*=smoothstep(.04,.68,wet)*(.41+.59*shelter);
     // Red is signed distance from the asphalt boundary in the street map.
     // Differentiate its isolines to follow angled streets and curb returns.
@@ -490,10 +528,12 @@ const deckFS=common+`
       poolMask=max(poolMask,.87*runoff);
     }
     float dryRough=smoothstep(.58,.874,ard.g);
-    float filmRough=mix(dryRough,.06,poolMask*wet);
+    float filmRough=mix(dryRough*(1.-.4*polished),.06,poolMask*wet);
     float varnish=mix(.08,.66+.34*poolMask,wet);
     float grazing=pow(1.-clamp(abs(V.y),0.,1.),3.7);
-    vec3 base=texture2D(asphalt,st).rgb*clamp(ard.r*1.42,.33,1.18);
+    vec3 base=coarse*clamp(ard.r*1.42,.33,1.18);
+    base*=1.-.185*polished-.25*rubber-.122*shoulder;
+    varnish*=1.-.22*polished+.19*shoulder;
     vec3 light=(.132+.39*L.a)*vec3(.44,.62,.94)+L.rgb*(.91-.857*day);
     light+=day*((.79+1.54*L.a)*vec3(.76,.887,1.14)+vec3(1.,.88,.734)*solarColor*solarAxis.y*(2.68-1.62*wet));
     vec3 carLight=headlights(wp);
@@ -503,7 +543,7 @@ const deckFS=common+`
     // direct light is nearly parallel to a road at dawn or sunset.
     float skyFill=solarWeight*(.10+.28*(1.-smoothstep(.13,.56,solarAxis.y))+.09*smoothstep(19.,67.,d));
     sh=mix(sh,1.,skyFill);
-    vec2 n=grain*mix(.109,.012,poolMask)+bumps*.021;
+    vec2 n=grain*mix(.109,.012,poolMask)*(1.-.32*polished)+bumps*.021;
     vec3 reflected=vec3(0.);
     float rough=.001+.016*filmRough;
     if(kind==1.||court>.01){
@@ -552,7 +592,7 @@ const deckFS=common+`
     }
     if(mirrorPass<.5&&kind!=2.)reflected=reflection(wp,n*vec2(.58,1.42),rough);
     float spec=varnish*(.07+grazing*.78+.52*poolMask)*(.76+.24*shelter);
-    if(kind==0.)spec*=1.16-.45*filmRough;
+    if(kind==0.)spec*=(1.16-.45*filmRough)*(1.-.33*day*wet);
     vec3 diffuse=base*(.39+.54*mottling)*light*(1.-.44*poolMask*wet);
     // Between streetlights the soaked stone reads darker than dry paving.
     if(kind==0.&&court<=.01)diffuse*=vec3(.46,.50,.551)*(1.-gutter*.23);

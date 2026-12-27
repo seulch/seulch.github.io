@@ -72,7 +72,7 @@ export function articulate(geo,model){
 let next=0;
 export function expression(model){
   const seed=(++next*.61803398875)%1;
-  return {seed,hairTravel:new T.Vector2(),eyelids:new T.Vector4(),jaw:new T.Vector4(),mouth:new T.Vector4(...mouths[model]),
+  return {seed,hairTravel:new T.Vector2(),eyelids:new T.Vector4(),response:new T.Vector3(),jaw:new T.Vector4(),mouth:new T.Vector4(...mouths[model]),
     blink:0,dx:0,dy:0,expression:0,open:0,round:0,teeth:0,mood:0,look:0,dip:0};
 }
 
@@ -94,6 +94,7 @@ export function updateExpression(r,data,time,dt,turn=0,recoil=0){
   const thought=live?.17*live.gaze-.18*live.cuff-.09*live.effort:0;
   const brow=clamp((act?.brow??thought)-.28*aim-.14*moving+hurt*.61+.061*sin(phase*.91),1);
   f.eyelids.set(f.dx,f.dy,shut,squeeze);
+  f.response.set(act?.strain||0,act?.asymmetry||0,act?.phone||0);
   const breath=live?(.045*moving+live.effort*(.13+.043*live.breath))*(1.-aim):moving*(.103+.081*sin(phase*6.5));
   const jaw=down?0:min(1,(act?.open??breath)+hurt*.17);
   f.jaw.set(jaw,act?.round||0,act?.teeth||0,brow);
@@ -101,6 +102,7 @@ export function updateExpression(r,data,time,dt,turn=0,recoil=0){
 
 export const faceVertex=`
   uniform vec4 jaw,mouth,portrait;
+  uniform vec3 response;
   uniform vec2 hairTravel;
   attribute float lipEdge;
   varying vec2 oral;
@@ -139,11 +141,22 @@ export const faceVertex=`
     float tension=exp(-dot(brow,brow)*1.56)*front;
     p.y+=.0045*jaw.w*tension;
     p.x-=sign(p.x)*.00158*abs(jaw.w)*tension;
+    // Corrugator and inner brow work independently of speech. Their
+    // movement pulls the corners of a tense mouth down over the mandible.
+    if(response.x>0.||response.y!=0.){
+      float inner=1.-smoothstep(.013,.044,abs(p.x));
+      p.y+=(.0038*response.x*(inner-.32)+sign(p.x)*.0034*response.y)*tension;
+      p.x-=sign(p.x)*.0021*response.x*inner*tension;
+      float corner=front*(1.-smoothstep(.0,.027,length(vec2(abs(uv.x)-mouth.z,uv.y))));
+      p.y-=.0037*corner*response.x;
+      p.z+=.0011*corner*response.x;
+    }
   }
 `;
 
 export const faceFragment=`
   uniform vec4 jaw,mouth,eyelids;
+  uniform vec3 response;
   varying vec2 oral;
   vec3 pigment(vec2 uv){return texture2D(portraitMap,(uv+portrait.xy)/vec2(3.,2.)).rgb;}
   vec3 portraitFront(vec3 p,vec2 uv,out float eye,out float spec,out float wetLip){
@@ -152,6 +165,11 @@ export const faceFragment=`
     vec3 skin=pigment(uv);
     eye=0.;spec=0.;wetLip=0.;
     if(p.z<.025||detail<.005)return skin;
+    if(response.z>.5&&p.x<-.026){
+      // Soft contact shade from the phone on the right cheek and temple.
+      float shade=smoothstep(.029,.082,-p.x)*(1.-smoothstep(.038,.094,abs(p.y-1.619)));
+      skin*=1.-.37*shade;
+    }
     float dx=abs(p.x-pupilCenter)-portrait.w;
     float dy=p.y-portrait.z;
     if(abs(dx)<.025&&abs(dy)<.017){

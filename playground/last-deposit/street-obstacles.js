@@ -1,6 +1,7 @@
 // Static outdoor layout, shared by the renderer and the physical map.
 // No graphics library, DOM or mutable random state is required.
 import {hotelStiles} from './concourse.js';
+import {crossingRails} from './crossing-rails.js';
 import {parkClearing} from './parkways.js';
 import {planForecourts} from './forecourts.js';
 const plans=new WeakMap();
@@ -30,6 +31,7 @@ export function streetPlan(world){
   landmarks(world,plan,box);
   wallEquipment(world,plan,box);
   planForecourts(world,plan,streetSectorSize);
+  crossingRails(world,plan);
   plans.set(places,plan);
   return plan;
 }

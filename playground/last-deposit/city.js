@@ -1,3 +1,4 @@
+import {makeCarriageway} from './carriageway.js';
 import {skyState} from './sky-state.js';
 import {renderRearView} from './vehicles/cockpit.js';
 import {makeFootfall} from './actors/footfall.js';
@@ -9,6 +10,7 @@ import {makeEdgeAtlas} from './street-edges.js';
 import {setActorEnvironment} from './actors.js';
 import {tireSpray} from './splash.js';
 import {streetProps} from './street-props.js';
+import {drawRail,railDamage} from './crossing-rails.js';
 import {roadPaint} from './boulevard.js';
 import {streetlamp,treeWell,utilityLines} from './roadside.js';
 import {lampDamage} from './lamp-damage.js';
@@ -86,6 +88,12 @@ function makeSector(q,mat,leaves,glassMat,ground,lamps){
   trees.plants=q.plants=[];
   if(!q.profiled)batch.curb=ground.curb;
   for(const r of q.roads)roadPaint(batch,r);
+  const frames=[];
+  if(q.rails)for(const rail of q.rails){
+    const start=batch.v.length;
+    drawRail(batch,rail);
+    frames.push({rail,start,end:batch.v.length});
+  }
   q.profiled=true;
   const spans=[];
   for(const site of q.lights){
@@ -117,6 +125,7 @@ function makeSector(q,mat,leaves,glassMat,ground,lamps){
   const result=[];
   if(batch.idx.length){
     const block=batch.mesh(mat);
+    for(const frame of frames)ground.rails.bind(frame,block.geometry.attributes);
     for(let i=0;i<q.lights.length;i++)lamps.bind(q.lights[i],block.geometry.attributes,spans[i]);
     // One packed orientation per vertex keeps distant rooms pinned to the
     // parcel. Recovering an angle from screen derivatives flickers at 150 m.
@@ -171,6 +180,7 @@ function citySectors(world,mat,leaves,glassMat,ground){
       const d=dist(p,q);
       if(d>limit+190){
         lamps.release(q);
+        if(q.rails)ground.rails.release(q.rails);
         for(const mesh of q.items){world.remove(mesh);mesh.geometry.dispose();}
         q.items=q.plants=null;active.delete(q);
       }else for(const mesh of q.items)mesh.visible=d<(mesh.material===glassMat?147:limit+68);
@@ -237,7 +247,9 @@ export async function createCity(renderer,scene){
   const vergeField=toTex(verges,false);
   vergeField.wrapS=vergeField.wrapT=T.ClampToEdgeWrapping;
   const entry=stationStairs;
+  const paths=makeCarriageway(renderer,streetMap.roads);
   const {facade:mat,ground:deck,uniforms:u}=makeSurfaces({
+    wheelField:paths.wheelField,pathOrigin:paths.pathOrigin,
     ...meadowMaps(parkMask,toTex(turf,true),toTex(trail,true),toTex(turfNormal,false)),
     solarColor:new T.Vector3(1,1,1),atlas,hotelAtlas:toTex(hotel,true),vergeField,edgeAtlas:makeEdgeAtlas(),solarAxis:new T.Vector3(),sunrise:toTex(sunrise,true),noon:toTex(noon,true),stairwell:new T.Vector4(entry.x,entry.z,Math.cos(entry.yaw),-Math.sin(entry.yaw)),lightField:lighting,asphalt:toTex(asphalt,true),normalField:toTex(normal,false),asphaltARD:toTex(asphaltARD,false),paverNormal:toTex(paverNormal,false),paving:toTex(paving,true)
   },reflection,shadows.uniforms);
@@ -247,6 +259,7 @@ export async function createCity(renderer,scene){
   const ground=wheelGround(surfaces);
   const lamps=world.userData.lamps=lampDamage(streetPlan(streetMap),streetMap.inside);
   ground.hitLamp=lamps.hit;
+  ground.rails=railDamage();
   const update=citySectors(world,mat,leaves,makeShopGlass(u),ground),showWires=utilityLines(world,streetSamples,lamps);
   const landGroup=new T.Group();world.add(landGroup);
   land(landGroup,surfaces,deck);
@@ -260,6 +273,7 @@ export async function createCity(renderer,scene){
   const airLights=Array.from({length:6},()=>new T.Vector4(0,-999,0,0));
   const neighbors=[];
   function lightPlayer(player,daylight,time){
+    ground.rails.update(time);
     if(lamps.update(time)||Math.abs(lastX-player.x)+Math.abs(lastZ-player.z)>1.65){
       lastX=player.x;lastZ=player.z;neighbors.length=0;
       u.failedCount.value=lamps.outages(player,u.failedLamps.value);
@@ -379,6 +393,7 @@ export async function createCity(renderer,scene){
     sun.intensity=.65+solar.direct*(4.36-2.65*wet);
     rim.intensity=.7+morning*.16;
     scene.environmentIntensity=.36+daylight*.62;
+    paths.update(player,quality);
     update(player,quality);showWires(player);tallGrass(player,quality);lightPlayer(player,daylight,time);
     rain.update(time,wet,daylight,quality,renderer.domElement.height,camera);
     movingLights(player,cars,quality);props(player,quality);spray(player,cars,wet,time,quality);

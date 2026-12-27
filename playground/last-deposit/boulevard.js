@@ -3,6 +3,7 @@
 import {roads,offset,dist,clamp,road} from './map.js';
 import {dressRoad,granite} from './roadside.js';
 import {roadLanes,signalFor} from './traffic.js';
+import {approachMarks,busOnly} from './markings.js';
 
 const {abs,min,max,round,ceil,cos,sin,PI}=Math;
 const white='#a8b3b6',stripe='#95a3aa',yellow='#cca13e',blue='#308bc6';
@@ -22,19 +23,6 @@ function arrow(b,x,z,dir,turn){
   }else{
     line(0,-.71,.22,2.78);
     quad([-.6,.41],[0,2.08],[.6,.41],[0,.68]);
-  }
-}
-
-// 버스, elongated to read from a shallow driving angle, with the first
-// syllable at the far end of the stencil.
-function busStencil(b,x,z){
-  const bar=(u,v,w,h)=>b.flat(x-u,z+v,.029,w,h,white);
-  for(const x of [-.75,.03])bar(x,1.38,.145,2.12);
-  for(const v of [.40,1.38])bar(-.36,v,.68,.16);
-  bar(.68,1.35,.15,2.53);bar(.41,1.31,.45,.165);
-  bar(0,-2.28,1.92,.17);
-  for(const s of [-1,1]){
-    b.quad([x,.029,z-.26],[x+s*.84,.029,z-1.6],[x+s*.65,.029,z-1.63],[x,.029,z-.62],white);
   }
 }
 
@@ -97,7 +85,8 @@ function signal(b,r,z,side){
   }
 }
 
-export function roadPaint(b,{piece:r,begin,finish,startCross,endCross,startSignal,endSignal}){
+export function roadPaint(b,layout){
+  const {piece:r,begin,finish,startCross,endCross,startSignal,endSignal}=layout;
   const {a,b:end,width:w,yaw,len,oneway,id}=r;
   const usable=len-begin-finish;
   if(usable<1)return;
@@ -157,6 +146,7 @@ export function roadPaint(b,{piece:r,begin,finish,startCross,endCross,startSigna
   const directions=oneway?[1]:[1,-1];
   const limit=hi-lo;
   for(const d of directions){
+    approachMarks(b,layout,roadLanes(r),d,lo,hi,phase,source.len);
     const stop=d===1?endCross:startCross;
     for(let k=1;k<lanes;k++){
       const x=z=>d*lane(k,z),turn=stop&&limit>18;
@@ -196,7 +186,7 @@ export function roadPaint(b,{piece:r,begin,finish,startCross,endCross,startSigna
         const a=max(lo,hi-17.4),c=hi-.26;
         line(x(a)+busWidth*.5,x(c)+busWidth*.5,a,c,busWidth-.38,'#713c38',.018);
       }
-      busStencil(b,x(z)+busWidth*.5,z);
+      busOnly(b,x(z)+busWidth*.5,z);
     }
   }
   for(const side of [1,-1]){

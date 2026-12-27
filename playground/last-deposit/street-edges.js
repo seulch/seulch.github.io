@@ -2,6 +2,7 @@
 // Design coordinates are offset by one atlas width to distinguish them from
 // the shop atlas. Gutters between cells keep lower mip levels from bleeding.
 import * as T from 'three';
+import {paintStencils} from './markings.js';
 import {rng} from './map.js';
 export const edgeCell=(x,y,w,h,inset=3)=>[2048+x+inset,y+inset,w-2*inset,h-2*inset];
 
@@ -166,6 +167,7 @@ function draw(c,r){
   });
   // Irregularly saw-cut repairs with a darker tar edge. Preserve the alpha
   // outside the seal so the surrounding road still catches reflected light.
+  c.save();c.scale(.5,1);
   for(let i=0;i<2;i++)at(i*1024,1536,1024,512,(w,h)=>{
     c.beginPath();
     for(const [x,y,dx,dy] of [[26,30,968,0],[994,30,0,448],[994,478,-968,0],[26,478,0,-448]]){
@@ -176,6 +178,8 @@ function draw(c,r){
     c.clip();specks(w,h,19500,4);
     for(let j=0;j<94;j++)rect(r()*w,0,r()*3,h,j%3?'#13141313':'#b2b3a20b');
   });
+  c.restore();
+  paintStencils(c);
   // Granite aggregate and casting pores survive close camera angles.
   const im=c.getImageData(0,0,c.canvas.width,c.canvas.height),pixels=im.data;
   for(let i=0;i<pixels.length;i+=4){

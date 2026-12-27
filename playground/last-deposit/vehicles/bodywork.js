@@ -1,4 +1,3 @@
-import {BufferGeometry} from 'three';
 import {endPress,bumperProfile,parts} from './crumple.js';
 import {lostPlates} from './scatter.js';
 import {lampPower} from './damage.js';
@@ -11,9 +10,16 @@ function smooth(x){
 // Each hinged panel uses a range of the closed shell's index. Recreate those
 // views once for the struck instance. Factory buffers remain shared and intact.
 function isolate(mesh){
-  const clean=mesh.geometry,crushed=clean.clone(),views=[];
+  const clean=mesh.geometry,Geometry=clean.constructor,crushed=new Geometry(),views=[];
+  // Only the position and normal streams are mutable. The other attributes,
+  // rest positions and element index stay on the shared factory buffers.
+  for(const [name,attr] of Object.entries(clean.attributes)){
+    crushed.setAttribute(name,name==='position'||name==='normal'?attr.clone():attr);
+  }
+  crushed.setIndex(clean.index);
+  crushed.boundingSphere=clean.boundingSphere;
   function view(source){
-    const g=new BufferGeometry();
+    const g=new Geometry();
     for(const [k,a] of Object.entries(crushed.attributes))g.setAttribute(k,a);
     g.setIndex(crushed.index);
     g.setDrawRange(source.drawRange.start,source.drawRange.count);
@@ -30,6 +36,23 @@ function isolate(mesh){
   }
   mesh.geometry=crushed;
   return {mesh,clean,crushed,views,moved:new Uint8Array(clean.attributes.position.count)};
+}
+
+// Three removes each attached attribute's GPU buffer on dispose. Remove
+// borrowed attributes first so servicing one car cannot invalidate a second
+// car of the same model (or trigger a large reupload on the next draw).
+function restorePanel({mesh,clean,crushed,views}){
+  mesh.geometry=clean;
+  for(const g of views){
+    g.setIndex(null);
+    for(const k of Object.keys(g.attributes))g.deleteAttribute(k);
+    g.dispose();
+  }
+  crushed.setIndex(null);
+  for(const [k,a] of Object.entries(clean.attributes)){
+    if(crushed.attributes[k]===a)crushed.deleteAttribute(k);
+  }
+  crushed.dispose();
 }
 
 // The same displacement field is sampled by the metal, trim, lens caps and
@@ -122,6 +145,17 @@ function normals(clean,crushed,moved,p){
   crushed.attributes.normal.needsUpdate=true;
 }
 
+// Run both deformation paths and the triangle/bumper projection while
+// loading. The temporary shell is never attached to a car or sent to WebGL.
+export function prepareImpact({spec,body}){
+  const front={x:.08,z:spec.L,depth:.32,span:1.09,slide:.06};
+  const flank={x:spec.W,z:-.12,depth:.13,span:.78,slide:.65};
+  const panel=isolate({geometry:body});
+  press(panel,[front,flank],spec,0);
+  bumperProfile({},spec,panel.crushed.attributes.position.array,body.index.array);
+  restorePanel(panel);
+}
+
 // The poles of the middle projector straddle its optical centre. This
 // follows the deformed lamp carrier and does no work on ordinary frames.
 export function measureHeadlamps({skin,spec,headlamps}){
@@ -144,11 +178,7 @@ export function setBodywork(state,marks){
   }
   lampPower(marks,spec.W,spec.L,uniforms.bulbs.value);
   if(!marks.length){
-    if(state.panels)for(const {mesh,clean,crushed,views} of state.panels){
-      mesh.geometry=clean;
-      for(const g of views)g.dispose();
-      crushed.dispose();
-    }
+    if(state.panels)for(const panel of state.panels)restorePanel(panel);
     state.panels=null;
     measureHeadlamps(state);
     return;

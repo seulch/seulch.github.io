@@ -1,5 +1,6 @@
 // Road coordinates follow the driver. Positive lateral offsets point left.
 import * as world from './map.js';
+import {dimensions} from './collision.js';
 import {streetPlan} from './street-obstacles.js';
 import {fits,near,resetDynamics} from './street-physics.js';
 
@@ -38,14 +39,28 @@ export function roadLanes(r){
   const paired=r.oneway&&r.width>=9&&corridors.has(r.name);
   const bus=paired&&r.name==='강남대로'&&r.width>=13;
   const busWidth=bus?3.53:0;
+  const source=roads[r.id];
+  // The renderer divides long ways into equal pieces at most 95 m long.
+  // Sample the median at those same joints. Interpolating just the two
+  // endpoints erased real pinch points on Gangnam-daero. All pieces must
+  // also use the lane count at the *same* place on the source way.
+  const parts=source===r?Math.ceil(r.len/95):1,cuts=[];
+  for(let i=1;i<parts;i++)cuts.push(i*r.len/parts);
   const sep0=paired?separation(r,0):Infinity,sep1=paired?separation(r,r.len):Infinity;
   const inner=d=>min(-outer,max(.75,d*.5-(bus?1.23:.54)));
   const u=inner(sep0),v=inner(sep1);
-  const left=z=>u+(v-u)*z/r.len;
-  const edge=paired&&roads[r.id]!==r?inner(separation(roads[r.id],roads[r.id].len*.5)):(u+v)*.5;
+  let left=z=>u+(v-u)*z/r.len;
+  if(paired&&cuts.length){
+    const points=[u,...cuts.map(z=>inner(separation(r,z))),v];
+    left=z=>{
+      const t=z*parts/r.len,i=clamp(floor(t),0,parts-1);
+      return points[i]+(points[i+1]-points[i])*(t-i);
+    };
+  }
+  const edge=paired&&(source!==r||cuts.length)?inner(separation(source,source.len*.5)):(u+v)*.5;
   const count=max(1,round(r.oneway?(edge-outer-busWidth)/3.48:-outer/3.43));
   const lane=(index,z)=>outer+(r.oneway?left(z)-outer-busWidth:-outer)*index/count;
-  const shape={outer,paired,bus,busWidth,sep0,sep1,left,count,lane};
+  const shape={outer,paired,bus,busWidth,sep0,sep1,left,count,lane,cuts};
   plans.set(r,shape);
   return shape;
 }
@@ -120,6 +135,43 @@ function install(c,r,dir,lane){
   c.signal=signalFor(r,dir);c.committed=false;c.next=null;
 }
 
+// Trim car-only dead ends backwards through the directed road graph.
+// A mapped arterial may cross the playable boundary after multiple short
+// segments. Filling its inbound lanes traps the whole queue at that cut.
+// This mask affects only ambient traffic. Mission, police and player routes
+// still use every street, including garage access roads.
+const arc=(r,dir)=>r.id*2+(dir<0);
+const minTurn=cos(2.05);
+let exits;
+function through(r,dir){
+  if(!exits){
+    exits=new Uint8Array(roads.length*2);
+    const queue=[];
+    for(const a of roads){
+      if(a.width<4.8)continue;
+      for(let d=1;d>=-1;d-=2){
+        if(d<0&&a.oneway)break;
+        const node=d>0?a.b:a.a,k=arc(a,d);
+        for(const b of node.links){
+          if(b===a||b.width<4.8||b.oneway&&b.a!==node)continue;
+          if(d*(b.a===node?1:-1)*cos(b.yaw-a.yaw)>=minTurn)exits[k]++;
+        }
+        if(!exits[k])queue.push(k);
+      }
+    }
+    for(let i=0;i<queue.length;i++){
+      const k=queue[i],b=roads[k>>1],dir=k%2?-1:1;
+      const node=dir>0?b.a:b.b;
+      for(const a of node.links){
+        if(a===b||a.width<4.8||a.oneway&&a.b!==node)continue;
+        const d=a.b===node?1:-1,j=arc(a,d);
+        if(d*dir*cos(b.yaw-a.yaw)>=minTurn&&--exits[j]===0)queue.push(j);
+      }
+    }
+  }
+  return exits[arc(r,dir)]>0;
+}
+
 function choose(c){
   const node=c.end;
   let best,score=Infinity;
@@ -128,7 +180,7 @@ function choose(c){
     if(r===c.edge||r.oneway&&r.a!==node||r.width<4.8)continue;
     const dir=r.a===node?1:-1,bearing=r.yaw+(dir<0?PI:0);
     const turn=delta(c.bearing,bearing);
-    if(abs(turn)>2.05)continue;
+    if(abs(turn)>2.05||!through(r,dir))continue;
     // Keep through traffic on the arterial, with occasional turns from
     // its outside lanes. A lane number never jumps across the median.
     const allowed=turn<0?c.track===0:c.track===lanes-1;
@@ -165,6 +217,7 @@ function sampleRoads(p,rand){
     const major=r.width>=9;
     const lanes=roadLanes(r).count;
     for(const dir of r.oneway?[1]:[1,-1]){
+      if(!through(r,dir))continue;
       const yaw=r.yaw+(dir<0?PI:0);
       const start=dir>0?r.a:r.b;
       const sig=signalFor(r,dir);
@@ -184,6 +237,7 @@ function sampleRoads(p,rand){
   return options;
 }
 
+export const vehicleRange=[85,119,165];
 const budget=[23,34,40],spawnRadius=[108,147,173],retireRadius=[124,164,187];
 export class TrafficFlow{
   constructor(){
@@ -231,7 +285,9 @@ export class TrafficFlow{
       }
       const front=dx*sn+dz*cs;
       const lateral=abs(dx*cs-dz*sn);
-      if(!initial&&d2<(front>0?radius*.75:62)**2)continue;
+      // A newly recycled vehicle must approach from outside the visible
+      // stretch of road. The shorter rear margin keeps cross streets busy.
+      if(!initial&&d2<(front>0?vehicleRange[this.quality]+2:69)**2)continue;
       if(nearGarage&&d2<(opening?53:42)**2||opening&&dist(q,places.garage)<43)continue;
       if(front>0&&front<31&&lateral<3.2)continue;
       const forward=front>0&&lateral<front*.56+5;
@@ -255,7 +311,18 @@ export class TrafficFlow{
     c.cruise=(q.r.width>=9?10.6:6.6)+rand()*(q.r.width>=9?3.5:2.1);
     const wait=q.sig&&signalState(life.time,q.sig.phase)!==3;
     c.speed=wait?min(c.cruise,sqrt(max(0,5.2*q.stop))):c.cruise*(.83+rand()*.17);
-    c.steer=c.stuck=c.blocked=c.cool=c.changed=0;c.fixed=undefined;
+    // Join the speed of an existing queue before the first visible frame.
+    // A car recycled behind a standstill must not arrive at cruising speed.
+    const sx=sin(q.yaw),sz=cos(q.yaw);
+    for(const o of cars){
+      if(o===c||!o.active)continue;
+      const x=o.x-q.x,z=o.z-q.z,along=x*sx+z*sz;
+      if(along<=0||along>35||abs(x*sz-z*sx)>2.22)continue;
+      const front=max(0,o.speed*cos(o.yaw-q.yaw));
+      const room=max(0,along-dimensions(o.type).L-dimensions(c.type).L-2.15);
+      c.speed=min(c.speed,sqrt(front*front+room*5.6));
+    }
+    c.steer=c.stuck=c.blocked=c.cool=c.changed=c.brakeHold=0;c.fixed=undefined;
     c.brake=c.speed<.5;c.active=true;c.pending=false;
     return true;
   }
@@ -311,9 +378,12 @@ export class TrafficFlow{
 // the front plate behind it, not the center of the chassis.
 function stopFor(c,remaining,time){
   const q=c.signal;
-  if(!q||c.committed)return Infinity;
+  if(!q)return Infinity;
   const gap=remaining-q.line-(c.type==='van'?3.17:2.98);
-  if(gap<-.54){c.committed=true;return Infinity;}
+  // A queue can halt an amber-phase commitment before the bumper
+  // enters the junction. Do not inch over the line under red.
+  if(gap<-.62||c.committed&&c.speed>1.6){c.committed=true;return Infinity;}
+  c.committed=false;
   const state=signalState(time,q.phase);
   if(state===3)return Infinity;
   if(state===1&&c.speed>2&&c.speed*c.speed>8*max(0,gap)){
@@ -360,6 +430,27 @@ function change(c,cars,side,s,f){
   return true;
 }
 
+// Two drivers can reach the same crossing with very different speeds.
+// Compare when their *bumpers* enter and leave each other's swept paths.
+// A stopped nose outside that interval is yielding, not a lead vehicle.
+// Resolve ties the same way from both approaches, even at a crawl.
+function crossingGap(c,o,forward,side,aligned,crossing){
+  const t=-side/crossing,where=forward+t*aligned;
+  if(where<0||where>36||t>36)return Infinity;
+  const a=dimensions(c.type),b=dimensions(o.type),angle=abs(crossing);
+  const ours=a.L+.13+(b.W+a.W*abs(aligned))/angle;
+  const theirs=b.L+.13+(a.W+b.W*abs(aligned))/angle;
+  if(t< -theirs)return Infinity;
+  const space=where-ours;
+  if(t<=theirs)return space-.95;
+  if(space<=0||o.speed<.4&&o.brake)return Infinity;
+  const v=max(c.speed,1.8),w=max(o.speed,1.8);
+  const enter=space/v,other=(t-theirs)/w;
+  if(max(enter,other)>3.25||enter>(t+theirs)/w+.42||other>(where+ours)/v+.42)return Infinity;
+  const first=abs(enter-other)>.28?enter<other:c.serial<o.serial;
+  return first?Infinity:space-1.4;
+}
+
 export function driveTraffic(c,life,dt,steer){
   const {p,cars,time}=life;
   c.changed=max(0,c.changed-dt);
@@ -372,7 +463,12 @@ export function driveTraffic(c,life,dt,steer){
     if(!c.next)break;
     const next=c.next;
     turn=abs(next.turn);
-    if(remaining+next.corner>min(5.2,2.35+c.speed*.18))break;
+    // Start steering a turning radius before a square corner. Waiting
+    // until the front plate gets there swings the nose onto the far curb.
+    const narrow=turn>.73&&next.r.width<9;
+    const lead=narrow?min(7.8,(c.type==='van'?5.75:4.88)*Math.tan(turn*.5)+c.speed*.13)
+      :min(5.2,2.35+c.speed*.18);
+    if(remaining+next.corner>lead||narrow&&stopFor(c,remaining,time)!==Infinity)break;
     install(c,next.r,next.dir,next.lane);
     turn=0;
   }
@@ -384,6 +480,7 @@ export function driveTraffic(c,life,dt,steer){
   let gap=stop,block=false,emergency=false,urgent=false;
   if(!c.next&&remaining<22)gap=min(gap,remaining-3);
   else if(!straight)goal=min(goal,5.15+max(0,remaining-6)*.34);
+  if(edge.width<9&&cos(c.yaw-c.bearing)<.836)goal=min(goal,5.15);
   if(c.cool>0)goal=0;
   if(!life.s.free&&!life.s.chapter&&!life.s.step&&dist(p,places.garage)<48&&dist(c,places.garage)<48&&along(c,places.garage)>0)goal=0;
 
@@ -408,7 +505,12 @@ export function driveTraffic(c,life,dt,steer){
     const merging=c.edge===o.edge&&c.dir===o.dir&&c.track===o.track;
     // A lane change can turn the nose past a stopped car before the rear
     // axle has cleared it. Keep the original lane in the driver's checks.
-    const crossing=abs(sin(o.yaw-c.yaw)),width=1.16+abs(aligned)+crossing*2.52;
+    const cross=sin(o.yaw-c.yaw);
+    if(abs(aligned)<.7&&o.task==='traffic'&&!merging){
+      gap=min(gap,crossingGap(c,o,forward,side,aligned,cross));
+      continue;
+    }
+    const crossing=abs(cross),width=1.16+abs(aligned)+crossing*2.52;
     const passing=c.changed>0&&abs(x*f-z*s)<2.2&&abs(o.speed)<2;
     if(merging&&abs(side)<3.95||abs(side)<width||passing){
       const front=max(0,o.speed*aligned);
@@ -462,12 +564,15 @@ export function driveTraffic(c,life,dt,steer){
     if(!change(c,cars,side,s,f))change(c,cars,-side,s,f);
   }
   goal=min(goal,safePace(gap));
-  if(goal<.16)goal=0;
+  // Keep the brake engaged as a stopped queue inches a few centimetres.
+  // Release once there is a real opening, rather than toggling each tick.
+  if(goal<(c.speed<.1?.54:.23))goal=0;
   const braking=goal<c.speed-.18;
   const accel=c.rejoin>0?6.1-c.rejoin*2.4:2.32+(c.serial%7)*.17;
   const decel=urgent||gap<4?11.6:gap<11?7.6:5.6;
   c.speed+=clamp(goal-c.speed,-decel*dt,accel*dt);
-  c.brake=braking||c.speed<.35&&goal===0;
+  c.brakeHold=braking?.23:max(0,(c.brakeHold||0)-dt);
+  c.brake=c.brakeHold>0||c.speed<.35&&goal===0;
   c.rejoin=max(0,c.rejoin-dt);
   const look=clamp(5.6+c.speed*.42,6.8,13.1);
   const across=(c.end.x-c.x)*f-(c.end.z-c.z)*s+
@@ -477,6 +582,6 @@ export function driveTraffic(c,life,dt,steer){
   const result=life.moveCar(c,dt,turnRate);
   if(result.event||result.blocked){c.brake=true;c.cool=max(c.cool,.34);}
   c.stuck=c.speed<.28&&stop===Infinity?c.stuck+dt:0;
-  if(c.stuck>14&&dist(c,p)>(along(p,c)<0?69:[85,116,143][life.flow.quality]))
+  if(c.stuck>14&&dist(c,p)>(along(p,c)<0?69:vehicleRange[life.flow.quality]+2))
     life.flow.place(life,c,false);
 }

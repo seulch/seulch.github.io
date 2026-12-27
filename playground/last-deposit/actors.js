@@ -7,7 +7,7 @@ import { dressActor } from './actors/garments.js';
 import {followHair} from './actors/portrait.js';
 import {captureFall,animateFall} from './actors/fall-pose.js';
 import {impactMotion} from './actors/impact-pose.js';
-import {updatePresence} from './actors/presence.js';
+import {updatePresence,doorReach,doorLook} from './actors/presence.js';
 import {streetShape,streetPigment,streetPortrait} from './actors/pedestrians.js';
 import {wearStreet,streetActivity} from './actors/streetwear.js';
 import {carryUmbrella} from './actors/umbrella.js';
@@ -165,6 +165,7 @@ function clothing(model, role, index,face,look=null) {
       fabric: {value:new THREE.Vector4(...garment)}, insignia:{value:patch},
       patchMap:{value:patchAtlas()}, twillMap:{value:twill},
       hairTravel:{value:face.hairTravel},mouth:{value:face.mouth},eyelids:{value:face.eyelids},jaw:{value:face.jaw},
+      response:{value:face.response},
       grainMap:{value:surfaceGrain()},streetReflection,rainFilm,
       portrait:{value:new THREE.Vector4(...portraits[model])}, pupilCenter:{value:portraits[model][4]},
       portraitMap:{value:faces},haircutMap:{value:haircuts},profileMap:{value:profiles},outfitMap:{value:bomber}
@@ -417,6 +418,18 @@ function clothing(model, role, index,face,look=null) {
         worn=sqrt(dot(rgb,vec3(.2126,.7152,.0722)))*useMap;
       }
       float occlusion=clamp(cavity,.0,1.);
+      // The inside panel on Mina's scan is in full shadow in the bind
+      // pose. Bring its knit around the elbow when she raises an arm.
+      if(fabric.z<.83&&sleeve>.22&&y>.803&&y<1.322){
+        float panel=smoothstep(.22,.69,sleeve)*smoothstep(.803,.85,y)*(1.-smoothstep(1.247,1.322,y));
+        vec2 stitch=vec2(p.x+p.z,y);
+        float nap=texture2D(grainMap,stitch*vec2(3.1,1.429)).r-.5;
+        float rib=sin(1222.*stitch.x+4.*sin(y*225.));
+        float knit=.63+.22*nap+.044*rib+.13*min(textile,1.);
+        float innerPanel=max(clothZone.y,1.-smoothstep(.084,.26,lightness));
+        diffuseColor.rgb=mix(diffuseColor.rgb,jacket*knit,panel*.92*innerPanel);
+        occlusion=mix(occlusion,max(.84,occlusion),panel);
+      }
       float heightAO=smoothstep(.015,.45,y);
       float leather=insignia==1.?jacketArea*(1.-shirt)*(1.-faceSkin)*smoothstep(.92,.965,y):0.;
       float skyFacing=smoothstep(-.23,.74,restNormal.y);
@@ -691,22 +704,34 @@ export function boardActor(group,dt,t,side,handle) {
   r.resetFeet=true;
   group.userData.fallen=false;
   if(r.item)r.item.visible=false;
-  updateExpression(r,group.userData,r.time,dt);
+  const look=doorLook(progress,d);
+  updateExpression(r,group.userData,r.time,dt,look.yaw*2);
+  r.face.eyelids.y-=.00153*look.latch+.00076*look.seat;
+  r.face.eyelids.w+=.16*look.seat;
   boardBody(r,progress,d);
+  const {Spine,Chest,Neck,Head}=r.bones;
+  Spine.rotation.y-=d*.164*look.seat;
+  Chest.rotation.y-=d*.173*look.seat;
+  Neck.rotation.x+=look.pitch*.4;
+  Head.rotation.x+=look.pitch*.6;
+  Head.rotation.y+=look.yaw*.72;
+  Neck.rotation.y+=look.yaw*.28;
+  let switching=0;
   if(handle) {
     const weight=THREE.MathUtils.smoothstep(progress,0,.12)*(1-THREE.MathUtils.smoothstep(progress,.82,1));
     const s=r.sides[d===1?0:1];
     const {arm,elbow,hand,armRest}=s;
     armRest[0].copy(arm.quaternion);armRest[1].copy(elbow.quaternion);armRest[2].copy(hand.quaternion);
     r.bones.Chest.worldToLocal(handlePoint.copy(handle));
-    reachHand(s,handlePoint.x+d*.023,handlePoint.y+.029,handlePoint.z-.06,-1.02);
+    switching=doorReach(handlePoint,d,progress);
+    reachHand(s,handlePoint.x,handlePoint.y,handlePoint.z,-.98-.43*switching);
     arm.quaternion.slerp(armRest[0],1-weight);
     elbow.quaternion.slerp(armRest[1],1-weight);
     hand.quaternion.slerp(armRest[2],1-weight);
   }
   characterDetail(r,group.userData.lowDetail,surfaceGrain,rainFilm);
   if(r.role==='player')dressActor(r,group.userData.lowDetail,surfaceGrain,garmentStyle);
-  if(r.details)r.details.mesh.morphTargetInfluences[0]=.37+.27*sin(PI*progress);
+  if(r.details)r.details.mesh.morphTargetInfluences[0]=.26+.42*look.latch+.31*look.release-.138*switching;
 }
 
 // Props share a vertex-coloured mesh per silhouette. They track the upper body and
@@ -792,13 +817,13 @@ const lowerQ = new THREE.Quaternion(), palmQ = new THREE.Quaternion();
 const order = new THREE.Euler();
 // Two-bone reach solved in the upper body's coordinates. The elbow pole is slightly
 // out to the side, so differently proportioned sleeves still meet at one grip.
-function reachHand(side,x,y,z,pitch=-1.36,rotation=null) {
+function reachHand(side,x,y,z,pitch=-1.36,rotation=null,pole=.48) {
   const {arm,elbow,hand,sign,armDir,foreDir,armLen:a,foreLen:b} = side;
   towards.set(x,y,z).sub(arm.position);
   const len = clamp(towards.length(),abs(a-b)+.001,a+b-.002);
   towards.normalize();
   const axial = (len*len+a*a-b*b)/(2*len);
-  bend.set(sign*.48,-1,-.16);
+  bend.set(sign*pole,-1,-.16);
   bend.addScaledVector(towards,-bend.dot(towards)).normalize();
   bend.multiplyScalar(Math.sqrt(max(0,a*a-axial*axial))).addScaledVector(towards,axial);
   below.copy(towards).multiplyScalar(len).sub(bend);
@@ -916,19 +941,39 @@ function carry(group,rig,pose,dt) {
 // equipment and locomotion untouched. The right wrist follows the handset
 // in head space while the elbow solves against the breathing chest.
 const phoneGrip=new THREE.Vector3(),phoneAngle=new THREE.Quaternion();
-export function storyPose(group,nod,turn,phone){
-  const rig=rigs.get(group),{Head,Neck,Chest}=rig.bones;
-  Neck.rotation.y=turn*.3;
-  Head.rotation.y=turn*.7;
-  Head.rotation.x+=nod;
-  Head.rotation.z+=(phone?.062:-.013)+turn*.17;
+export function storyPose(group,play,phone){
+  const rig=rigs.get(group),{Head,Neck,Chest,Spine}=rig.bones;
+  const {nod,turn,lean,gesture,press}=play,mina=rig.role==='mina';
+  const tilt=phone?.062+.058*press:-.013;
+  if(mina)rig.storyTurn=turn;
+  Spine.rotation.x+=lean*.59;
+  Chest.rotation.x+=lean*.41;
+  Chest.rotation.y+=turn*.36-.094*gesture;
+  Chest.rotation.z+=tilt*.18+.033*gesture;
+  Neck.rotation.y=turn*.27;
+  Neck.rotation.x+=nod*.38-lean*.45;
+  Head.rotation.y=turn*.62;
+  Head.rotation.x+=nod*.62;
+  Head.rotation.z+=tilt+turn*.22;
+  if(rig.details)rig.details.mesh.morphTargetInfluences[0]=phone?.27+.064*press:.14+.062*gesture;
+  // Reach from the regular relaxed arm. Mina offers to cover the fare
+  // with a hand at her chest. A question opens the palm towards the listener.
+  if(gesture>.0001){
+    const left=rig.sides[0],{arm,elbow,hand,armRest}=left;
+    armRest[0].copy(arm.quaternion);armRest[1].copy(elbow.quaternion);armRest[2].copy(hand.quaternion);
+    phoneAngle.setFromEuler(order.set(0,mina?-1.46:-.52,mina?-.14:-1.07,'YXZ'));
+    if(mina)reachHand(left,.07,.077+.058*gesture,.163,-2.03,phoneAngle,.18);
+    else reachHand(left,play.narrow?.093:.211,.082+.067*gesture,play.narrow?.171:.231,-2.27,phoneAngle);
+    arm.quaternion.slerp(armRest[0],1-gesture);
+    elbow.quaternion.slerp(armRest[1],1-gesture);
+    hand.quaternion.slerp(armRest[2],1-gesture);
+  }
   if(!phone)return;
   if(phone.parent!==Head)Head.add(phone);
-  if(rig.details)rig.details.mesh.morphTargetInfluences[0]=.14;
-  phone.position.set(-.097,.055,.016);
-  phone.rotation.set(-.371,-1.238,-.019,'YXZ');
-  phoneGrip.set(-.141,-.026,.068);
+  phone.position.set(-.096+.003*press,.051+.008*press,.014-.005*press);
+  phone.rotation.set(-.371+.059*press,-1.238-.048*press,-.019,'YXZ');
+  phoneGrip.set(-.132+.004*press,-.028+.009*press,.055-.009*press);
   Head.localToWorld(phoneGrip);Chest.worldToLocal(phoneGrip);
   phoneAngle.copy(Neck.quaternion).multiply(Head.quaternion);
-  reachHand(rig.sides[1],phoneGrip.x,phoneGrip.y,phoneGrip.z,-2.645,phoneAngle);
+  reachHand(rig.sides[1],phoneGrip.x,phoneGrip.y,phoneGrip.z,-2.733-.054*press,phoneAngle);
 }

@@ -122,3 +122,26 @@ export function supportShoe(leg,r,angle,height,roll){
   leg.shoeRoll=roll+pivot*(cos(angle)-cp)+leg.ankle.y*(sp-sin(angle));
   leg.shoePitch=pitch;
 }
+
+// The outside latch and the inner pull are different grips. During the hip
+// pivot, the inside handle can be behind the opposite shoulder in chest
+// coordinates. Let the hand clear the trailing edge instead of reaching
+// through the jacket to chase the moving handle. Reversible for exits.
+export function doorReach(point,side,t){
+  const change=hold(t,.245,.377,.575,.735);
+  const inside=ease(t,.39,.69);
+  const across=clamp(side*point.x+.018,.054,.58);
+  point.x=side*(across*(1-change)+(.141+.087*inside)*change);
+  point.y=point.y*(1-change)+(.015-.074*inside)*change+.012;
+  point.z=clamp(point.z-.038,.19,.54)*(1-change)+.346*change;
+  return change;
+}
+
+export function doorLook(t,side){
+  const latch=hold(t,0,.107,.256,.479);
+  const seat=hold(t,.238,.429,.583,.846);
+  const release=hold(t,.592,.697,.748,.941);
+  return {latch,seat,release,
+    pitch:.342*latch+.123*seat+.039*release,
+    yaw:side*(.09*latch-.287*seat+.126*release)};
+}

@@ -1,10 +1,10 @@
 import * as T from 'three';
 import {animateActor,makeActor,setOutfit,storyPose} from './actors.js';
-import {phrase,sayAt} from './actors/speech.js';
+import {phrase,performAt,continueTake} from './actors/speech.js';
 import {chapters} from './story.js';
 import {nightTime} from './session.js';
 
-const {sin,cos,min,max,exp}=Math;
+const {cos,min,max}=Math;
 const roles=new Map([['Joon','player'],['Mina','mina'],['Tae','tae']]);
 
 // Cache the view at the pause point. Defocus it once at half resolution.
@@ -93,6 +93,7 @@ export function conversation(game){
   scene.add(sky,key,rim,bounce);scene.environment=game.scene.environment;
   let actor,role,line,side,speaking,call,prev=0,time=0,t=0,active=false;
   const play={};
+  let previous;
   function resize(){
     if(!active)return;
     scene.background=photo(game);
@@ -106,7 +107,8 @@ export function conversation(game){
     const prevRole=role;
     role=roles.get(who)||'player';
     speaking=roles.has(who);
-    call=lines===chapters[0].intro&&idx<3;
+    call=lines===chapters[0].intro&&idx<3?idx:-1;
+    previous=!first&&role===prevRole&&handset.visible===(call>=0)?{...play}:null;
     line=phrase(text);t=0;
     side=role==='player'?1:-1;
     if(actor)actor.visible=false;
@@ -117,7 +119,7 @@ export function conversation(game){
     }
     actor=actors.get(role);actor.visible=true;
     if(role==='player'&&(first||prevRole!==role))setOutfit(actor,game.s.coat);
-    handset.visible=call;
+    handset.visible=call>=0;
     const inside=!!game.indoor,day=nightTime(game.s)<19&&nightTime(game.s)>6;
     key.position.set(2.65*side,2.96,3.37);rim.position.set(-3.21*side,2.44,-2.05);
     bounce.position.set(-3*side,.35,1.16);
@@ -132,22 +134,16 @@ export function conversation(game){
     const dt=prev?max(0,min((ms-prev)/1000,.09)):0;
     prev=ms;t+=dt;time+=dt;
     const reduced=game.ui.prefs.reducedMotion,motion=reduced?.18:1;
-    const respond=exp(-((t-.69)**2)/.24),thought=exp(-((t-2.23)**2)/.46);
-    sayAt(line,t,play);
-    if(!speaking)play.open=play.round=play.teeth=play.emphasis=0;
-    play.focus=side*(.36-.38*thought);
-    play.tension=call?.53:.26;
-    play.tilt=-.21-(speaking?.12:.48)*thought+.25*play.emphasis;
-    play.brow=.26*respond+.51*play.emphasis-.32*thought-(speaking?.09:.25);
-    actor.rotation.y=side*(call?.46:.32);
+    performAt(line,t,role,call,speaking,reduced,play);
+    continueTake(play,previous,t);
+    play.narrow=camera.aspect<.75;
+    actor.rotation.y=side*(call>=0?.46:.32);
     animateActor(actor,dt,0);
-    const nod=(.051*respond+.094*thought-.072*play.emphasis+.009*sin(time*1.7))*motion;
-    const turn=side*(.028*sin(time*.88)-.083*thought)*motion;
-    storyPose(actor,nod,turn,call?handset:null);
+    storyPose(actor,play,call>=0?handset:null);
     const tall=camera.aspect<.94;
-    const f=(tall?.83:camera.aspect>1.98?.64:.59)+.032*cos(.45*time)*motion;
+    const f=(tall?.89:camera.aspect>1.98?.70:.627)+.023*cos(.45*time)*motion;
     const x=side*(tall?.023:min(.15,camera.aspect*.061));
-    const y=1.64-f*(tall?.195:.154);
+    const y=1.64-f*(tall?.23:.183);
     camera.position.set(x,1.582,f/(2*Math.tan(14*Math.PI/180)));
     camera.lookAt(x,y,0);
     game.renderer.render(scene,camera);

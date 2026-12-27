@@ -1,4 +1,4 @@
-import {TrafficFlow,driveTraffic} from './traffic.js';
+import {TrafficFlow,driveTraffic,vehicleRange} from './traffic.js';
 import {kick,propPose,standProp,propWaiting,parkProp} from './loose-props.js';
 import * as T from 'three';
 import {carBox,diskHit,dimensions,markImpact} from './collision.js';
@@ -501,6 +501,7 @@ export class StreetLife{
     const player=this.p.car,{other}=event;
     const involved=c===player||other&&other===player;
     if(!involved&&dist(c,this.p)>70)return;
+    if(event.material==='rail')this.ground?.rails?.hit(event);
     if(event.material==='streetlamp'||event.material==='utility pole')this.ground?.hitLamp?.(event);
     if(involved&&event.approach>2.4&&(c===player?other:c)?.task==='patrol')this.raise(max(2,this.s.heat));
     // Respond to each contact at its actual point in the sweep. A rear-end
@@ -891,7 +892,7 @@ export class StreetLife{
     this.footShadow.visible=!p.car;
     if(indoors){this.steam.hide();this.contacts.update(true,dt,0,quality);return;}
     for(const c of this.cars){
-      c.model.visible=c.active&&dist(c,p)<[85,119,165][quality];
+      c.model.visible=c.active&&dist(c,p)<vehicleRange[quality];
       if(!c.model.visible)continue;
       place(c.model,c);
       const shifted=groundCar(c.model,this.ground,c,dt);

@@ -107,7 +107,12 @@ export function makeSteam(parent){
   }
   function update(cars,player,dt,quality){
     if(parent.visible===false)return hide();
-    if(!(dt>0))return;
+    if(!(dt>0)){
+      // Zero instances in the loading render upload the small noise field
+      // and compile the street shader before the first radiator rupture.
+      particles??=batch(parent);
+      return;
+    }
     dt=min(.125,dt);clock+=dt;
     const mobile=quality===0,range=mobile?28:quality===1?42:58;
     let wrote=false;
@@ -165,7 +170,7 @@ export function makeSteam(parent){
     }
     if(!particles)return;
     const {mesh,uniforms,birth,carried,curl}=particles;
-    if(clock>=expires)return hide();
+    if(clock>=expires){if(mesh.visible)hide();return;}
     mesh.visible=true;
     if(wrote)birth.needsUpdate=carried.needsUpdate=curl.needsUpdate=true;
     uniforms.clock.value=clock;

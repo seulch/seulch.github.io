@@ -26,7 +26,7 @@ export const granite=[0,1024].map(x=>({
   cap:edgeCell(x,0,1024,128),face:edgeCell(x,128,1024,80),
   gutter:edgeCell(x,208,1024,176),back:edgeCell(x,384,1024,128),
   guide:edgeCell(x,1024,1024,170),warning:edgeCell(x,1195,1024,341),
-  patch:edgeCell(x,1536,1024,512)
+  patch:edgeCell(x*.5,1536,512,512)
 }));
 const grates=[edgeCell(1024,512,512,290),edgeCell(1536,512,512,290)];
 const access=edgeCell(1024,802,1024,222);

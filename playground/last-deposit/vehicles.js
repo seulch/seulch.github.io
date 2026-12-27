@@ -5,7 +5,7 @@ import {contact as tireContact} from './vehicles/scrub.js';
 import {registerCabin,windowOpticsGLSL} from './vehicles/cockpit.js';
 import {zones} from './vehicles/damage.js';
 import {parts as panel,recoil} from './vehicles/crumple.js';
-import {setBodywork,measureHeadlamps} from './vehicles/bodywork.js';
+import {setBodywork,measureHeadlamps,prepareImpact} from './vehicles/bodywork.js';
 import {fractureGLSL} from './vehicles/fracture.js';
 import {makeFragments} from './crash-fx.js';
 import {shadeStandard} from './street-shadows.js';
@@ -1766,6 +1766,8 @@ export async function loadCars() {
     await new Promise(resolve=>setTimeout(resolve,0));
     model(type,style);
   }
+  await new Promise(resolve=>setTimeout(resolve,0));
+  prepareImpact(model('hero'));
 }
 
 const colors = {hero:0x34404d,van:0xbabcc2,taxi:0xff9d1f,police:0xfafafa,tuner:0xa4112b};
@@ -1817,7 +1819,10 @@ export function makeCar(type='sedan',color=0x415477,fleetIndex,savedTrim) {
   seated.name='Occupants';
   passengerLOD.addLevel(seated,0).addLevel(new THREE.Group(),17,.16);
   skin.add(halo,panes,steering,passengerLOD);
-  const tires = new THREE.InstancedMesh(wheels,material,4);
+  // Rubber and machined rims never use body clearcoat. Share one wheel
+  // program across sport and traffic cars, including the initial render.
+  const wheelFinish=spec.sport?carMaterial(uniforms,false):material;
+  const tires = new THREE.InstancedMesh(wheels,wheelFinish,4);
   tires.name='Wheels';
   tires.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const patch = new THREE.Mesh(shadow,shadowMaterial);

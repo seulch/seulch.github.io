@@ -138,7 +138,13 @@ export function makeFragments(T){
       }`
   });
   const mesh=new T.Mesh(geo,material);
-  mesh.name='Contact fragments';mesh.visible=false;mesh.frustumCulled=false;
+  // Prepare the HDR program in the loading render without drawing sparks.
+  geo.instanceCount=0;
+  mesh.name='Contact fragments';mesh.frustumCulled=false;
+  mesh.onAfterRender=()=>{
+    if(!geo.instanceCount)mesh.visible=false;
+    delete mesh.onAfterRender;
+  };
   const rand=Math.random;
   return {
     mesh,owner:null,

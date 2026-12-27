@@ -54,6 +54,13 @@ export function makeWreckage(parent,ground){
   const clear=new T.MeshStandardMaterial({roughness:.156,metalness:.64,vertexColors:true,side:T.DoubleSide});
   const trim=batch(parent,'Broken trim',sheet(null),metal,capacity);
   const lens=batch(parent,'Reflector fragments',sheet(null,true),clear,capacity);
+  // Instancing colour is a compile-time switch. It must be present when
+  // the visible street is prepared, not allocated on the first shard.
+  const white=new T.Color(0xffffff);
+  for(const mesh of [trim,lens]){
+    mesh.setColorAt(0,white);
+    mesh.instanceColor.setUsage(T.DynamicDrawUsage);
+  }
   const batches=[trim,lens];
   const patch=batch(parent,'Fragment contact shadows',new T.PlaneGeometry(1,1).rotateX(-PI/2),
     new T.ShaderMaterial({
@@ -138,7 +145,21 @@ export function makeWreckage(parent,ground){
     scale.set(p.w*1.26*fade,1,(p.d*1.36+.012)*fade);
     patch.setMatrixAt(patch.count++,matrix.compose(position,rotation,scale));
   }
+  let prepared=false;
   function tick(cars,point,dt){
+    if(!dt&&!chips.length){
+      if(prepared)return;
+      prepared=true;
+      // Prime one example of the textured plate shader. Every registration
+      // uses this same program, so additional models can stay lazy.
+      const car=cars.find(c=>c.model.userData.finish);
+      if(car)registration(car);
+      // Let WebGL prepare the actual street target with zero instances.
+      // The first live tick hides all idle batches again.
+      for(const mesh of batches)mesh.visible=true;
+      patch.visible=true;
+      return;
+    }
     if(!chips.length&&!patch.visible)return;
     for(const m of batches)m.count=0;
     patch.count=0;
