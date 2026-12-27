@@ -1,7 +1,7 @@
 // Last Deposit — character rigs, clothing and grounded locomotion. Units are metres.
 import * as THREE from 'three';
 import { characterDetail } from './actors/details.js';
-import { moveBody, measureLeg } from './actors/locomotion.js';
+import { moveBody, measureLeg, boardBody } from './actors/locomotion.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 
@@ -394,9 +394,10 @@ export function makeActor(role = 'player', variant = 0) {
     measureLeg(leg,model,bones.Pelvis);
     return leg;
   });
-  const rig = {role, model, scale:h, body, bones, sides, y:bones.Pelvis.position.y, z:bones.Pelvis.position.z,
-    cycle:(v*.381966)%1, time:v*1.711, speed:0, pose:null};
+  const rig = {role, model, scale:h, width:person.scale.x, body, bones, sides, y:bones.Pelvis.position.y, z:bones.Pelvis.position.z,
+    cycle:(v*.381966)%1, style:(v*.75487767)%1, time:v*1.711, speed:0, pose:null};
   group.userData.weapon = 'pistol';
+  group.userData.footstrike=0;
   rigs.set(group,rig);
   setOutfit(group,v);
   animateActor(group,0,0);
@@ -412,12 +413,20 @@ export function animateActor(group, dt, speed, pose = 'walk') {
   if (!r) return;
   const step=clamp(dt||0,0,.1);
   const target=pose==='sit'||pose==='down'?0:abs(speed||0);
-  if (pose!==r.pose) r.jab=0;
+  if (pose!==r.pose) {
+    r.jab=0;
+    if(pose==='punch')r.jabSide=-(r.jabSide||1);
+    if(pose==='down'&&step) {
+      r.fall={time:0,hips:r.bones.Pelvis.position.clone(),
+        from:r.body.skeleton.bones.map(b=>b.quaternion.clone())};
+    }else r.fall=null;
+  }
   r.pose=pose;
-  group.userData.fallen=pose==='down';
+  group.userData.fallen=pose==='down'&&!r.fall;
   castClock.value=performance.now()*.001;
   r.time+=step;
   moveBody(group,r,step,target,pose);
+  if(r.fall)fallBack(group,r,step);
   if(r.aim>.008&&pose!=='sit'&&pose!=='down') {
     // Keep the normal arm swing as the other end of the draw/holster blend.
     for(const s of r.sides) {
@@ -426,14 +435,90 @@ export function animateActor(group, dt, speed, pose = 'walk') {
       s.armRest[2].copy(s.hand.quaternion);
     }
     carry(group,r,pose,step);
-    const blend=1-THREE.MathUtils.smoothstep(r.aim,.018,.81);
+    const blend=1-r.aim;
+    const holding=r.item?.visible&&blend>0;
+    if(holding)wristPose(r.sides[1],gripOrigin,gripTurn);
     for(const s of r.sides) {
       s.arm.quaternion.slerp(s.armRest[0],blend);
       s.elbow.quaternion.slerp(s.armRest[1],blend);
       s.hand.quaternion.slerp(s.armRest[2],blend);
     }
+    if(holding) {
+      // Prop follows the blended wrist rigidly, even in the frames before
+      // the support hand has finished coming up to the forward grip.
+      wristPose(r.sides[1],gripHere,gripNow);
+      gripNow.multiply(gripTurn.invert());
+      r.item.position.sub(gripOrigin).applyQuaternion(gripNow).add(gripHere);
+      r.item.quaternion.premultiply(gripNow);
+    }
   } else if(r.item)r.item.visible=false;
   characterDetail(r,group.userData.lowDetail||(step===0&&r.role==='civilian'&&!r.details));
+}
+
+const gripOrigin=new THREE.Vector3(),gripHere=new THREE.Vector3();
+const gripTurn=new THREE.Quaternion(),gripNow=new THREE.Quaternion();
+const wristOffset=new THREE.Vector3();
+function wristPose({arm,elbow,hand},point,turn) {
+  point.copy(elbow.position).applyQuaternion(arm.quaternion).add(arm.position);
+  turn.copy(arm.quaternion).multiply(elbow.quaternion);
+  point.add(wristOffset.copy(hand.position).applyQuaternion(turn));
+  turn.multiply(hand.quaternion);
+}
+
+// Start from the pose that actually took the impact, including running or
+// an outstretched arm. Knees soften before the torso lands and settles.
+function fallBack(group,r,dt) {
+  const f=r.fall;
+  f.time+=dt;
+  const t=clamp(f.time/.55,0,1),body=t*t*(1.78-.78*t);
+  const {Pelvis,Spine,Head}=r.bones;
+  const bones=r.body.skeleton.bones;
+  for(let i=0;i<bones.length;i++) {
+    const b=bones[i];
+    const amount=b===Pelvis?body:THREE.MathUtils.smoothstep(t,.0,.96);
+    b.quaternion.slerp(f.from[i],1-amount);
+  }
+  const bend=sin(PI*t),sink=sin(PI*body);
+  Pelvis.position.x+=f.hips.x*(1-t)+.026*bend;
+  Pelvis.position.y+=(f.hips.y-Pelvis.position.y)*Math.cos(PI*.5*body)-.075*bend;
+  Pelvis.position.z+=(f.hips.z-Pelvis.position.z)*(1-t)-.318*sink;
+  Spine.rotation.x+=.18*bend;
+  Head.rotation.x+=.14*sink;
+  for(const l of r.sides) {
+    l.thigh.rotation.x-=bend*(.41+l.sign*.11);
+    l.calf.rotation.x+=bend*(.89+l.sign*.17);
+    l.arm.rotation.z+=l.sign*bend*.31;
+  }
+  group.userData.fallen=t>.68;
+  if(t>=1)r.fall=null;
+}
+
+const handlePoint=new THREE.Vector3();
+// The root path and door position come from the car's actual geometry.
+// At either end the corresponding walk/drive controller can take over.
+export function boardActor(group,dt,t,side,handle) {
+  const r=rigs.get(group);
+  if(!r)return;
+  const progress=clamp(t,0,1),d=side<0?-1:1;
+  r.time+=clamp(dt||0,0,.1);
+  r.pose='board';r.speed=r.aim=r.pitch=r.crouch=r.bend=r.intent=0;
+  r.resetFeet=true;
+  group.userData.fallen=false;
+  if(r.item)r.item.visible=false;
+  boardBody(r,progress,d);
+  if(handle) {
+    const weight=THREE.MathUtils.smoothstep(progress,0,.12)*(1-THREE.MathUtils.smoothstep(progress,.82,1));
+    const s=r.sides[d===1?0:1];
+    const {arm,elbow,hand,armRest}=s;
+    armRest[0].copy(arm.quaternion);armRest[1].copy(elbow.quaternion);armRest[2].copy(hand.quaternion);
+    r.bones.Chest.worldToLocal(handlePoint.copy(handle));
+    reachHand(s,handlePoint.x+d*.023,handlePoint.y+.029,handlePoint.z-.06,-1.02);
+    arm.quaternion.slerp(armRest[0],1-weight);
+    elbow.quaternion.slerp(armRest[1],1-weight);
+    hand.quaternion.slerp(armRest[2],1-weight);
+  }
+  characterDetail(r,group.userData.lowDetail);
+  if(r.details)r.details.mesh.morphTargetInfluences[0]=.37+.27*sin(PI*progress);
 }
 
 // Props share a vertex-coloured mesh per silhouette. They track the upper body and
@@ -546,11 +631,12 @@ function gripAt(side,item,x,y,z,pitch=-1.38) {
 
 function carry(group,rig,pose,dt) {
   const punch = pose==='punch', engaged = pose==='aim' || punch;
-  const requested = group.userData.weapon || 'pistol';
+  if(engaged)rig.equipped=group.userData.weapon||'pistol';
+  const requested=rig.equipped||'pistol';
   const kind = ['bat','smg','shotgun','rifle','heavy'].includes(requested) ? requested : 'pistol';
   const bat = kind==='bat';
   const holstered = (punch&&!bat) || requested==='fists'||(!engaged&&!rig.item);
-  if(!engaged&&holstered) {
+  if(!engaged&&holstered&&requested!=='fists') {
     if(rig.item)rig.item.visible=false;
     return;
   }
@@ -560,12 +646,16 @@ function carry(group,rig,pose,dt) {
     rig.bones.Chest.add(rig.item);
   }
   const item = rig.item;
-  if(item)item.visible=!holstered&&rig.aim>=.38;
+  if(item)item.visible=!holstered&&rig.aim>.21;
   if (punch || requested==='fists') {
-    rig.jab += dt;
+    rig.jab+=dt;
+    if(punch&&!bat&&rig.jab>.36) {
+      rig.jab-=.36;
+      rig.jabSide=-(rig.jabSide||-1);
+    }
     const hit = punch ? sin(PI*clamp(rig.jab/.266,0,1)) : 0;
-    const arm = -1;
-    rig.bones.Chest.rotation.y = .25*hit;
+    const arm=rig.jabSide||-1;
+    rig.bones.Chest.rotation.y-=arm*.25*hit;
     rig.bones.Spine.rotation.x += hit*.09;
     if (!bat) {
       for (const a of rig.sides) {

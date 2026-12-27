@@ -256,6 +256,14 @@ export class Navigation {
   draw(){
     const g=this.game,c=this.mini,life=g.life,p=g.worldPosition(),s=g.s;
     const W=c.canvas.width,H=c.canvas.height,cx=W/2,cy=H*.57;
+    // The HUD shrinks considerably on short displays. Retain a legible
+    // next-turn label without narrowing the visible route on the radar.
+    if(!this.captionScale||this.screenW!==innerWidth||this.screenH!==innerHeight){
+      const shown=c.canvas.clientWidth;
+      this.screenW=innerWidth;this.screenH=innerHeight;
+      this.captionScale=shown?clamp(216/shown,1,1.92):0;
+    }
+    const detail=this.captionScale||1;
     const scale=life.p.car?1.95-Math.min(Math.abs(life.p.speed)*.013,.48):3.3;
     const theta=p.yaw-Math.PI,a=Math.cos(theta)*scale,b=Math.sin(theta)*scale;
     const project=q=>({x:cx+(q.x-p.x)*a-(q.z-p.z)*b,y:cy+(q.x-p.x)*b+(q.z-p.z)*a});
@@ -303,14 +311,19 @@ export class Navigation {
     visibleThreats(c,g,p,project,true);
     circle(c,cx,cy,26,'#09161b44','#e1f3f36e',2);
     arrow(c,cx,cy,0,18);
-    compass(c,W-39,39,theta);
+    c.save();c.scale(detail,detail);
+    compass(c,W/detail-36,36,theta);
     if(target&&!g.indoor)nextTurn(c,line,routeColor);
+    c.restore();
   }
 
-  open(back){
+  open(back,resume){
     const g=this.game,{s,ui,life}=g,p=g.worldPosition(),stop=places[s.waypoint],task=mission(s);
     const active=g.target(),job=g.gigs.target(),story=task&&places[task.at],purpose=job||story;
-    const current=this.path(),routeOptions=sites.map(site=>directions(p,site,!!life.p.car));
+    const current=this.path();
+    // Jobs opens over the map with simulation paused. Reuse the already
+    // calculated routes when backing out of a fare or photo preview.
+    const routeOptions=resume?.routes||sites.map(site=>directions(p,site,!!life.p.car));
     const go=site=>{
       s.waypoint=site&&site!==stop?site.id:null;
       this.last=null;
@@ -325,40 +338,7 @@ export class Navigation {
         '" title="'+(selected?'Clear GPS':'Set GPS to '+q.name)+'"><b>'+number(i)+'</b>'+
         '<span>'+q.name+'</span><small>'+meters(length(routeOptions[i]))+'</small></button>';
     }).join('');
-    const body=`<style>
-      .panel.wide.atlas{width:min(95vw,1270px);padding:clamp(19px,3.2vh,32px)}
-      .panel.atlas h2{font-size:clamp(35px,5vh,52px);margin:9px 0 16px}
-      .atlas .menu-row{padding:10px 0}
-      .atlas-wrap{gap:16px;margin:0 0 11px;align-items:stretch;grid-template-columns:minmax(0,1fr) minmax(245px,26%)}
-      .atlas-sheet{min-width:0}
-      .atlas-view{position:relative}
-      .atlas-sheet #map{position:relative;aspect-ratio:1.79;touch-action:none;cursor:grab;border:1px solid var(--line)}
-      .atlas .destinations{height:0;min-height:100%;scrollbar-color:#58727a #12242d;max-height:none;overscroll-behavior:contain}
-      .atlas .map-stop{display:flex;gap:9px;align-items:center;min-height:39px;border-bottom:1px solid #b9d7de21;line-height:1.2}
-      .map-stop b,.map-stop small{font:600 12px "DM Sans",sans-serif;font-variant-numeric:tabular-nums}
-      .map-stop b{color:#87a3ad}.map-stop small{color:#acbfc8;margin-left:auto;white-space:nowrap}
-      .map-stop.objective,.map-stop.objective b{color:#ff965f}
-      .map-stop.waypoint,.map-stop.waypoint b{color:var(--cyan)}
-      .map-stop.preview,.map-stop:focus-visible{background:#203b43;color:white;outline-offset:-2px}
-      .map-guide,.map-caption,.map-views,.map-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px}
-      .map-views{position:absolute;top:clamp(25px,5vh,54px);right:86px;gap:0;border:1px solid var(--line)}
-      .map-views button{padding:9px 15px;line-height:1.1;color:#b6c9d0}
-      .map-views [aria-pressed=true]{background:#204046;color:var(--cyan)}
-      .map-views button:hover,.map-actions button:hover{color:#fff;background-color:#27434e}
-      .map-actions{position:absolute;top:12px;left:12px;background:#0a181ef5;gap:0;border:1px solid #415e64}
-      .map-actions button{width:34px;height:32px;display:grid;place-items:center;text-align:center;font-size:20px;line-height:1}
-      .map-actions button+button{border-left:1px solid var(--line)}
-      .map-guide{color:#c6d7dc;gap:6px 16px;padding-top:9px;font-size:12px}
-      .map-guide a{margin-left:auto;color:#b3c6ca;text-decoration:underline;text-underline-offset:2px}
-      .map-guide a:hover{color:#fff}
-      .map-caption{min-height:37px;padding:8px 12px;background:#15262d;line-height:1.3;font-size:14px}
-      .map-caption strong{color:var(--cyan)}
-      .map-caption span{margin-left:auto;color:#b6cad2}
-      .map-guide b{display:inline-block;margin-right:5px;vertical-align:middle}
-      .map-guide .objective{color:#ff8845}.map-guide .waypoint{color:var(--cyan)}
-      @media(max-height:790px) and (min-width:761px){.panel.wide.atlas{width:min(95vw,144vh);padding:17px 24px}.atlas .menu-row{padding:7px 0}.panel.atlas h2{margin:6px 0 11px}.atlas .map-views{top:26px}}
-      @media(max-width:760px){.panel.wide.atlas{padding:16px}.atlas-wrap{grid-template-columns:1fr;gap:9px}.atlas .destinations{min-height:0;height:28vh}.map-caption{font-size:13px}.map-guide{font-size:11px;gap:8px}.map-views{position:static;width:max-content;margin-bottom:9px}.map-actions{top:6px;left:6px}.map-actions button{width:25px;height:25px;font-size:17px}}
-    </style>
+    const body=`
     <div class="map-views" role="group" aria-label="Map area">
       <button aria-pressed="true" data-view="local">Gangnam · 강남</button>
       <button aria-pressed="false" data-view="metro">Seoul · 서울</button>
@@ -376,19 +356,37 @@ export class Navigation {
       <div class="map-guide"><span><b>▲</b>You</span><span><b class="objective">◆</b>Objective</span>
       <span><b class="waypoint">◆</b>GPS</span><span><b style="color:#ff6976">●</b>Threat</span>
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a></div>
-    </div><div class="destinations" role="group" aria-label="GPS destinations">${buttons}</div></div>`;
+    </div><div class="place-index"><header>Destinations<span></span></header>
+      <div class="destinations" role="group" aria-label="GPS destinations">${buttons}</div></div></div>`;
     const rows=[];
-    if(stop)rows.push(ui.row('Clear GPS',()=>go(null),stop.name));
-    rows.push(ui.row('Jobs',()=>g.gigs.menu(()=>this.open(back)),job?'In progress':'Fares, deliveries & more'));
+    const dispatch=()=>{
+      const view={focus,zoom:scale/localScale,top:list[0].parentElement.scrollTop,routes:routeOptions};
+      g.gigs.menu(()=>this.open(back,view));
+    };
+    if(stop)rows.push(ui.row('Clear GPS',()=>go(null)));
+    rows.push(ui.row('Jobs',dispatch,job?'Active':'<kbd>J</kbd>'));
     ui.panel('Gangnam · Seoul','City map',body,rows,back||ui.play,true);
     const canvas=ui.layer.querySelector('#map'),c=canvas.getContext('2d',{alpha:false});
     canvas.closest('.panel').classList.add('atlas');
     const caption=ui.layer.querySelector('.map-caption'),list=Array.from(ui.layer.querySelectorAll('.map-stop'));
     const select=q=>ui.layer.querySelector(q);
     const local=select('[data-view=local]'),metro=select('[data-view=metro]');
-    const W=canvas.width,H=canvas.height;
-    const base=this.base,localScale=fit(limits,W-130,H-110);
-    let focus=center(limits),scale=localScale,overview=null,metroScale=localScale/12;
+    const base=this.base;
+    let W,H,localScale,scale,overview=null,metroScale;
+    let focus=resume?.focus||center(limits);
+    const resize=()=>{
+      const w=canvas.clientWidth,h=canvas.clientHeight;
+      if(!w||!h)return;
+      const ratio=clamp(865/w,2,2.6);
+      const nextW=Math.round(w*ratio),nextH=Math.round(h*ratio);
+      if(W===nextW&&H===nextH)return;
+      const factor=scale?scale/localScale:resume?.zoom||1,city=overview&&scale===metroScale;
+      W=canvas.width=nextW;H=canvas.height=nextH;
+      localScale=fit(limits,W-101,H-86);
+      metroScale=overview?fit(overview.bounds,W-62,H-62):localScale/12;
+      scale=city?metroScale:localScale*factor;
+    };
+    resize();
     let hover=-1,drag=null,points=[],frame=0,awaiting=false,ignoreClick=false;
     const project=q=>({x:(q.x-focus.x)*scale+W/2,y:(q.z-focus.z)*scale+H/2});
     const cityView=()=>scale<localScale*.66;
@@ -410,7 +408,7 @@ export class Navigation {
     const locate=()=>{awaiting=false;pose(p,Math.max(localScale*3,1.08));};
     loadSeoul().then(data=>{
       if(!canvas.isConnected)return;
-      overview=data;metroScale=fit(overview.bounds,W-80,H-80);
+      overview=data;metroScale=fit(overview.bounds,W-62,H-62);
       if(awaiting)viewCity();else shade();
     }).catch(()=>{
       if(!canvas.isConnected)return;
@@ -527,12 +525,12 @@ export class Navigation {
       c.fillStyle=white;c.fillRect(37,H-51,bar,4);c.fillRect(37,H-59,4,12);c.fillRect(33+bar,H-59,4,12);
       label(c,meters(unit),37+bar/2,H-31,20);
       if(wide&&!site){
-        caption.innerHTML='<strong>Seoul · 서울</strong><b>Gangnam is playable</b><span>Select the outlined area to zoom in</span>';
+        caption.innerHTML='<strong>Seoul · 서울</strong><b>Select Gangnam to zoom in</b>';
       }else if(q){
         const action=site?(site===stop?'Clear GPS':'Set GPS'):stop?'GPS':job?'Job':'Objective';
         caption.innerHTML='<strong style="color:'+col+'">'+action+'</strong><b></b><span>'+meters(length(line))+'</span>';
         caption.querySelector('b').textContent=q.name+(q.kr?' · '+q.kr:'');
-      }else caption.textContent='Choose a stop to set GPS. Drag to pan and scroll to zoom.';
+      }else caption.innerHTML='<b>Choose a destination to set GPS</b>';
     }
 
     function update(i){
@@ -566,7 +564,7 @@ export class Navigation {
       pose({x:focus.x+(x-W/2)*shift,z:focus.z+(y-H/2)*shift},next);
       update(-1);
     };
-    local.onclick=viewLocal;metro.onclick=viewCity;
+    local.onclick=()=>{update(-1);viewLocal();};metro.onclick=()=>{update(-1);viewCity();};
     select('[data-zoom=in]').onclick=()=>zoom(1.7);
     select('[data-zoom=out]').onclick=()=>zoom(1/1.7);
     select('[data-zoom=here]').onclick=locate;
@@ -609,18 +607,52 @@ export class Navigation {
       else return;
       e.preventDefault();
     };
+    const container=select('.destinations'),count=select('.place-index header span');
+    const rangeLabel=()=>{
+      const y=container.getBoundingClientRect().top,h=container.clientHeight;
+      let first=0,last=0;
+      list.forEach((btn,i)=>{
+        const r=btn.getBoundingClientRect(),mid=r.top+r.height*.5;
+        if(mid>=y&&mid<=y+h){first||=i+1;last=i+1;}
+      });
+      count.textContent=first&&last&&last-first+1!==list.length?first+'–'+last+' / '+list.length:list.length;
+    };
+    container.onscroll=rangeLabel;
+    // J is scoped to this pause screen. It cannot reach the combat input.
+    ui.layer.addEventListener('keydown',e=>{
+      if(e.repeat||e.ctrlKey||e.metaKey||e.altKey)return;
+      if(e.code==='KeyJ'){e.preventDefault();dispatch();}
+      else if(e.code==='Backspace'&&stop){e.preventDefault();go(null);}
+      else if(e.code==='Tab'&&e.target===canvas&&!e.shiftKey){
+        e.preventDefault();(list[sites.indexOf(stop||story)]||list[0]).focus();
+      }
+    },{signal:ui.signal()});
     list.forEach((btn,i)=>{
       btn.onpointerenter=btn.onfocus=()=>update(i);
       btn.onblur=()=>update(-1);
       btn.onclick=()=>go(sites[i]);
       btn.onkeydown=e=>{
-        const step={ArrowDown:1,ArrowUp:-1}[e.key];
+        const step={ArrowDown:1,ArrowUp:-1,Home:-list.length,End:list.length,PageDown:6,PageUp:-6}[e.key];
         if(step){e.preventDefault();list[clamp(i+step,0,list.length-1)].focus();}
       };
     });
     ui.layer.querySelector('.destinations').onpointerleave=()=>update(-1);
     render();
     const chosen=list[sites.indexOf(stop||story)];
-    if(chosen)chosen.parentElement.scrollTop=chosen.offsetTop-chosen.parentElement.offsetTop-chosen.parentElement.clientHeight/2;
+    if(resume)container.scrollTop=resume.top;
+    else if(chosen)container.scrollTop=chosen.offsetTop-container.offsetTop-container.clientHeight/2;
+    rangeLabel();
+    const observer=new ResizeObserver(()=>{
+      if(!canvas.isConnected)return;
+      const oldWidth=W,oldHeight=H;
+      resize();
+      if(oldWidth!==W||oldHeight!==H){
+        const point=container.contains(document.activeElement)?document.activeElement:chosen;
+        if(point)container.scrollTop=point.offsetTop-container.offsetTop-container.clientHeight/2;
+      }
+      rangeLabel();shade();
+    });
+    observer.observe(canvas.parentElement);
+    ui.signal().addEventListener('abort',()=>{observer.disconnect();cancelAnimationFrame(frame);},{once:true});
   }
 }

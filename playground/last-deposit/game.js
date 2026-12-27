@@ -10,16 +10,18 @@ import {Gigs} from './gigs.js';
 import {services} from './services.js';
 import {chapters,endings} from './story.js';
 import {save,mission,nightTime,wetness,money,weapons,wallClock,names} from './session.js';
-import {offset,move,clear,inside,places,dist,heading,clamp,blend,mix,delta,district,nearestPlace} from './map.js';
+import {offset,move,places,dist,clamp,blend,delta,nearestPlace} from './map.js';
 import {Hud} from './hud.js';
+import {FollowCamera} from './follow.js';
+import {FootMotion,recenter} from './movement.js';
 
 const {sin,cos,PI,abs,min,max}=Math;
 const $=id=>document.getElementById(id);
-const turn=(a,b,speed,dt)=>a+delta(a,b)*(1-Math.exp(-speed*dt));
 const loc=({x,z,yaw})=>({x,z,yaw});
 export class Game{
   constructor(s,ui,audio){
     Object.assign(this,{s,ui,audio});
+    this.foot=new FootMotion();this.follow=new FollowCamera();this.lastStrike=0;
     this.time=0;this.keys=new Set();this.view=s.checkpoint.yaw;this.pitch=0;
     this.indoor=null;this.scale=1;this.frames=[];this.lastStep=0;this.steerUntil=0;
     this.slow=0;this.sinceUpdate=0;this.lastHud=0;this.lastSave=0;this.lastMix=0;this.lastTick=0;
@@ -78,24 +80,39 @@ export class Game{
   }
   input(){
     addEventListener('resize',()=>{this.resize();if(this.life)this.render(0);});
-    addEventListener('keyup',e=>this.keys.delete(e.code));
+    addEventListener('keyup',e=>{
+      this.keys.delete(e.code);
+      if(e.code==='AltLeft'&&this.freeLook){
+        this.freeLook=false;
+        this.centerLook=true;
+        this.steerUntil=this.time;
+      }
+    });
     const canvas=$('scene');
     canvas.addEventListener('contextmenu',e=>e.preventDefault());
     canvas.addEventListener('mousedown',e=>{
       if(this.ui.mode()!=='play')return;
-      if(e.button===0){this.keys.add('Fire');this.tapFire=true;}
+      if(e.button===0&&!this.life.boarding&&!this.freeLook){this.keys.add('Fire');this.tapFire=true;}
       if(e.button===2)this.keys.add('Aim');
     });
     addEventListener('mouseup',e=>this.keys.delete(e.button===2?'Aim':'Fire'));
     addEventListener('mousemove',e=>{
-      if(this.ui.mode()!=='play'||!this.keys.has('Aim')&&!document.pointerLockElement)return;
+      if(this.ui.mode()!=='play'||this.life.boarding||!this.freeLook&&!this.keys.has('Aim')&&!document.pointerLockElement)return;
+      if(!this.freeLook)this.centerLook=false;
       this.view-=clamp(e.movementX,-85,85)*.0036*this.ui.prefs.sensitivity;
       this.pitch=clamp(this.pitch+clamp(e.movementY,-80,80)*.003*this.ui.prefs.sensitivity,-.44,.61);
       this.steerUntil=this.time+1.25;
     });
     document.addEventListener('pointerlockchange',()=>this.keys.delete('Fire'));
   }
-  release(){this.keys.clear();this.tapFire=false;if(this.life)this.life.p.aim=false;}
+  release(){
+    this.keys.clear();this.tapFire=false;this.stopping=null;
+    if(this.life?.boarding)this.life.boarding.next=null;
+    if(this.freeLook)this.centerLook=true;
+    this.freeLook=false;
+    if(this.life){this.life.p.aim=false;this.life.p.hide=false;}
+    this.foot.reset();
+  }
   start(){
     requestAnimationFrame(t=>this.frame(t));
     const s=this.s;
@@ -117,6 +134,8 @@ export class Game{
   say(text){$('toast').textContent=text;this.messageUntil=this.time+3.3;}
   checkpoint(){
     const s=this.s;
+    // Until the handoff reaches the seat, keep the previous usable checkpoint.
+    if(this.life.boarding?.scene)return true;
     this.life.snapshot();
     if(this.indoor)s.checkpoint={...this.streetPosition};
     this.lastSave=this.time;
@@ -134,6 +153,12 @@ export class Game{
   }
   key(e){
     if(e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault();
+    if(e.code==='Tab'){
+      e.preventDefault();this.hud.recall();return;
+    }
+    if(e.code==='AltLeft'){
+      e.preventDefault();this.freeLook=true;this.centerLook=false;
+    }
     this.keys.add(e.code);
     const {life,s}=this,p=life.p;
     if(e.code==='KeyM')return this.map(this.ui.play);
@@ -151,12 +176,29 @@ export class Game{
       if(document.pointerLockElement)document.exitPointerLock();
       else $('scene').requestPointerLock?.()?.catch(()=>this.say('Use right drag to look around'));
     }
+    if(life.boarding){
+      // Accept an interaction in the last few frames of closing a door.
+      if(life.boarding.progress>.76&&['KeyE','KeyB','KeyF'].includes(e.code))life.boarding.next=e.code;
+      return;
+    }
     if(e.code==='KeyF'&&!this.indoor){
+      if(p.y>0)return;
+      if(p.car&&abs(p.speed)>.24&&abs(p.speed)<=10){
+        this.stopping=p.car;
+        return;
+      }
       const result=life.switchCar();
       if(!result)return;
+      if(life.boarding)Object.assign(life.boarding,{startView:this.view,startPitch:this.pitch});
+      this.foot.reset();this.freeLook=this.centerLook=false;this.tapFire=false;
       this.view=p.yaw;this.pitch=0;this.steerUntil=0;
+      this.updateHUD();
       const step=mission(s);
-      if(result===life.required&&step?.take)return this.finish(step);
+      if(result===life.required&&step?.take){
+        // Let the door close before the scene interrupts play.
+        if(life.boarding){life.boarding.scene=step;return;}
+        return this.finish(step);
+      }
       this.checkpoint();
     }
     if(e.code==='KeyH'&&p.car){this.audio.fx('horn');life.horn=.8;}
@@ -169,7 +211,7 @@ export class Game{
       if(!s.free&&mission(s).keep&&site.id==='garage')return this.say('Deliver the marked car first');
       services(this,site.id);
     }
-    if(!p.car&&e.code==='Space'&&!p.y){p.vy=5.6;}
+    if(!p.car&&!life.boarding&&e.code==='Space'&&!p.y&&p.vy===0){p.vy=5.6;}
     if(e.code==='KeyR')life.refill();
     if(e.code==='KeyJ')this.tapFire=true;
     if(/^Digit[1-7]$/.test(e.code)){
@@ -195,6 +237,7 @@ export class Game{
       log.reverse().join(''),[this.ui.row('Back',back)],back);
   }
   enter(site){
+    this.life.finishTransfer();this.foot.reset();this.follow.reset();
     this.streetPosition=loc(this.life.p);this.indoor=site.id;this.rooms.enter(site.id);
     this.keys.clear();this.guest.visible=false;
     const variant={shop:0,cafe:2,karaoke:7,clinic:4,bank:3,tower:1,hotel:6,news:5,print:8,club:11}[site.id];
@@ -211,6 +254,7 @@ export class Game{
   exit(){
     if(!this.indoor)return;
     const site=places[this.indoor];
+    this.foot.reset();this.follow.reset();
     this.rooms.exit();this.indoor=null;this.guest.visible=false;
     Object.assign(this.life.p,this.streetPosition,{yaw:site.yaw,speed:0,y:0,vy:0});
     this.view=this.life.p.yaw;this.pitch=0;this.audio.fx('door');this.refresh();
@@ -294,7 +338,7 @@ export class Game{
   }
   recover(tow=false){
     const {life,s}=this,step=mission(s),p=life.p;
-    this.exit();this.gigs.active=null;life.failure='';life.clearHeat();s.hp=100;
+    life.finishTransfer();this.foot.reset();this.follow.reset();this.exit();this.gigs.active=null;life.failure='';life.clearHeat();s.hp=100;
     if(tow)s.cash=max(0,s.cash-10000);
     // A timed leg restarts at the previous objective, even on the far side of the district.
     const prev=chapters[s.chapter].steps[s.step-1];
@@ -326,22 +370,27 @@ export class Game{
   updateHUD(){this.hud.update();this.lastHud=this.time;}
   onFoot(dt){
     const {keys,life}=this,p=life.p;
-    p.aim=keys.has('Aim')||keys.has('Fire')||keys.has('KeyJ');
+    p.aim=!this.freeLook&&!this.indoor&&(keys.has('Aim')||keys.has('Fire')||keys.has('KeyJ'));
     const strafe=Number(keys.has('KeyA'))-Number(keys.has('KeyD'));
     const forward=Number(keys.has('KeyW'))-Number(keys.has('KeyS'));
-    const sidestep=p.aim||document.pointerLockElement;
-    if(!sidestep)this.view+=strafe*dt*2.48;
-    p.yaw=this.view;
-    p.hide=keys.has('KeyX');
+    const sidestep=!!(p.aim||document.pointerLockElement||this.freeLook||this.centerLook);
+    const turnInput=sidestep?0:strafe;
+    const rotation=this.foot.turn(turnInput,dt);
+    if(!sidestep)this.view+=rotation;
+    if(this.centerLook&&!this.freeLook){
+      this.view=recenter(this.view,p.yaw,11,dt);
+      this.pitch=blend(this.pitch,0,9,dt);
+      if(abs(delta(this.view,p.yaw))<.006){this.centerLook=false;this.view=p.yaw;}
+    }
+    if(!this.freeLook&&!this.centerLook)p.yaw=this.view;
+    p.hide=keys.has('KeyX')&&p.y<.01&&p.vy<=0;
     const run=keys.has('ShiftLeft')||keys.has('ShiftRight');
-    const speed=(p.hide?1.26:run?6.65:p.aim?2.5:3.6)*(this.indoor?.79:1);
-    const dx=sin(this.view)*forward+(sidestep?cos(this.view)*strafe:0);
-    const dz=cos(this.view)*forward-(sidestep?sin(this.view)*strafe:0);
-    const factor=dt*speed/max(1,Math.hypot(dx,dz));
+    this.foot.intent(dt,p.yaw,forward,sidestep?strafe:0,run,p.hide,p.aim,this.indoor,p.y>0);
+    const {dx,dz}=this.foot;
     const {x,z}=p;
-    if(this.indoor)this.rooms.move(p,dx*factor,dz*factor,.3);
+    if(this.indoor)this.rooms.move(p,dx,dz,.3);
     else{
-      move(p,dx*factor,dz*factor,.32);
+      move(p,dx,dz,.32);
       for(const car of life.cars){
         if(!car.active||dist(car,p)>3.2||abs(car.speed)>4)continue;
         const a=car.yaw,rx=p.x-car.x,rz=p.z-car.z;
@@ -355,20 +404,40 @@ export class Game{
         }
       }
     }
-    p.vy-=15*dt;p.y=max(0,p.y+p.vy*dt);if(!p.y)p.vy=0;
-    p.speed=Math.hypot(p.x-x,p.z-z)/dt;
-    if(p.speed>.1&&this.time-this.lastStep>(run?.28:.42)&&!p.y){this.audio.fx('step');this.lastStep=this.time;}
-    if(!this.indoor&&(this.tapFire||keys.has('Fire')||keys.has('KeyJ')))life.shoot(this.view);
+    const air=p.y>0;
+    p.vy-=15*dt;p.y=max(0,p.y+p.vy*dt);
+    if(!p.y){p.vy=0;if(air)this.foot.landing=0;}
+    p.speed=this.foot.resolved(dt,p.x-x,p.z-z,!p.y);
+    if(!this.indoor&&!this.freeLook&&(this.tapFire||keys.has('Fire')||keys.has('KeyJ')))life.shoot(this.view);
     this.tapFire=false;
   }
   step(dt){
     this.time+=dt;const s=this.s,p=this.life.p;
     const moveLook=Number(this.keys.has('ArrowLeft'))-Number(this.keys.has('ArrowRight'));
-    if(moveLook){this.steerUntil=this.time+.9;this.view+=moveLook*dt*2.4;}
-    this.pitch=clamp(this.pitch+dt*(Number(this.keys.has('ArrowDown'))-Number(this.keys.has('ArrowUp'))),-.46,.62);
-    if(p.car){
-      this.tapFire=false;this.life.drive(dt,this.keys);p.aim=p.hide=false;
-      if(this.time>this.steerUntil&&!this.keys.has('Aim'))this.view=turn(this.view,p.yaw,6.9,dt);
+    if(moveLook&&!this.life.boarding){this.steerUntil=this.time+.9;this.view+=moveLook*dt*2.4;}
+    if(!this.life.boarding)this.pitch=clamp(this.pitch+dt*(Number(this.keys.has('ArrowDown'))-Number(this.keys.has('ArrowUp'))),-.46,.62);
+    const transfer=this.life.boarding;
+    if(this.life.transferStep(dt,this.keys.has('KeyW')||this.keys.has('KeyS')||this.keys.has('ShiftLeft'))){
+      this.tapFire=false;p.aim=p.hide=false;
+      if(!this.life.boarding&&transfer.scene&&transfer.scene===mission(s)&&p.car===this.life.required){
+        return this.finish(transfer.scene);
+      }
+      if(!this.life.boarding&&transfer.next){
+        this.key({code:transfer.next});this.keys.delete(transfer.next);
+        if(this.ui.mode()!=='play')return;
+      }
+    }else if(p.car){
+      const parking=this.stopping===p.car;
+      this.tapFire=false;this.life.drive(dt,this.keys,parking);p.aim=p.hide=false;
+      if(parking&&abs(p.speed)<=.24){
+        this.stopping=null;this.key({code:'KeyF'});this.keys.delete('KeyF');
+        return;
+      }
+      if(this.time>this.steerUntil&&!this.keys.has('Aim')&&!this.freeLook){
+        this.view=recenter(this.view,p.yaw,6.9,dt);
+        if(this.centerLook)this.pitch=blend(this.pitch,0,7,dt);
+        if(abs(delta(this.view,p.yaw))<.006)this.centerLook=false;
+      }
     }else this.onFoot(dt);
     this.life.tick(dt,this.indoor);
     if(!this.indoor)this.gigs.tick(dt);
@@ -382,61 +451,12 @@ export class Game{
     if(this.life.failure){this.failure();return;}
     if(this.time-this.lastSave>24&&!s.heat&&!s.timeLeft)this.checkpoint();
   }
-  aimCamera(dt,instant=false){
-    const p=this.life.p,car=!!p.car,aim=p.aim&&!car&&!this.indoor;
-    if(this.eyeLevel){
-      const v=this.camera.position,van=p.car?.type==='van';
-      // Keep the hood camera ahead of the reflective windshield when looking sideways.
-      const look=car?clamp(delta(p.yaw,this.view),-1.06,1.06):0;
-      if(car)this.view=p.yaw+look;
-      const lead=car?(van?1.76:.88):0;
-      const hood=car?(van?1.37:1.348)+p.car.model.position.y-.012+.24*look*look:0;
-      const bob=car||p.y>0?0:.017*sin(this.time*12)*min(1,p.speed/4);
-      v.set(p.x+lead*sin(p.yaw),car?hood:1.64+p.y+bob-(p.hide?.47:0),p.z+lead*cos(p.yaw));
-      if(this.indoor)this.rooms.camera(p,this.camera);
-      this.camera.lookAt(v.x+sin(this.view),v.y-this.pitch-(van?.163:car?.046:.018),v.z+cos(this.view));
-      p.model.visible=false;
-      const fov=aim?46:car?65+min(abs(p.speed)*.22,7):68;
-      if(abs(this.camera.fov-fov)>.05){
-        this.camera.fov=instant?fov:blend(this.camera.fov,fov,10,dt);
-        this.camera.updateProjectionMatrix();
-      }
-      this.camera.updateMatrixWorld();return;
-    }
-    const len=car?6.95+abs(p.speed)*.051:this.indoor?3.15:aim?2.33:3.62;
-    const shoulder=car?0:aim?.68:.44;
-    const up=car?2.42+min(.72,abs(p.speed)*.032):this.indoor?2.23:aim?1.68:1.91;
-    const yaw=this.view;
-    let dx=-sin(yaw)*len-cos(yaw)*shoulder,dz=-cos(yaw)*len+sin(yaw)*shoulder;
-    let scale=1;
-    if(!this.indoor)for(let i=1;i<=24;i++){
-      if(inside(p.x+dx*i/24,p.z+dz*i/24,.12)){scale=max(.05,(i-1)/24);break;}
-    }
-    const elev=p.y*.55+(p.hide?-.34:0);
-    const pos=this.camera.position;
-    pos.set(p.x+dx*scale,max(.6,1.6+elev+(up-1.6+this.pitch*len)*scale),p.z+dz*scale);
-    const target=new T.Vector3(p.x+sin(yaw)*5,p.y*.3+(car?1.08:1.32)-this.pitch*5,p.z+cos(yaw)*5);
-    if(this.indoor)this.rooms.camera(p,this.camera,target);
-    this.camera.lookAt(target);
-    if(!car){
-      p.model.visible=scale>.27;
-      // Keep the player in view if a follower is pinned against a wall.
-      if(!this.indoor)for(const w of this.life.crew){
-        if(w.active&&dist(w,pos)<1.26)w.model.visible=w.shadow.visible=false;
-      }
-    }
-    const fov=car?55+min(11,abs(p.speed)*.42):aim?50:58;
-    if(abs(this.camera.fov-fov)>.05){
-      this.camera.fov=instant?fov:blend(this.camera.fov,fov,9,dt);this.camera.updateProjectionMatrix();
-    }
-    if(this.life.impact>.32&&this.ui.mode()==='play')this.camera.rotation.z+=.012*Math.sin(this.time*67);
-    this.camera.updateMatrixWorld();
-  }
+  aimCamera(dt,instant=false){this.follow.place(this,dt,instant);}
   render(dt){
     const {life,s}=this;
     if(!this.indoor)this.dress(life.p,this.time);
     else if(this.guest.visible)animateActor(this.guest,dt,0);
-    this.hud.lane.visible=!this.cleanView;
+    this.hud.lane.visible=!this.cleanView&&!life.boarding;
     if(this.cleanView)this.hud.marker.visible=false;
     else this.hud.project();
     this.city.render(this.camera,life.p,nightTime(s),wetness(s),this.quality,this.time,life.closest,this.indoor,life.cars);
@@ -452,6 +472,11 @@ export class Game{
     }
     this.life.p.aimPitch=-Math.atan(this.pitch);
     this.life.show(dt,this.indoor,this.quality);
+    const strikes=this.life.p.model.userData.footstrike||0;
+    if(strikes>this.lastStrike&&this.time-this.lastStep>.105){
+      this.audio.fx('step');this.lastStep=this.time;
+    }
+    this.lastStrike=strikes;
     this.aimCamera(dt);
     if(this.time-this.lastHud>.063)this.updateHUD();
     if(this.time-this.lastMix>.045){this.mix();this.lastMix=this.time;}

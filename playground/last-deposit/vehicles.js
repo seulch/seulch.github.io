@@ -1,6 +1,7 @@
 // Original, metre-scale bodywork for Last Deposit. Local +Z is the nose.
 // Static panels and details share a single indexed mesh. Four wheels are instanced.
 import * as THREE from 'three';
+import {board,passenger,unboard} from './vehicles/boarding.js';
 import {cabinLayout, instruments, trimCabin, steeringMesh, populate, steerCabin} from './vehicles/cabin.js';
 
 const { sin, cos, PI, sqrt, abs, max, min } = Math;
@@ -69,6 +70,27 @@ const point = new V();
 
 class Shell {
   pos = []; color = []; parts = []; uv = []; indices = [];
+
+  // Keep both front doors in the ordinary body draw. Their index ranges
+  // separate only while one is swinging, sharing all vertex buffers.
+  panels = [];
+  hinged(side,build) {
+    const start=this.indices.length;
+    build();
+    this.panels.push({side,start,end:this.indices.length});
+  }
+
+  sideStrip(rows,mat,reverse,spec,side) {
+    const {rear,front}=spec.door;
+    const start=this.indices.length, stride=(rows[0].length-1)*6;
+    this.grid(rows,mat,reverse);
+    const a=rows.findIndex(r=>r[0][2]===rear), b=rows.findIndex(r=>r[0][2]===front);
+    if(spec.door.back!==undefined) {
+      const back=rows.findIndex(r=>r[0][2]===spec.door.back);
+      this.panels.push({side:2*side,start:start+back*stride,end:start+a*stride});
+    }
+    this.panels.push({side,start:start+a*stride,end:start+b*stride});
+  }
 
   vertex(x, y, z, mat, u = .035, v = .965) {
     this.pos.push(x, y, z);
@@ -169,7 +191,47 @@ class Shell {
       }
     }
     g.computeBoundingSphere();
+    if(this.panels.length)this.indexDoors(g);
     return g;
+  }
+
+  indexDoors(g) {
+    // Pack the doors around the fixed shell, with both front doors at
+    // the ends. A single range then covers every part that stays still.
+    const length=this.indices.length;
+    const count={[-2]:0,[-1]:0,1:0,2:0};
+    for(const p of this.panels)count[p.side]+=p.end-p.start;
+    const left=length-count[1];
+    const cursor={[-1]:0,[-2]:count[-1],0:count[-1]+count[-2],2:left-count[2],1:left};
+    const copy=(key,start,end)=>{
+      let pos=cursor[key];
+      for(let i=start;i<end;i++)g.index.array[pos++]=this.indices[i];
+      cursor[key]=pos;
+    };
+    let last=0;
+    for(const {start,end,side} of this.panels){
+      copy(0,last,start);
+      copy(side,start,end);
+      last=end;
+    }
+    copy(0,last,length);
+    const range=(start,size)=>{
+      const part=new THREE.BufferGeometry();
+      for(const [key,attr] of Object.entries(g.attributes))part.setAttribute(key,attr);
+      part.setIndex(g.index);
+      part.setDrawRange(start,size);
+      part.boundingSphere=g.boundingSphere;
+      return part;
+    };
+    const middle=length-count[1]-count[-1];
+    g.doors={both:range(count[-1],middle)};
+    for(const side of [-1,1]){
+      const size=count[side],back=count[side*2];
+      g.doors[side]={moving:range(side>0?length-size:0,size),
+        fixed:range(side>0?0:size,length-size)};
+      if(back)g.doors[side*2]={moving:range(side>0?left-back:count[-1],back),
+        fixed:range(count[-1]+(side<0?back:0),middle-back)};
+    }
   }
 }
 
@@ -595,7 +657,9 @@ function blueprint(type) {
     [-L,.843],[-L+.045,.895],[-L+.15,.945],[-1.87,.963],[-1.42,.944],
     [-.5,.932],[.58,.916],[1.35,.89],[1.875,.858],[L-.14,.82],[L-.047,.774],[L,.719]
   ],z);
-  return { type, van, sport, L, W, axle, radius, roof, width, sill, top };
+  const door={rear:van?.063:type==='tuner'?-.546:-.176,front:van?1.119:.932};
+  if(type!=='tuner')door.back=van?-1.068:-.926;
+  return { type, van, sport, L, W, axle, radius, roof, width, sill, top, door };
 }
 
 function lowerBody(b, spec) {
@@ -609,7 +673,9 @@ function lowerBody(b, spec) {
     for(let i=0;i<=18;i++) stations.push(z+arch*cos(PI*i/18));
   }
   const deck=van?-2.35:-1.55, cowl=van?1.89:1.06;
-  stations.push(deck,cowl);
+  const door=spec.door;
+  stations.push(deck,cowl,door.rear,door.front);
+  if(door.back!==undefined)stations.push(door.back);
   const zs = [...new Set(stations)].sort((a,c)=>a-c);
   const edge = z => {
     const dz = abs(abs(z)-axle);
@@ -636,7 +702,8 @@ function lowerBody(b, spec) {
     });
     // Open the beltline between the parcel shelf and cowl. Keeping the full
     // bonnet panel here would slice through the occupants at shoulder level.
-    b.grid(rows.map(r=>r.slice(2)),paint,s<0);
+    b.sideStrip(rows.map(r=>r.slice(2,15)),paint,s<0,spec,s);
+    b.grid(rows.map(r=>r.slice(14)),paint,s<0);
     for(const section of [rows.slice(0,zs.indexOf(deck)+1),rows.slice(zs.indexOf(cowl))]){
       b.grid(section.map(r=>r.slice(0,3)),paint,s<0);
     }
@@ -644,8 +711,42 @@ function lowerBody(b, spec) {
       const [x,y,z]=r[2];
       return [[x,y,z],[x*.962,y-.031,z],[x*.94,.347,z]];
     });
-    b.grid(lining,black,s<0);
-    b.grid(lining,black,s>0);
+    b.sideStrip(lining,black,s<0,spec,s);
+    b.sideStrip(lining,black,s>0,spec,s);
+    const edgeRows=rows.slice(zs.indexOf(door.rear),zs.indexOf(door.front)+1);
+    const inset=s*(W*.822);
+    // Folded steel returns and dark rubber seals on the open jamb.
+    for(const [index,d] of [[0,-1],[edgeRows.length-1,1]]) {
+      const row=edgeRows[index],z=row[0][2];
+      const rim=row.slice(2,15), inner=rim.map(([,y])=>[inset,y,z]);
+      b.grid([rim,inner],black,s*d>0);
+      b.line([[inset,.269,z],[inset,.655,z],[inset,top(z)-.054,z]],.017,black);
+      b.hinged(s,()=>{
+        b.grid([rim,inner],paint,s*d<0);
+        b.line([[inset,.306,z],[inset,.702,z],[inset,top(z)-.056,z]],.012,rubber);
+        if(d<0){
+          b.box(s*(W-.095),.581,z,.057,.109,.008,black);
+          b.box(s*(W-.095),.59,z-.004,.023,.044,.007,satin);
+          b.box(s*(W-.103),.371,z,.048,.049,.009,reflector);
+        }
+      });
+    }
+    const lip=edgeRows.map(r=>[r[14],[inset,.29,r[14][2]]]);
+    b.grid(lip,black,s<0);
+    b.box(s*(W-.107),.276,(door.rear+door.front)*.5,.159,.034,door.front-door.rear,black);
+    b.box(s*(W-.094),.296,(door.rear+door.front)*.5,.055,.007,(door.front-door.rear)*.57,satin);
+    b.hinged(s,()=>b.grid(lip,black,s>0));
+    if(door.back!==undefined) {
+      const rim=rows[zs.indexOf(door.back)].slice(2,15);
+      const inner=rim.map(([,y,z])=>[inset,y,z]);
+      b.grid([rim,inner],black,s<0);
+      b.hinged(2*s,()=>{
+        b.grid([rim,inner],paint,s>0);
+        b.line([[inset,.294,door.back],[inset,top(door.back)-.057,door.back]],.015,rubber);
+        b.box(s*(W-.095),.582,door.back,.055,.094,.009,black);
+        b.box(s*(W-.095),.37,door.back,.054,.038,.011,reflector);
+      });
+    }
     const wheelWells = rows.map(row => {
       const [x,y,z] = row.at(-1);
       return [[x,y,z],[s*(W-.34),y-.014,z],[s*(W-.35),sill,z]];
@@ -669,17 +770,19 @@ function lowerBody(b, spec) {
       type==='hero'?satin:type==='police'?cobalt:chrome);
     if(type==='hero')b.box(s*(W+.002),sill+.05,-.699,.014,.013,.473,cyan);
     // Door seams, flush pull handles and window-level trim.
-    const doors = type==='tuner' ? [-.83,.97] : van ? [-1.068,-.05,1.06] : [-.926,-.182,.937];
+    const doors=type==='tuner'?[door.rear,door.front]:[door.back,door.rear,door.front];
     for (const z of doors) {
-      const t = top(z), w=width(z);
-      b.line([[s*(w*.903),t-.028,z],[s*(w*.945),t-.038,z],[s*(w*.99),t-.072,z],
-        [s*(w+.002),t-.119,z],[s*(w-.007),.545,z-.035],
-        [s*(w-.021),sill+.114,z-.024],[s*(w-.03),sill+.080,z-.071]],.005,black);
+      const rim=rows[zs.indexOf(z)].slice(3,15).map(([x,y])=>[x+s*.002,y,z]);
+      const seam=()=>b.line(rim,.0047,black);
+      if(z===door.front)seam();else b.hinged(z===door.rear?s:2*s,seam);
     }
     for (const rear of doors.slice(0,-1)) {
       const z=rear+.17, h=top(z)-.172;
-      b.box(s*(width(z)-.001),h,z,.024,.031,.171,black);
-      b.box(s*(width(z)+.006),h+.005,z,.025,.021,.147,sport?paint:chrome);
+      const handle=()=>{
+        b.box(s*(width(z)-.001),h,z,.024,.031,.171,black);
+        b.box(s*(width(z)+.006),h+.005,z,.025,.021,.147,sport?paint:chrome);
+      };
+      b.hinged(rear===door.rear?s:2*s,handle);
     }
   }
   b.box(0,sill+.06,0,2*(W-.178),.115,2*L-.1,gap);
@@ -762,14 +865,16 @@ function greenhouse(b,spec,panes) {
         }
       }
     }
-    const pillars = type==='tuner' ? [[-.62,-.52]] :
-      van ? [[-1.18,-1.08],[-.114,.006]] : [[-1.092,-1.055],[-.237,-.114]];
+    const post=[spec.door.rear-.05,spec.door.rear+.045];
+    const pillars=type==='tuner'?[post]:[van?[-1.18,-1.08]:[-1.092,-1.055],post];
     const sideStart = start+(van?.098:sport?.318:.262);
     const sideEnd = end-(van?.202:.129);
     const zcuts = [start,sideStart,...pillars.flat(),sideEnd,end];
     for (let k=1;k<zcuts.length;k++) {
       const a=zcuts[k-1], c=zcuts[k];
+      const opening=k===zcuts.length-2;
       const zs = [a,...shape.map(([z])=>z).filter(z=>a<z&&z<c),c];
+      if(opening){zs.push(spec.door.front);zs.sort((a,b)=>a-b);}
       const pane = zs.map(z=>[0,.068,.46,.93,1].map(t=>{
         const xcurv=.025*sin(t*PI);
         return mirror(sideAt(z,t,xcurv));
@@ -777,8 +882,41 @@ function greenhouse(b,spec,panes) {
       if (k===1 || k===zcuts.length-1) {
         b.grid(pane,paint,s>0); b.grid(pane,black,s<0);
       }
+      else if(opening) {
+        const cut=zs.indexOf(spec.door.front);
+        const window=pane.slice(0,cut+1), quarter=pane.slice(cut);
+        const frame=rows=>{
+          b.grid(rows.map(r=>r.slice(0,2)),black,s>0);
+          b.grid(rows.map(r=>r.slice(3)),black,s>0);
+          b.line(rows.map(r=>r[0]),.011,sport?satin:chrome);
+          b.line(rows.map(r=>r[4]),.011,sport?black:chrome);
+        };
+        panes.hinged(s,()=>panes.grid(window.map(r=>r.slice(1,4)),doorGlass,s>0));
+        panes.grid(quarter.map(r=>r.slice(1,4)),doorGlass,s>0);
+        frame(quarter);
+        b.hinged(s,()=>{
+          frame(window);
+          const [x,y,z]=window[0][0];
+          b.line([[x,y-.028,z],...window[0]],.019,black);
+          b.line([[x,y,z],mirror(sideAt(spec.door.rear,0)),
+            [s*spec.W*.865,baseY(spec.door.rear)-.048,spec.door.rear]],.015,black);
+          b.line(window.at(-1),.013,black);
+          b.line(window.map(r=>r[3]),.008,rubber);
+        });
+      }
+      else if(k===zcuts.length-4&&spec.door.back!==undefined){
+        panes.hinged(2*s,()=>panes.grid(pane.map(r=>r.slice(1,4)),privacy,s>0));
+        b.hinged(2*s,()=>{
+          b.grid(pane.map(r=>r.slice(0,2)),black,s>0);
+          b.grid(pane.map(r=>r.slice(3)),black,s>0);
+          b.line(pane.map(r=>r[0]),.011,sport?satin:chrome);
+          b.line(pane.map(r=>r[4]),.014,sport?black:chrome);
+          b.line(pane[0],.017,black);
+          b.line(pane.at(-1),.016,black);
+        });
+      }
       else {
-        if(k%2===0) panes.grid(pane.map(r=>r.slice(1,4)),k===zcuts.length-2?doorGlass:privacy,s>0);
+        if(k%2===0) panes.grid(pane.map(r=>r.slice(1,4)),privacy,s>0);
         else { b.grid(pane,black,s<0); b.grid(pane.map(r=>r.slice(1,4)),smoked,s>0); }
         b.grid(pane.map(r=>r.slice(0,2)),black,s>0);
         b.grid(pane.map(r=>r.slice(3)),black,s>0);
@@ -788,6 +926,7 @@ function greenhouse(b,spec,panes) {
     }
     // Side mirrors with supports, indicator strips and rear-facing glass.
     const z = van ? 1.46 : .814, y = baseY(z)+.104, x = W+.047;
+    const mirrorStart=b.indices.length;
     b.line([[s*(W-.119),y-.071,z+.03],[s*x,y,z]],.029,black);
     // Tapered body-colour shell, black gasket, curved glass and LED repeater.
     const pod=(a,radius,d)=>{
@@ -803,6 +942,7 @@ function greenhouse(b,spec,panes) {
     b.grid([profile[8],band(.493,-.051),band(.017,-.056)],mirrorGlass,s<0);
     b.line([pod(-.11,.354,.102),pod(-.12,.73,.082),pod(-.13,.938,.052),
       pod(-.147,1,.019),pod(-.153,1,-.021)],.005,brushed);
+    if(z<spec.door.front)b.panels.push({side:s,start:mirrorStart,end:b.indices.length});
   }
   // Sprung wiper arms and silicone blades. Follow the double curvature
   // of the windscreen rather than bridging the glass with a straight bar.
@@ -1097,15 +1237,16 @@ function service(b,spec) {
   for (const s of [-1,1]) {
     // Side stripe and door graphics follow the shoulder line.
     const side = (z,y) => [s*(width(z)+.009),top(z)-y,z];
-    const zs = [-2.184,-1.96,-1.48,-1.04,-.88,-.39,.14,.67,.966,1.37,1.83,2.14];
+    const zs = [-2.184,-1.96,-1.48,-1.04,spec.door.back,-.88,-.39,spec.door.rear,.14,.67,spec.door.front,.966,1.37,1.83,2.14];
     if (patrol) {
-      b.grid(zs.map(z=>[side(z,.082),side(z,.163)]),cobalt,s<0);
-      b.grid(zs.map(z=>[side(z,.166),side(z,.195)]),ochre,s<0);
-      b.grid([.449,.198].map(y=>[side(.348+s*.523,y),side(.348-s*.523,y)]),plate,true,policeRect);
+      b.sideStrip(zs.map(z=>[side(z,.082),side(z,.163)]),cobalt,s<0,spec,s);
+      b.sideStrip(zs.map(z=>[side(z,.166),side(z,.195)]),ochre,s<0,spec,s);
+      b.hinged(s,()=>b.grid([.449,.198].map(y=>[side(.348+s*.509,y),side(.348-s*.509,y)]),plate,true,policeRect));
     } else {
-      b.grid(zs.map(z=>[side(z,.096),side(z,.152)]),black,s<0);
+      b.sideStrip(zs.map(z=>[side(z,.096),side(z,.152)]),black,s<0,spec,s);
       for (let i=-10;i<11;i++) {
-        b.box(s*(W+.015),.794,i*.088,.009,.041,.044,plate);
+        const tile=()=>b.box(s*(W+.015),.794,i*.088,.009,.041,.044,plate);
+        b.hinged(i*.088>spec.door.rear?s:2*s,tile);
       }
     }
   }
@@ -1342,7 +1483,7 @@ export function makeCar(type='sedan',color=0x415477) {
   near.add(skin,tires,patch);
   lod.addLevel(near,0).addLevel(new THREE.Mesh(far,material),34,.12);
   group.add(lod);
-  motion.set(group, {spec,uniforms,tires,skin,near,roll:0,time:0,angle:NaN,lastSpeed:0,
+  motion.set(group, {spec,uniforms,tires,skin,panes,near,roll:0,time:0,angle:NaN,lastSpeed:0,
     occupants:[],cabin,seated,steering,lastTurn:0,variant:group.id%8,wipeTime:1.25+(group.id%8)*.113,pitchRate:0,heaveRate:0,leanRate:0,travel:0,accel:0});
   updateCar(group,0,0,0,false);
   return group;
@@ -1432,4 +1573,22 @@ export function setCarOccupants(group,role,coat=0,mina=false,tae=false) {
   state.uniforms.driveLights.value=role?1:0;
   if(!role)state.uniforms.sweep.value.set(1,0);
   populate(state,role,coat,mina,tae);
+}
+
+// The street simulation commits the transfer immediately. For the short
+// join between the two poses, show exactly one driver and keep the active
+// character in its usual world parent for shadows and camera tracking.
+export function poseBoarding(group,actor,foot,progress,entering=true,dt=0) {
+  const state=motion.get(group);
+  if(state)board(state,group,actor,foot,progress,entering,dt);
+}
+
+export function finishBoarding(group,actor,entering) {
+  const state=motion.get(group);
+  if(state)unboard(state,actor,entering);
+}
+
+export function posePassenger(group,actor,index,foot,progress,entering=true,dt=0) {
+  const state=motion.get(group);
+  if(state?.boarding)passenger(state,group,actor,index,foot,progress,entering,dt);
 }

@@ -5,24 +5,31 @@ import {puzzle} from './puzzles.js';
 
 const $=id=>document.getElementById(id);
 const layer=$('layer'),title=$('title'),hud=$('hud'),loading=$('loading');
-const prefs={quality:1,adaptive:true,music:true,volume:68,stats:false,sensitivity:1};
+const prefs={quality:1,adaptive:true,music:true,volume:68,stats:false,sensitivity:1,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches};
 try{
   const opt=JSON.parse(localStorage.getItem('last-deposit.settings'));
   for(const k of Object.keys(prefs))if(typeof opt?.[k]===typeof prefs[k])prefs[k]=opt[k];
 }catch{}
 if(![0,1,2,3].includes(prefs.quality))prefs.quality=1;
+prefs.volume=Math.max(0,Math.min(100,prefs.volume));
+prefs.sensitivity=Math.max(.25,Math.min(2.5,prefs.sensitivity));
 function remember(){
   try{localStorage.setItem('last-deposit.settings',JSON.stringify(prefs));}catch{}
 }
 let game=null,sound=null,mode='title',back=null,next=null,skip=null,saveData=readSave();
 let actions=[],listeners=new AbortController();
 function menu(){
-  mode='title';title.hidden=false;hud.hidden=layer.hidden=loading.hidden=true;
+  mode='title';title.inert=false;title.removeAttribute('aria-hidden');title.hidden=false;trail.length=0;hud.hidden=layer.hidden=loading.hidden=true;
   $('start-label').textContent=saveData?'Continue':'Start story';
   $('new-game').hidden=!saveData;
   $('resume-label').innerHTML=saveData?(saveData.free?'Free roam':'Chapter '+(saveData.chapter+1)+' · '+chapters[saveData.chapter].title)+' <em></em> '+money(saveData.cash):'Single player <em></em> Keyboard &amp; mouse';
+  if(launcher){select(launcher);launcher=null;}
 }
 function show(kind,content,onBack){
+  if(mode==='title'){
+    launcher=title.contains(document.activeElement)?document.activeElement:null;
+    launcher?.blur();title.inert=true;title.setAttribute('aria-hidden','true');
+  }
   game?.release();document.exitPointerLock?.();
   mode=kind;hud.hidden=true;layer.hidden=false;layer.className=kind==='panel'?'overlay':kind;layer.innerHTML=content;
   back=onBack;next=skip=null;actions=[];
@@ -30,19 +37,83 @@ function show(kind,content,onBack){
   if(game)game.mix(true);
 }
 function play(){
-  mode='play';layer.hidden=title.hidden=loading.hidden=true;layer.replaceChildren();hud.hidden=!!game.cleanView;
-  next=skip=back=null;game.release();game.refresh();game.mix(false);
+  mode='play';trail.length=0;layer.hidden=title.hidden=loading.hidden=true;layer.replaceChildren();hud.hidden=!!game.cleanView;
+  next=skip=back=null;actions=[];listeners.abort();game.release();game.refresh();game.mix(false);
 }
 const row=(label,fn,value='',disabled=false)=>({label,fn,value,disabled});
+
+// A menu opened over the title must fully own keyboard input. Save a
+// stable control name instead of a DOM reference, since panels are rebuilt
+// when a setting changes or a nested menu returns.
+let launcher=null;
+const trail=[];
+const keys='button:not(:disabled),a[href],input:not(:disabled),canvas[tabindex]';
+const buttons=scope=>Array.from(scope.querySelectorAll(keys)).filter(b=>b.getClientRects().length);
+const select=(node,scroll=false)=>{
+  if(!node)return;
+  node.focus({preventScroll:true});
+  if(scroll)node.scrollIntoView({block:'nearest',inline:'nearest'});
+};
+function rememberPanel(name){
+  const prev=trail.at(-1),box=layer.querySelector('.panel');
+  if(mode==='panel'&&prev&&box){
+    const active=document.activeElement;
+    // Ignore the close button so backing out twice does not jump to the
+    // wrong row. Keep the scroll position for long archives and maps.
+    if(box.contains(active)&&!active.hasAttribute('data-back')){
+      prev.control=buttons(box).indexOf(active);
+      prev.key=active.dataset.index;
+    }
+    prev.scroll=box.scrollTop;
+  }else trail.length=0;
+  const i=trail.findIndex(p=>p.name===name);
+  if(i>=0)trail.length=i+1;
+  else trail.push({name,scroll:0});
+  return trail.at(-1);
+}
+function containTab(e){
+  const items=buttons(layer);if(!items.length)return;
+  const idx=items.indexOf(document.activeElement);
+  if(idx<0||idx===0&&e.shiftKey||idx===items.length-1&&!e.shiftKey){
+    e.preventDefault();select(e.shiftKey?items.at(-1):items[0],true);
+  }
+}
+const icons={
+  'Map & jobs':'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16',
+  'Crew & casebook':'M4 5h6l2 3h8v12H4zM8 12h8m-8 4h5',
+  'Controls':'M3 6h18v13H3zM6 10h1m3 0h1m3 0h1m3 0h.2M8 15h8',
+  'Settings & saves':'M4 7h5m5 0h6M4 17h9m5 0h2M9 5h5v4H9zm4 10h5v4h-5z',
+  'Return to garage':'M3 21V9l9-6 9 6v12M7 21V11h10v10M7 15h10',
+  'Save & exit':'M3 3h14l4 4v14H3zM8 3v6h8V3M8 21v-7h8v7',
+  'Night fare':'M4 13l2-6h12l2 6v6H4zM4 13h16M7 16h1m8 0h1M6 19v2m12-2v2M10 4h4',
+  'Special delivery':'M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4m-9 4v10M8 5l9 4',
+  'Teheran loop':'M5 21V4h13l-2 4 2 4H5m5-8v8m4-8v8M5 8h11',
+  'Lost photographs':'M3 5h18v14H3zM3 17l6-7 4 4 3-3 5 6M15 8h.1'
+};
+const icon=path=>'<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="'+path+'"/></svg>';
 function panel(cap,name,body,rows=[],onBack=null,wide=false){
-  show('panel','<div class="panel '+(wide?'wide':'')+'">'+(onBack?'<button class="close" aria-label="Close" data-back>×</button>':'')+
-    '<div class="kicker">'+cap+'</div><h2>'+name+'</h2>'+body+rows.map(({label,value,disabled,primary},i)=>
-      '<button class="'+(primary?'main-action':'menu-row')+'" data-index="'+i+'" '+(disabled?'disabled':'')+'><span>'+label+'</span><span>'+value+'</span></button>').join('')+
-    '<div id="notice" role="status"></div></div>',onBack);
+  const last=rememberPanel(cap.split(' · ')[0]+' / '+name),heading='<header class="panel-head"><div class="kicker">'+cap+'</div><h2 id="panel-title">'+name+'</h2></header>';
+  const close=onBack?'<button class="close" aria-label="Close" title="Back (Esc)" data-back>'+icon('M6 6l12 12M18 6L6 18')+'</button>':'';
+  const markup=rows.map(({label,value,disabled,primary,pressed},i)=>{
+    const glyph=Object.hasOwn(icons,label)?icon(icons[label]):'';
+    const toggle=pressed===undefined?'':' aria-pressed="'+pressed+'"';
+    return '<button class="'+(primary?'main-action':'menu-row')+'" data-index="'+i+'" '+(disabled?'disabled':'')+toggle+'>'+
+      '<span class="row-label">'+glyph+label+'</span><span class="row-value">'+value+'</span></button>';
+  }).join('');
+  show('panel','<div class="panel '+(wide?'wide':'')+'" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="panel-title">'+
+    close+heading+body+'<div class="panel-actions">'+markup+'</div><div id="notice" role="status"></div></div>',onBack);
   actions=rows;next=rows[0]?.primary?rows[0].fn:null;
+  const box=layer.firstElementChild;
+  const focused=last.key!==undefined?box.querySelector('[data-index="'+last.key+'"]:not(:disabled)'):buttons(box)[last.control];
+  const fallback=box.querySelector('[data-option],#map,[data-index]:not(:disabled)')||box;
+  const initial=focused||fallback;
+  box.scrollTop=last.scroll;
+  // The casebook and the field guide open at the start of the text.
+  select(!focused&&initial.offsetTop>box.clientHeight*.85?box:initial);
 }
 function confirmAction(name,copy,fn,cancel){
-  panel('Checkpoint',name,'<p>'+copy+'</p>',[row('Confirm',fn),row('Cancel',cancel)],cancel);
+  panel('Checkpoint',name,'<p>'+copy+'</p>',[row('Confirm',fn),row('Cancel',cancel,'Esc')],cancel);
+  select(layer.querySelector('[data-index="1"]'));
 }
 function dialogue(lines,done){
   if(!lines?.length)return done();
@@ -52,8 +123,9 @@ function dialogue(lines,done){
     const faces={Joon:'0 0',Mina:'100% 0',Tae:'0 100%',Mom:'100% 100%'};
     const face=faces[who]?'<div class="portrait" style="background-position:'+faces[who]+'"></div>':
       '<div class="portrait call">'+who.charAt(0)+'</div>';
-    show('dialogue','<div class="speech">'+face+'<div class="words"><strong>'+who+'<span class="mini">'+(idx+1)+' / '+lines.length+'</span></strong><p>'+text+'</p><footer><button data-skip>Skip scene</button><span><kbd>Space</kbd> Next</span></footer></div></div>',null);
+    show('dialogue','<div class="speech" role="dialog" aria-modal="true" aria-label="Story dialogue">'+face+'<div class="words"><strong>'+who+'<span class="mini">'+(idx+1)+' / '+lines.length+'</span></strong><p aria-live="polite">'+text+'</p><footer><button data-skip>Skip scene <kbd>Esc</kbd></button><button data-next><kbd>Space</kbd> '+(idx===lines.length-1?'Continue':'Next')+'</button></footer></div></div>',null);
     next=()=>{if(++idx<lines.length)draw();else done();};skip=done;
+    select(layer.querySelector('[data-next]'));
   };
   draw();
 }
@@ -62,49 +134,83 @@ function challenge(step,success){
   puzzle(layer,step.minigame,step.action,success,play);
 }
 function help(onBack){
-  const lines=[['W S','Move forward / back'],['A D','Turn or steer'],['Shift','Sprint'],['Space','Jump / handbrake'],['F','Enter / leave vehicle'],['E','Interact / enter building'],['B','Local services'],['M','City map and GPS'],['J / click','Attack'],['Right drag','Aim and turn camera'],['← →','Rotate camera'],['↑ ↓','Tilt view'],['C','Toggle mouse look'],['V','First person / hood camera'],['G','Show / hide HUD and GPS'],['1 – 7','Select weapon'],['R','Reload'],['X','Crouch to hide'],['H','Horn'],['P / Esc','Pause / back']];
+  const lines=[['W S','Move forward / back'],['A D','Turn or steer'],['Shift','Sprint'],['Space','Jump / handbrake'],['F','Enter / leave vehicle'],['E','Interact / enter building'],['B','Local services'],['M','City map and GPS'],['Tab','Recall objective'],['J / click','Attack'],['Right drag','Aim and turn camera'],['← →','Rotate camera'],['↑ ↓','Tilt view'],['C','Toggle mouse look'],['Hold left Alt','Look around without aiming'],['V','First person / hood camera'],['G','Show / hide HUD and GPS'],['1 – 7','Select weapon'],['R','Reload'],['X','Crouch to hide'],['H','Horn'],['P / Esc','Pause / back']];
   panel('Field guide','How to play','<p>Follow the orange route. Park near the marker and finish on foot. To escape police, turn corners, change vehicles out of sight, or slip into a building when they lose you.</p><div class="controls">'+lines.map(([k,v])=>'<div><span>'+v+'</span><kbd>'+k+'</kbd></div>').join('')+'</div><p>Checkpoints save automatically on this device. Export a copy from Settings before clearing browser data.</p>',[],onBack,true);
 }
 function settings(onBack){
   const state=game?.s||saveData,again=()=>settings(onBack);
-  const toggle=k=>()=>{prefs[k]=!prefs[k];remember();game?.configure();again();};
-  const range=(name,key,lo,hi,step)=>'<label class="setting">'+name+'<input type="range" min="'+lo+'" max="'+hi+'" step="'+step+'" value="'+prefs[key]+'" data-option="'+key+'"></label>';
+  const apply=k=>{
+    remember();
+    if(k==='quality'||k==='adaptive')game?.configure();
+    game?.mix(true);
+  };
+  const toggle=(label,k,disabled=false)=>{
+    const change=()=>{prefs[k]=!prefs[k];apply(k);again();};
+    return {...row(label,change,disabled?'Fixed':prefs[k]?'On':'Off',disabled),pressed:disabled?undefined:prefs[k]};
+  };
+  const range=(name,key,lo,hi,step)=>'<label class="setting"><span>'+name+'</span><input aria-label="'+name+'" type="range" min="'+lo+'" max="'+hi+'" step="'+step+'" value="'+prefs[key]+'" data-option="'+key+'"><output>'+displaySetting(key)+'</output></label>';
   panel('Last Deposit','Settings',range('Master volume','volume',0,100,1)+range('Mouse sensitivity','sensitivity',.25,2.5,.05),[
-    row('Music',toggle('music'),prefs.music?'On':'Off'),
-    row('Graphics',()=>{prefs.quality=(prefs.quality+1)%4;remember();game?.configure();again();},['Performance','Balanced','High','Native · up to 4K'][prefs.quality]),
-    row('Adaptive resolution',toggle('adaptive'),prefs.quality===3?'Fixed':prefs.adaptive?'On':'Off',prefs.quality===3),
-    row('Frame counter',toggle('stats'),prefs.stats?'On':'Off'),
+    toggle('Music','music'),
+    row('Graphics',()=>{prefs.quality=(prefs.quality+1)%4;apply('quality');again();},['Performance','Balanced','High','Native · up to 4K'][prefs.quality]),
+    toggle('Adaptive resolution','adaptive',prefs.quality===3),
+    toggle('Reduced camera motion','reducedMotion'),
+    toggle('Frame counter','stats'),
     row('Fullscreen',fullscreen,document.fullscreenElement?'Exit':'Enter'),
-    row('Export checkpoint',()=>{if(game)game.checkpoint();backup(game?.s||saveData);},'JSON',!state),
+    row('Export checkpoint',()=>{if(game)game.checkpoint();backup(game?.s||saveData);notice('Checkpoint exported as a JSON file.');},'JSON',!state),
     row('Import checkpoint',()=>$('import').click(),'JSON'),
-    row('Back',onBack)
+    row('Back',onBack,'Esc')
   ],onBack);
+  const box=layer.firstElementChild;box.classList.add('preferences');
+  // Left and right cycle graphics in either direction. The sliders retain
+  // their native fine-grained steps.
+  const graphics=box.querySelector('[data-index="1"]');
+  graphics.onkeydown=e=>{
+    if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+    e.preventDefault();prefs.quality=(prefs.quality+(e.key==='ArrowLeft'?3:1))%4;
+    apply('quality');again();
+  };
+  box.querySelector('[data-index="5"]').setAttribute('data-fullscreen','');
+}
+function displaySetting(k){return k==='volume'?prefs[k]+'%':prefs[k].toFixed(2)+'×'}
+function notice(text){
+  const out=$('notice');if(!out)return;
+  out.textContent=text;out.scrollIntoView({block:'nearest'});
 }
 $('import').onchange=async e=>{
   const file=e.target.files?.[0];e.target.value='';if(!file)return;
   try{
     const data=await restore(file);
     confirmAction('Load checkpoint?','This will replace the current save with '+(data.free?'free roam':'Chapter '+(data.chapter+1))+'.',()=>{
-      if(!save(data)){$('notice').textContent='This browser could not store the checkpoint.';return;}
+      if(!save(data)){notice('This browser could not store the checkpoint.');return;}
       if(game)game.quit=true;location.reload();
     },()=>settings(game?pause:menu));
-  }catch{$('notice').textContent='Choose a valid Last Deposit checkpoint file.';}
+  }catch{notice('Choose a valid Last Deposit checkpoint file.');}
 };
 function fullscreen(){
   const promise=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.();
-  promise?.catch(()=>{if($('notice'))$('notice').textContent='Use the browser’s fullscreen command.';});
+  if(!promise)notice('Use the browser’s fullscreen command.');
+  promise?.catch(()=>notice('Use the browser’s fullscreen command.'));
 }
+document.addEventListener('fullscreenchange',()=>{
+  const text=layer.querySelector('[data-fullscreen] .row-value');
+  if(text)text.textContent=document.fullscreenElement?'Exit':'Enter';
+});
 function pause(){
   if(!game)return;
-  const s=game.s,step=mission(s);
+  const s=game.s,step=mission(s),job=game.gigs.task();
+  const quit=()=>{
+    if(game.checkpoint()){game.quit=true;location.reload();}
+    else notice('Local storage unavailable. Export your checkpoint in Settings first.');
+  };
   panel('Paused · '+money(s.cash),s.free?'Free roam':chapters[s.chapter].title,
-    '<p>'+(step?.hint||'Explore Gangnam, take a job, or spend your earnings at Mina’s garage.')+'</p>',[
+    '<p class="paused-task">'+(job?'<strong>'+job.title+'</strong>'+job.hint:step?.hint||'Explore Gangnam, take a job, or spend your earnings at Mina’s garage.')+'</p>',[
       {...row('Resume',play,'P'),primary:true},row('Map & jobs',()=>game.map(pause),'M'),
       row('Crew & casebook',()=>game.casebook(pause)),
       row('Controls',()=>help(pause)),row('Settings & saves',()=>settings(pause)),
       row(step?.seconds?'Restart timed leg':'Return to garage',()=>confirmAction('Recover vehicle?',(step?.seconds?'Return to the last pickup':'Return to the garage')+' and restart the current objective. The tow costs up to ₩10,000.',()=>game.recover(true),pause)),
-      row('Save & exit',()=>{if(game.checkpoint()){game.quit=true;location.reload();}else $('notice').textContent='Local storage unavailable. Export your checkpoint in Settings first.';})
+      row('Save & exit',job?()=>confirmAction('End this job?','Your story and earnings will be saved. The active job ends when you leave.',quit,pause):quit)
     ],play);
+  layer.firstElementChild.classList.add('paused');
 }
 async function launch(state){
   sound ||= new Soundscape();sound.resume();
@@ -143,24 +249,53 @@ layer.addEventListener('click',e=>{
   if(mode==='dialogue')next?.();
 });
 layer.addEventListener('input',e=>{
-  const k=e.target.dataset?.option;if(k){prefs[k]=Number(e.target.value);remember();game?.mix(true);}
+  const k=e.target.dataset?.option;if(k){prefs[k]=Number(e.target.value);e.target.nextElementSibling.textContent=displaySetting(k);remember();game?.mix(true);}
 });
 window.addEventListener('keydown',e=>{
-  if(e.repeat||mode==='challenge'||e.metaKey||e.ctrlKey||e.altKey)return;
+  if(e.defaultPrevented||mode==='challenge'||e.metaKey||e.ctrlKey)return;
+  const code=e.code;
   if(mode==='play'){
-    if(['Escape','KeyP'].includes(e.code)){e.preventDefault();pause();return;}
+    if(e.altKey&&code!=='AltLeft'){
+      if(!game.freeLook||!['KeyW','KeyA','KeyS','KeyD','ShiftLeft','ShiftRight','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Escape','KeyP'].includes(code))return;
+      e.preventDefault();
+    }
+    if(code==='Tab'||code==='AltLeft')e.preventDefault();
+    if(e.repeat)return;
+    if(code==='Escape'||code==='KeyP'){e.preventDefault();pause();return;}
     game.key(e);return;
   }
-  if(e.code==='Escape'||e.code==='KeyP'&&back===play||e.code==='KeyM'&&mode==='panel'&&$('map')){
+  if(e.altKey||mode==='loading')return;
+  if(code==='Tab'&&mode!=='title'){containTab(e);return;}
+  if(e.repeat&&['Enter','Space','Escape','KeyP','KeyM'].includes(code)){e.preventDefault();return;}
+  if(code==='Escape'||code==='KeyP'&&back===play||code==='KeyM'&&mode==='panel'&&$('map')){
     e.preventDefault();if(mode==='dialogue')skip?.();else back?.();return;
   }
-  if(e.code==='KeyM'&&mode==='panel'&&back===play&&game){game.map(pause);return;}
-  if(e.target.closest('button,input,a'))return;
-  if(e.code==='Enter'||e.code==='Space'){
+  if(code==='KeyM'&&mode==='panel'&&back===play&&game){e.preventDefault();game.map(pause);return;}
+  const active=document.activeElement;
+  const delta={ArrowDown:1,ArrowUp:-1,KeyS:1,KeyW:-1}[code];
+  if(delta&&(mode==='panel'||mode==='title')&&!$('map')){
+    const box=mode==='title'?title:layer;
+    let items=buttons(box).filter(b=>!b.hasAttribute('data-back'));
+    if(mode==='title')items=items.filter(b=>b.closest('#menu-buttons,#menu-foot'));
+    if(!items.length||!items.some(b=>b.tagName==='BUTTON'))return;
+    const i=items.indexOf(active);
+    if(active===layer.firstElementChild&&active.scrollHeight>active.clientHeight&&code.startsWith('Arrow'))return;
+    e.preventDefault();
+    select(items[i<0?delta>0?0:items.length-1:(i+delta+items.length)%items.length],true);return;
+  }
+  if((code==='Enter'||code==='Space')&&active.closest('button')){
+    // Fire once on keydown. A keyup arriving on the newly visible canvas
+    // must never advance another line or turn into a jump or a shot.
+    e.preventDefault();active.click();return;
+  }
+  if(e.target.closest('input,a'))return;
+  if(code==='Enter'||code==='Space'){
     e.preventDefault();
     if(mode==='title')commands.story();else next?.();
   }
 });
+
 window.addEventListener('blur',()=>{if(mode==='play')pause();});
 window.addEventListener('pagehide',()=>{if(game&&!game.quit&&mode==='play')game.checkpoint();});
+loading.setAttribute('role','status');
 menu();

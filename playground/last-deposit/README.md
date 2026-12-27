@@ -6,7 +6,7 @@ Joon is midway through his night shift when his mother calls. The moving truck h
 
 ## Playing
 
-Use a keyboard and mouse with a WebGL 2 browser. Click the expand icon on the title screen for fullscreen. Settings include four graphics levels, adaptive resolution, a frame counter, audio and mouse sensitivity. Performance depends on the device, resolution and browser.
+Use a keyboard and mouse with a WebGL 2 browser. Click the expand icon on the title screen for fullscreen. Settings include four graphics levels, adaptive resolution, a frame counter, reduced camera motion, audio and mouse sensitivity. Performance depends on the device, resolution and browser.
 
 | Input | Action |
 | --- | --- |
@@ -16,7 +16,10 @@ Use a keyboard and mouse with a WebGL 2 browser. Click the expand icon on the ti
 | M | Open the district map, Seoul overview and job board |
 | B | Shop, upgrade or use local services at a venue |
 | Shift / Space | Sprint / jump on foot, handbrake while driving |
-| C or right drag | Look around with the mouse |
+| C | Toggle mouse look |
+| Right drag | Aim and turn the camera |
+| Hold left Alt | Look around with the mouse or arrow keys while keeping your heading |
+| Tab | Recall full objective details, cash, equipment and control hints |
 | V | Switch between third person and an eye-level view on foot or a hood camera in the car |
 | G | Hide or restore the HUD, world markers and route arrows |
 | Arrow keys | Look around with the keyboard |
@@ -24,6 +27,10 @@ Use a keyboard and mouse with a WebGL 2 browser. Click the expand icon on the ti
 | Left click or J / R / 1–7 | Attack / reload / choose equipment |
 | H | Horn |
 | P or Escape | Pause or go back |
+
+Hold forward or sprint during entry to get into the car faster. At low speeds F brakes before you step out. At higher speeds, slow down first. The camera follows the door and returns to the chase view when it closes.
+
+To limit camera motion, turn on **Reduced camera motion** in Settings. It starts with your device preference and removes camera bob, impact shake, speed-dependent zoom and the swing around the car door.
 
 The orange line follows your objective. Select a destination in the map to set a mint waypoint. Clear it to return to the story route. The numbered stops include 13 accessible interiors. Free roam unlocks the whole district immediately. Night fares, deliveries, the seven-gate Teheran loop, eight collectible photos and property income fund your garage.
 
@@ -43,7 +50,7 @@ On Balanced and High, nearby trees switch to instanced 3D branches and wind-driv
 
 Serve the **repository root** with `python3 -m http.server 8000 --bind 127.0.0.1`, then visit [the local game](http://127.0.0.1:8000/playground/last-deposit/). No bundler, backend, API key or external tile service is required. The title loads before the 3D engine. Nearby scenery is generated in 114-metre sectors, with distant meshes disposed as the player moves.
 
-Run `npm test` in this directory with Node 22.12 or newer. The tests cover the district scale, roads, all directed journeys between story stops, collisions, chapter structure, time limits, checkpoint validation, prop decoding, atlas integrity and release URLs. For a browser check, drive from the garage to the apartment, try an interior, use both map views, escape a pursuit, switch cars, and export and restore a checkpoint.
+Run `npm test` in this directory with Node 22.12 or newer. The tests cover acceleration and stopping at several frame rates, passenger and driver approaches, camera recentering, the district scale, roads, all directed journeys between story stops, collisions, chapter structure, time limits, checkpoint validation, prop decoding, atlas integrity and release URLs. For a browser check, drive from the garage to the apartment, try an interior, use both map views, escape a pursuit, switch cars, and export and restore a checkpoint.
 
 The story, vehicles, businesses and characters are fictional. The street network follows real geography. Buildings use simplified footprints, estimated heights where needed and original modular facades. The city has flat terrain, and bridges and tunnels are simplified. The Tancheon footbridge is scenery. The Seoul overview provides context outside the playable district. See [map data and regeneration](MAP.md).
 

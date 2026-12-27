@@ -22,6 +22,10 @@ export class Hud{
     this.lane.frustumCulled=false;this.lane.count=0;game.city.world.add(this.lane);
     this.ref=new T.Object3D();
   }
+  recall(){
+    this.detailsUntil=this.g.time+7;
+    $('hud').classList.remove('compact');
+  }
   update(){
     const g=this.g,p=g.life.p,life=g.life,s=g.s;
     const gun=weapons[s.gun],step=mission(s),job=g.gigs.task(),site=g.indoor?places[g.indoor]:nearestPlace(p);
@@ -48,6 +52,17 @@ export class Hud{
     }else if(s.waypoint){
       title=places[s.waypoint].name;cap='GPS · '+places[s.waypoint].kr;detail='Follow the marked route. Clear GPS in the city map to resume.';
     }
+    const root=$('hud'),boarding=!!life.boarding,driving=!!p.car&&!boarding;
+    if(this.title!==title||this.caption!==cap||this.cash!==s.cash||this.heat!==s.heat||
+       this.room!==g.indoor||this.hint!==detail){
+      this.recall();
+      this.title=title;this.caption=cap;this.cash=s.cash;this.heat=s.heat;this.room=g.indoor;this.hint=detail;
+    }
+    const urgent=!!(s.heat||s.timeLeft||job?.timer||life.triggered||life.reload>0);
+    root.classList.toggle('compact',!urgent&&!p.aim&&g.time>this.detailsUntil);
+    root.classList.toggle('boarding',boarding);
+    root.classList.toggle('gps',!!s.waypoint&&!g.indoor);
+    root.classList.toggle('reduced',!!g.ui.prefs.reducedMotion);
     set('chapter',cap);set('objective',title);set('detail',detail);
     const t=Math.ceil(s.timeLeft);
     set('timer',job?.timer|| (t?'Time left  '+Math.floor(t/60)+':'+two(t%60):''));
@@ -60,22 +75,38 @@ export class Hud{
     set('pursuit',heat);$('pursuit').classList.toggle('safe',!life.seen);
     $('hp').style.width=s.hp+'%';$('carHP').parentElement.hidden=!p.car;
     if(p.car)$('carHP').style.width=p.car.hp+'%';
-    html('speed',p.car?'<b>'+Math.round(Math.abs(p.speed)*3.6)+'</b> KM/H<small>'+names[p.car.type]+'</small>':'');
-    const help=g.context();const near=!p.car&&!g.indoor&&life.nearestCar();
+    $('speed').hidden=!driving;
+    if(driving){
+      const v=Math.round(Math.abs(p.speed)*3.6);
+      set('velocity',String(v));set('gear',v<1?'N':p.speed<0?'R':'D');
+      set('vehicle',names[p.car.type]);
+      if(this.velocity!==v){
+        $('sweep').setAttribute('stroke-dashoffset',Math.max(0,180-v));
+        this.velocity=v;
+      }
+    }
+    const help=boarding?null:g.context();
+    const near=!p.car&&!boarding&&!g.indoor&&!p.y&&life.nearestCar();
     let prompt=help?.tip?(help.text==='Leave vehicle'?key('F',help.text):help.text):help?key('E',help.text):'';
-    if(near&&(!help||near.story||step?.mode==='car'))prompt=key('F','Enter '+names[near.type]);
-    if(near&&help&&help.text.startsWith('Enter')&&!near.story)prompt=key('E',help.text)+' &nbsp; '+key('F','Drive');
-    if(!help&&p.car&&Math.abs(p.speed)<.6&&dist(p,site)<13)prompt=key('F','Leave vehicle');
-    if(near&&!s.free&&!s.chapter&&!s.step&&site===places.garage&&dist(p,site)<12)
-      prompt=key('F','Drive to Mom’s apartment');
+    if(near){
+      const enter=key('F','Enter '+names[near.type]);
+      if(help?.text.startsWith('Enter '))prompt='<span>'+enter+'</span><i></i><span>'+prompt+'</span>';
+      else if(!help||near.story||step?.mode==='car')prompt=enter;
+    }
+    if(!help&&driving&&Math.abs(p.speed)<.6&&dist(p,site)<13)prompt=key('F','Leave vehicle');
     if(!g.indoor&&Math.min(p.x-limits.x1,limits.x2-p.x,p.z-limits.z1,limits.z2-p.z)<23)
       prompt='District boundary · turn back toward Gangnam';
     if(g.indoor&&help?.text==='Local services')prompt=key('B','Local services');
-    html('prompt',prompt);
-    const local=g.indoor||dist(p,site)<9;
-    html('quick',(local?key('B','Services'):p.car?key('F','Exit'):key('Shift','Sprint'))+key('M','Map')+key('P','Pause'));
-    $('reticle').hidden=!!p.car||g.indoor||!p.aim&&!life.triggered;
-    $('reticle').classList.toggle('hit',life.hitMarker>0);
+    html('prompt',boarding||p.aim?'':prompt);
+    const local=(g.indoor||dist(p,site)<9)&&!s.heat&&(!driving||Math.abs(p.speed)<2);
+    const action=local&&help?.text!=='Local services'?key('B','Services'):
+      driving?(Math.abs(p.speed)>.6?key('Space','Handbrake'):prompt?'':key('F','Exit')):
+      !g.indoor?key('Shift','Sprint'):'';
+    html('quick',boarding||p.aim?'':action+key('M','Map')+key('P','Pause'));
+    const sight=$('reticle');
+    sight.hidden=boarding||!!p.car||!!g.indoor||!p.aim&&!life.triggered;
+    sight.classList.toggle('hit',life.hitMarker>0);
+    sight.classList.toggle('moving',Math.abs(p.speed)>.3||p.y>.05);
     $('damage').style.opacity=Math.min(1,life.damageFlash*2.5);
     set('fps',g.ui.prefs.stats&&g.frameInfo?g.frameInfo.fps+' FPS · P95 '+g.frameInfo.p95+' ms · '+g.renderer.domElement.width+' × '+g.renderer.domElement.height:'');
     this.target=g.indoor?(step?.at===g.indoor&&step.inside&&!job?g.rooms.goal:g.rooms.door):g.target();
@@ -106,6 +137,7 @@ export class Hud{
   }
   project(){
     const g=this.g,p=g.life.p,t=this.target,way=$('way');
+    if(g.life.boarding){this.marker.visible=false;way.hidden=true;return;}
     this.marker.visible=!!t&&dist(p,t)<100&&dist(p,t)>(g.indoor?2.65:2.3);
     way.hidden=!t||dist(p,t)<(g.indoor?2.8:4.8);
     if(!t)return;
@@ -120,8 +152,11 @@ export class Hud{
     const behind=v.z>1||v.z< -1;
     const x=behind?(a>0?-1:1):v.x,y=behind?0:v.y;
     way.className=x<-.88?'left':x>.88?'right':'';
-    way.style.left=clamp((x*.5+.5)*100,7,93)+'%';
-    way.style.top=clamp((.5-y*.5)*100,29,67)+'%';
+    const edge=Math.max(6,4800/innerWidth);
+    const left=clamp((x*.5+.5)*100,edge,100-edge);
+    const outer=left<29||left>77;
+    way.style.left=left+'%';
+    way.style.top=clamp((.5-y*.5)*100,outer?42:29,outer?54:67)+'%';
     const metres=this.remaining||d;
     set('way',metres>999?(metres/1000).toFixed(1)+' km':Math.round(metres)+' m');
   }

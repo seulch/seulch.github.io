@@ -10,29 +10,39 @@
   <link rel="icon" href="./art/icon.svg">
   <link rel="preload" href="./art/cover.webp" as="image">
   <link rel="preload" href="./art/anton.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="./game.css">
+  <link rel="stylesheet" href="./game.css?v=4">
+  <link rel="stylesheet" href="./hud.css?v=4">
   <script type="importmap">
     {"imports":{
       "three":"./vendor/three.module.min.js",
       "three/addons/":"./vendor/addons/",
-      "./lens.js":"./lens.js?v=3",
-      "./roadside.js":"./roadside.js?v=3",
-      "./foliage.js":"./foliage.js?v=3",
-      "./surfaces.js":"./surfaces.js?v=3",
-      "./game.js":"./game.js?v=3",
-      "./city.js":"./city.js?v=3",
-      "./map.js":"./map.js?v=3",
-      "./session.js":"./session.js?v=3",
-      "./facades.js":"./facades.js?v=3",
-      "./streets.js":"./streets.js?v=3",
-      "./street-life.js":"./street-life.js?v=3",
-      "./actors.js":"./actors.js?v=3",
-      "./vehicles.js":"./vehicles.js?v=3",
-      "./interiors.js":"./interiors.js?v=3",
-      "./hud.js":"./hud.js?v=3"
+      "./lens.js":"./lens.js?v=4",
+      "./roadside.js":"./roadside.js?v=4",
+      "./foliage.js":"./foliage.js?v=4",
+      "./surfaces.js":"./surfaces.js?v=4",
+      "./game.js":"./game.js?v=4",
+      "./city.js":"./city.js?v=4",
+      "./map.js":"./map.js?v=4",
+      "./session.js":"./session.js?v=4",
+      "./facades.js":"./facades.js?v=4",
+      "./streets.js":"./streets.js?v=4",
+      "./street-life.js":"./street-life.js?v=4",
+      "./actors.js":"./actors.js?v=4",
+      "./vehicles.js":"./vehicles.js?v=4",
+      "./interiors.js":"./interiors.js?v=4",
+      "./actors/locomotion.js":"./actors/locomotion.js?v=4",
+      "./actors/contact.js":"./actors/contact.js?v=4",
+      "./actors/details.js":"./actors/details.js?v=4",
+      "./vehicles/cabin.js":"./vehicles/cabin.js?v=4",
+      "./vehicles/boarding.js":"./vehicles/boarding.js?v=4",
+      "./navigation.js":"./navigation.js?v=4",
+      "./follow.js":"./follow.js?v=4",
+      "./movement.js":"./movement.js?v=4",
+      "./transfer.js":"./transfer.js?v=4",
+      "./hud.js":"./hud.js?v=4"
     }}
   </script>
-  <script type="module" src="./main.js?v=3"></script>
+  <script type="module" src="./main.js?v=4"></script>
 </head>
 <body>
   <main id="stage">
@@ -40,10 +50,19 @@
     <div id="veil"></div>
     <div id="hud" hidden>
       <div id="damage"></div>
-      <section id="task"><div class="kicker" id="chapter"></div><strong id="objective"></strong><p id="detail"></p><div id="timer"></div></section>
+      <section id="task"><div class="task-line"><div class="kicker" id="chapter"></div><kbd>Tab</kbd></div><strong id="objective"></strong><p id="detail"></p><div id="timer"></div></section>
       <section id="status"><div id="cash"></div><div id="pursuit"></div><div id="loadout"></div></section>
       <div id="radar"><canvas id="minimap" width="440" height="326"></canvas><div class="location"><div><b id="where"></b><small lang="ko" id="street-name"></small></div><span id="clock"></span></div><div class="bar"><i id="hp"></i></div><div class="bar auto"><i id="carHP"></i></div></div>
-      <div id="speed"></div><div id="way" hidden></div><div id="reticle"></div>
+      <div id="speed" hidden>
+        <svg viewBox="0 0 160 146" aria-hidden="true">
+          <defs><path id="dial" pathLength="180" d="M 28.68,123.06 A 67,67 0 1 1 131.32,123.06"/></defs>
+          <use href="#dial" stroke="#c7deeb55" stroke-width="3"/>
+          <use href="#dial" stroke="#dae9f3aa" stroke-dasharray=".55 4.45" stroke-width="7"/>
+          <use href="#dial" stroke="#fff" stroke-dasharray=".85 29.15" stroke-width="11"/>
+          <use href="#dial" id="sweep" stroke="#ff873f" stroke-width="5" stroke-dasharray="180" stroke-dashoffset="180"/>
+        </svg>
+        <span id="gear"></span><b id="velocity"></b><span class="unit">KM/H</span><small id="vehicle"></small>
+      </div><div id="way" hidden></div><div id="reticle"></div>
       <div id="prompt"></div><div id="toast" role="status"></div><div id="quick"></div><div id="fps"></div>
     </div>
     <section id="title">

@@ -127,23 +127,55 @@ export function trimCabin(b,spec) {
     squab(b,x,front-.12,rise,false,van,sport);
     squab(b,x,rear-.145,rise,true,van,sport);
     const fence=W*.822;
-    b.box(s*fence,.575,(foot+deck)/2,.091,.564,foot-deck,leather);
-    for(const z of [front,rear]){
+    const door=spec.door;
+    const card=(a,c,h=.575)=>b.box(s*fence,h,(a+c)/2,.091,.564,c-a,leather);
+    const pull=z=>{
       b.box(s*(fence-.053),y-.116,z+.067,.054,.059,.474,charcoal);
       b.box(s*(fence-.056),y-.017,z+.076,.018,.023,.189,satin);
       b.line([[s*(fence-.057),y-.05,z-.219],[s*(fence-.061),y-.04,z+.267]],.004,tint);
+    };
+    card(deck,door.back??door.rear);
+    card(door.front,foot);
+    if(van){
+      // The high van seat needs a raised footwell and a ribbed entry step.
+      b.box(s*.454,.427,.859,.584,.218,1.25,charcoal);
+      b.box(s*.761,.396,.579,.036,.172,1.022,black);
+      b.box(s*.821,.338,.58,.195,.047,1.027,trim);
+      for(let i=0;i<5;i++)b.box(s*(.756+i*.033),.363,.579,.017,.011,.976,black);
     }
+    if(door.back===undefined)pull(rear);
+    else b.hinged(2*s,()=>{
+      card(door.back+.008,door.rear-.008);
+      pull(rear);
+      b.box(s*(fence-.049),.351,door.back+.122,.018,.026,.131,finish(0xff4721,.3,.14,9));
+    });
+    b.hinged(s,()=>{
+      card(door.rear+.008,door.front-.008,van?.64:.575);
+      const grip=van?.596:front+.078;
+      pull(grip);
+      b.box(s*(fence-.055),.412,grip+.094,.057,.081,.516,charcoal);
+      b.box(s*(fence-.076),.474,grip+.085,.024,.012,.497,trim);
+      b.box(s*(fence-.055),.345,door.rear+.116,.014,.029,.133,finish(0xff4721,.3,.14,9));
+      for(let i=0;i<4;i++)b.box(s*(fence-.074),y-.084,grip+.037*i,.022,.006,.027,trim);
+      // Padded grab rail and a small metal release inside the window sill.
+      b.line([[s*(fence-.049),y-.118,grip+.109],[s*(fence-.095),y-.08,grip+.152],
+        [s*(fence-.093),y-.04,grip+.194],[s*(fence-.046),y-.019,grip+.224]],.021,leather);
+      b.line([[s*(fence-.062),y-.014,grip+.06],[s*(fence-.076),y-.003,grip+.135]],.008,satin);
+      const frontEnd=door.front-.132;
+      ellipsoid(b,s*(fence-.046),.52,frontEnd,.011,.085,.085,trim);
+      ellipsoid(b,s*(fence-.053),.52,frontEnd,.011,.076,.076,charcoal);
+    });
     // A tensioned shoulder webbing strip runs from the pillar to its retractor.
     const shoulder=(rearSeat,mat)=>{
       const base=rearSeat?rear:front,dy=rise-(rearSeat?.069:s<0?.049:0);
-      const band=[[.318,1.023,rearSeat?-.259:(van?-.051:spec.type==='tuner'?-.568:-.174)-front],[.202,1.012,-.064],[.142,.981,.042],[.089,.906,.126],
+      const band=[[.318,1.023,rearSeat?-.259:door.rear-front],[.202,1.012,-.064],[.142,.981,.042],[.089,.906,.126],
         [0,.824,.129],[-.065,.756,.127],[-.192,.555,.113]];
       const rows=band.map(([w,h,d])=>[-1,1].map(i=>[x+s*(w+i*.014),dy+h-i*.012,base+d]));
       b.grid(rows,mat);b.grid(rows,mat,true);
     };
     shoulder(false,finish(0x171921,.74,.035,s>0?13:14));
     if(s>0)shoulder(true,finish(0x1e2026,.79,.035,15));
-    const anchor=van?-.051:spec.type==='tuner'?-.568:-.174;
+    const anchor=door.rear-.019;
     b.line([[s*(fence-.036),.49,anchor],[s*(fence-.095),1.041+rise,anchor]],.011,black);
     b.box(s*(fence-.088),1.03+rise,anchor,.032,.066,.068,trim);
     if(!van)b.box(x,.924,deck+.219,.22,.011,.123,black);
