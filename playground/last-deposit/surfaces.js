@@ -177,6 +177,28 @@ const blockFS=common+skylineGLSL+`
     vec3 V=cameraPosition-wp;
     float d=length(V);V/=d;
     vec3 N=normalize(cross(dFdx(wp),dFdy(wp)));
+    if(suiteSeed.r<-.5){
+      // The inset reflector and the rows of diodes resolve only near the
+      // stop line. Blend to their mean as the pitch drops below a pixel.
+      vec2 p=2.*coord-1.;
+      float radius=length(p),pixel=clamp(fwidth(radius),.008,.33);
+      float lens=1.-smoothstep(.736-pixel,.736+pixel,radius);
+      float rim=smoothstep(.735,.814,radius)*(1.-smoothstep(.817,.891,radius));
+      float focus=1.-smoothstep(.019,.083,pixel);
+      vec2 tile=p*9.;
+      tile.x+=.5*mod(floor(tile.y),2.);
+      float led=1.-smoothstep(.23,.48,length(fract(tile)-.5));
+      float flash=step(.6,max(tint.r,tint.g));
+      vec3 steel=vec3(.011,.017,.021)+rim*(.041+.037*p.y)*vec3(.83,.94,1.);
+      vec3 glass=tint*mix(.49,1.31,flash)*mix(1.,.36+1.62*led,focus);
+      glass*=1.22-.46*radius;
+      glass+=vec3(.056,.067,.079)*day*smoothstep(-.23,.66,p.y)*(.87+.13*led);
+      glass+=vec3(.042,.049,.055)*day*pow(abs(p.x),3.);
+      vec3 light=mix(steel*(.36+.77*day),glass,lens);
+      gl_FragColor=vec4(atmosphere(light,d),1.);
+      #include <colorspace_fragment>
+      return;
+    }
     if(coord.x>3.){
       vec3 light=citySign(coord,V,N);
       float fade=smoothstep(lodDistance-93.,lodDistance-10.,d);
@@ -332,6 +354,8 @@ const blockFS=common+skylineGLSL+`
       float rubbed=smoothstep(.025,.131,.57*chips+.43*track);
       c=base*(.17+.65*wear)*(.29+lighting*.72)*shadowing*(.52+.56*rubbed);
       c+=reflection(wp,n*vec2(.021,.052),.005)*wet*.24;
+    }else if(streetEdge&&px.x>3752.&&px.y>1792.){
+      c=base*(.39+.32*lighting+.37*day)*(.75+.25*shadowing);
     }else if(px.x>1024.&&px.y>1024.){
       if(px.x>1758.&&px.y>1792.){
         // Printed menus are lit by the ceiling. Street signs have backlights.

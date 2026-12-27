@@ -24,7 +24,7 @@ const theme = {
   vault:   ['tile',0x666c72,0x646b76,0x222d37,0xffbb7c,0x719bdd,'PRIVATE   /   04']
 };
 
-async function atlas() {
+async function atlas(fixtures) {
   const canvas=document.createElement('canvas');canvas.width=canvas.height=2048;
   const c=canvas.getContext('2d'), random=rng(911213), r={};
   const rect=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h)};
@@ -225,9 +225,7 @@ async function atlas() {
     rect(20,174,216,55,'#9c4132');text('취급주의',128,202,26,'white');
   });
   // Replace the low-resolution fallbacks with original high-detail surfaces.
-  const fixtures=new Image();
-  fixtures.src=new URL('./interiors/fixtures.webp',import.meta.url).href;
-  await fixtures.decode();
+  fixtures=await fixtures;
   function plate(name,u,v,x,y,w,h,sw=1){
     c.drawImage(fixtures,u*512+1,v*512+1,sw*512-2,510,x,y,w,h);
     r[name]=[x+2,y+2,w-4,h-4];
@@ -681,11 +679,18 @@ function buildRoom(id,resources){
         box(d*4.93,3.681,z,1.06,.087,.12,iron);
         box(d*5.32,3.715,z,.106,.93,.093,iron);
       }
-      for(let j=0;j<5;j++){
-        const x=d*(2.69+j*.42);
-        box(x,.18,-5.176,.37,.205,.441,0x42494a);
-        tube(x,.396,-5.175,.114,.409,j%2?0xa44924:0x295272);
-        tube(x,.805,-5.175,.078,.043,ink);
+      // The metal rack occupies the three central bays on the left.
+      // Keep the plinths, bins and matching floor contacts together.
+      for(const j of d<0?[0,4]:[0,1,2,3,4]){
+        const x=d*(2.69+j*.42),z=-5.176,w=.37,depth=.441;
+        block(x,z,w,depth,.848);
+        box(x,0,z,w-.028,.18,depth-.032,0x282e30);
+        box(x,.18,z,w,.205,depth,0x42494a);
+        box(x,.322,z+depth/2,.15,.027,.012,0x151b1b);
+        box(x,.385,z,w,.011,depth,0x656e71);
+        tube(x,.396,z,.114,.409,j%2?0xa44924:0x295272);
+        tube(x,.516,z,.116,.114,0xe3d8b7);
+        tube(x,.805,z,.078,.043,ink);
       }
     }
     for(let j=0;j<5;j++){
@@ -1122,14 +1127,14 @@ function buildRoom(id,resources){
   return {root,entrance,solids,W,D,H,batches,furnishings,guest:guest||[0,.006,-4.64]};
 }
 
-export async function createInteriors(scene,city) {
+export async function createInteriors(scene,city,[fixtures,finishes]) {
   const {dressRoom}=await import('./props.js');
   const loader=new T.TextureLoader();
   const bakes=new Map();
   const baked={value:0};
   function fetchBake(id){
     if(!bakes.has(id)){
-      const texture=loader.load(new URL('./interiors/'+id+'-light.webp?v=20',import.meta.url).href);
+      const texture=loader.load(new URL('./interiors/'+id+'-light.webp?v=21',import.meta.url).href);
       texture.flipY=false;
       texture.generateMipmaps=false;
       texture.minFilter=T.LinearFilter;
@@ -1139,8 +1144,9 @@ export async function createInteriors(scene,city) {
   }
   const exposure={value:fetchBake('garage')};
   fetchBake('home');
-  const finishes=loader.loadAsync(new URL('./interiors/materials.webp',import.meta.url).href);
-  const [{map,r},detail]=await Promise.all([atlas(),finishes]);
+  const [{map,r},image]=await Promise.all([atlas(fixtures),finishes]);
+  const detail=new T.Texture(image);
+  detail.needsUpdate=true;
   detail.anisotropy=4;
   const shared={map,vertexColors:true};
   const materials=[

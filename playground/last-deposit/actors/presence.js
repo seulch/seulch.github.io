@@ -84,6 +84,50 @@ export function relaxHands(r){
   }
 }
 
+// A forward run hinges from the hips while the eyes stay on the road.
+// Release that lean through a braking step, rather than flipping it in
+// one frame when a stick crosses the reverse threshold.
+export function runningForm(r,dt,jog,air){
+  if(!r.presence)return 0;
+  const p=r.presence;
+  const forward=r.reverse?0:ease(cos(r.heading),.14,.87);
+  p.drive=follow(p.drive,forward,15,dt);
+  const free=(1-r.aim)*(1-r.crouch)*(1-air);
+  const style=r.role==='mina'?.91:r.role==='tae'?1.045:1;
+  const effort=jog*p.drive*(.48+.52*r.sprint)*style;
+  // The final plant brakes the hips first. Carry the chest and arms
+  // through that step, even once the stride clock has stopped.
+  p.coast=follow(p.coast,effort,effort>p.coast?17:5.6,dt);
+  p.brake=free*max(0,p.coast-effort);
+  return free*effort;
+}
+
+// The elbow closes on the forward stroke and trails the shoulder coming
+// back. Varying the bend and pronation keeps the hands off the coat seam.
+export function driveTorso(r,phase,drive){
+  const brake=r.presence.brake;
+  if(!drive&&!brake)return;
+  const {Spine,Chest,Neck,Head}=r.bones;
+  const twist=.079*drive*sin(phase-.095);
+  Chest.rotation.y-=twist;
+  Neck.rotation.y+=.52*twist;
+  Head.rotation.y+=.36*twist;
+  Spine.rotation.x+=.204*brake;
+  Neck.rotation.x-=.139*brake;
+  const timing=r.role==='mina'?.19:r.role==='tae'?.31:.255;
+  const advance=sin(phase-timing),lag=cos(phase-timing);
+  for(const {arm,elbow,hand,sign:d} of r.sides){
+    const through=d*advance,returning=-d*lag;
+    arm.rotation.x-=drive*(.391+.081*through)+.105*brake;
+    arm.rotation.y+=drive*d*(.067-.041*through);
+    arm.rotation.z+=d*(drive*(.067+.067*returning-.049*through)+.321*brake);
+    elbow.rotation.x-=drive*(.166+.093*through+.105*returning)+.702*brake;
+    hand.rotation.x+=drive*(-.124+.073*returning);
+    hand.rotation.y+=drive*d*(.092+.125*through);
+    hand.rotation.z-=d*(drive*(.11+.074*returning)+.18*brake);
+  }
+}
+
 // The sample points are in the sole's yaw frame. Measure across the full
 // shoe to fit an edge, then constrain the arch so a narrow cap cannot cut
 // through between the heel and toe. The parent still owns root elevation.

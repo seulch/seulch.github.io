@@ -4,7 +4,7 @@ import * as T from 'three';
 import {carBox,diskHit,dimensions,markImpact,overlaps} from './collision.js';
 import {fits,settle,travel,walk,footHit,resetDynamics,tickDebris,advanceProp,advanceStrike} from './street-physics.js';
 import {places,limits,rng,snapRoad,offset,road,heading,dist,clamp,route,delta,inside,clear,blend} from './map.js';
-import {approach,advance,passengerRoute,crossesVehicle,walkAround,crewDetour} from './transfer.js';
+import {trafficDoor,crossingTraffic,advance,passengerRoute,crossesVehicle,walkAround,crewDetour} from './transfer.js';
 import {footHeight,tireSurface} from './vehicles/ground.js';
 import {recordDamage} from './vehicles/damage.js';
 import {makeSteam} from './vehicles/steam.js';
@@ -168,16 +168,6 @@ function walkToward(w,to,pace,dt,life){
   const hit=stride(w,heading(w,gap<.04?to:next),pace,dt,gap,life);
   if(hit&&w.speed<.15)w.detour=null;
 }
-// Test before walking resolves the contact. A passing door at arm's length
-// is clear, but the front or rear bumper may reach someone first.
-function struck(w,p,speed,life){
-  const impact=bodyImpact(w,p.car,speed,life);
-  if(!impact)return false;
-  beginFall(w,impact);
-  w.hp=0;
-  return true;
-}
-
 // Once the driver stops, let the crew settle into a loose conversation.
 // Mina returns her gaze to Joon more often. Tae also watches the street.
 function lookAround(w,i,p,friend,dt){
@@ -390,6 +380,7 @@ export class StreetLife{
       .sort((a,b)=>Number(!!b.story)-Number(!!a.story)||dist(this.p,a)-dist(this.p,b))[0];
   }
   startTransfer(t,blocked){
+    t.priorRide=this.ride;t.priorTask=t.car.task;
     this.boarding=t;
     this.followYaw=null;
     for(const w of this.crew){
@@ -405,6 +396,12 @@ export class StreetLife{
         for(const a of t.passengers)if(a)a.walk+=extra;
       }
     }
+    // A crew member on the traffic side can wait and regroup, just as
+    // when a wall blocks the passenger door.
+    for(let i=0;i<t.passengers.length;i++){
+      const a=t.passengers[i];
+      if(a&&crossingTraffic(a,this.cars))t.passengers[i]=null;
+    }
   }
   finishTransfer(){
     const t=this.boarding;
@@ -413,12 +410,43 @@ export class StreetLife{
     if(!t.entering)setCarOccupants(t.car.model,null,this.s.coat,false,false);
     this.boarding=null;
   }
+  interruptTransfer(t){
+    const p=this.p,c=t.car,inside=t.entering?t.progress>=.49:t.progress<.51;
+    const exposed=t.elapsed<t.walk?t.actor:t.foot;
+    // finishBoarding uses the destination state to release the doors,
+    // restore rider scales and put the single visible driver in that state.
+    t.next=null;
+    if(!inside)t.scene=null;
+    if(inside){
+      p.car=c;p.x=c.x;p.z=c.z;p.yaw=c.yaw;p.speed=roadSpeed(c);c.task='driver';
+    }else{
+      if(t.entering){this.ride=t.priorRide;c.task=t.priorTask;}
+      Object.assign(p,{car:null,x:exposed.x,z:exposed.z,yaw:exposed.yaw,speed:0,y:0,vy:0});
+      walk(p,0,0,.32,this.cars,this.props);
+      for(const [i,w] of this.crew.entries()){
+        if(!this.s.crew.includes(w.role))continue;
+        const a=t.passengers[i],q=a?(a.elapsed<a.walk?a.actor:a.foot):this.followSpot(p,i);
+        Object.assign(w,{x:q.x,z:q.z,yaw:p.yaw,speed:0,active:true});
+        walk(w,0,0,.32,this.cars,this.props);
+      }
+    }
+    t.entering=inside;
+    this.finishTransfer();
+    this.onTransferInterrupted?.();
+  }
   transferStep(dt,quick){
     const t=this.boarding;
     if(!t)return false;
     // Explicit state changes (recovery, mission handoff) supersede a visual blend.
-    if(t.entering!==(this.p.car===t.car)||dist(t.car,t.origin)>1.5){
+    if(t.entering!==(this.p.car===t.car)){
       this.finishTransfer();return false;
+    }
+    // Recheck just ahead of the actual stride. Cars can turn, accelerate
+    // or be knocked off course after F. Release control before contact so
+    // the ordinary swept pedestrian solver handles any resulting strike.
+    if(dist(t.car,t.origin)>.28||abs(delta(t.car.yaw,t.origin.yaw))>.095||
+       crossingTraffic(t,this.cars,.115,quick)){
+      this.interruptTransfer(t);return true;
     }
     const was=t.progress,elapsed=t.elapsed;
     advance(t,dt,quick);
@@ -444,7 +472,8 @@ export class StreetLife{
       }
       if(!q){this.say('Move the car away from the wall');return;}
       q.yaw=nearby?heading(q,stop):c.yaw;
-      const exit=approach(c,q,false,blocked);
+      const exit=trafficDoor(c,q,false,blocked,this.cars);
+      if(exit===false){this.say('Wait for traffic to clear');return;}
       // If both doors are pinned, retain the existing safe escape via the end of the car.
       if(exit){this.startTransfer(exit,blocked);q=exit.foot;}
       p.x=q.x;p.z=q.z;p.yaw=q.yaw;p.car=null;p.speed=0;c.speed=0;resetDynamics(c);c.task='parked';c.roll=0;c.brake=false;updateCar(c.model,0,0,c.steer,false);
@@ -456,7 +485,8 @@ export class StreetLife{
     }
     const car=this.nearestCar();
     if(!car){this.say('Stand beside a stopped car, then press F');return;}
-    const entry=approach(car,p,true,blocked);
+    const entry=trafficDoor(car,p,true,blocked,this.cars);
+    if(entry===false){this.say('Wait for traffic to clear');return;}
     if(!entry){this.say('Move closer to an open side of the car');return;}
     this.startTransfer(entry,blocked);
     if(car.task==='traffic'&&!car.story)this.raise(1);
@@ -497,7 +527,7 @@ export class StreetLife{
     const before=c.folded||0;
     if(c!==this.p.car&&(c.recover||c.disabled||c.stranded||c.spin||c.slip||c.task==='parked'))c.roadWet=wetness(this.s);
     const person=!this.p.car&&!this.boarding?this.p:null,prior=person?.struck;
-    const result=travel(c,dt,rate,this.cars,this.props,this.onProp,this.onCrash,person,c===this.p.car?null:this);
+    const result=travel(c,dt,rate,this.cars,this.props,this.onProp,this.onCrash,person,this);
     if(person?.struck&&person.struck!==prior){
       const hit=person.struck;
       if(hit.injury>0)this.hurt(hit.injury);
@@ -506,12 +536,27 @@ export class StreetLife{
     if(c===this.p.car&&c.folded!==undefined&&before!==c.folded)this.audio.fx('crash',.16,'metal',abs(c.speed));
     return result;
   }
+  hitWalker(w,c,contact){
+    // Only one reaction per person, even if the swept bumper reaches the
+    // same body on several successive slices or reverses back over it.
+    if(w.hp<=0)return false;
+    const civilian=Number.isInteger(w.slot),officer=w.role==='police';
+    const impact=bodyImpact(w,c,civilian?7.5:officer?6:4,this,contact);
+    if(!impact)return false;
+    beginFall(w,impact);w.hp=0;
+    if(civilian){
+      this.raise(2);c.speed*=.75;c.slip=(c.slip||0)*.75;
+    }else if(officer)this.raise(min(5,this.s.heat+1));
+    if(!officer)this.audio.fx('punch');
+    return true;
+  }
   crash(c,event){
     const player=this.p.car,{other}=event;
     const involved=c===player||other&&other===player;
     if(!involved&&dist(c,this.p)>70)return;
     if(event.material==='rail')this.ground?.rails?.hit(event);
     if(event.material==='streetlamp'||event.material==='utility pole')this.ground?.hitLamp?.(event);
+    if(event.material==='signal')this.ground?.hitSignal?.(event);
     if(!other&&event.approach>5&&this.ground?.hitGlass?.(event))this.audio.fx('glass');
     if(involved&&event.approach>2.4&&(c===player?other:c)?.task==='patrol')this.raise(max(2,this.s.heat));
     // Respond to each contact at its actual point in the sweep. A rear-end
@@ -614,10 +659,6 @@ export class StreetLife{
     this.walkerPool.update(this,dt);
     for(const w of this.walkers){
       if(w.hp<=0)continue;
-      const d=dist(w,p);
-      if(d<3.1&&struck(w,p,7.5,this)){
-        this.raise(2);this.audio.fx('punch');p.car.speed*=.75;continue;
-      }
       const pace=sidewalkIntent(w,this,dt,wet);
       if(w.turnAway){setLane(w,w.edge,-w.dir,true);w.turnAway=false;}
       if(w.dodge!==null)stride(w,w.dodge,4.65,dt,Infinity,this);
@@ -734,7 +775,6 @@ export class StreetLife{
             !footHit(w.x,w.z,.318,this.cars,this.props))continue;
           finishExit(c);
         }
-        if(d<3.1&&struck(w,p,6,this)){this.raise(min(5,s.heat+1));continue;}
         if(v>1.36)walkToward(w,t,3.25+s.heat*.22,dt,this);
         else {w.speed=0;w.detour=null;walk(w,0,0,.318,this.cars,this.props);}
         // Low-heat officers run to apprehend. A drawn sidearm only makes
@@ -759,7 +799,6 @@ export class StreetLife{
     const p=this.p;
     for(const w of this.guards)if(w.active&&w.hp>0){
       const d=dist(w,p);
-      if(d<3.1&&struck(w,p,4,this)){this.audio.fx('punch');continue;}
       if(d<24&&clear(w,p))this.triggered=true;
       if(!this.triggered)continue;
       w.cool-=dt;

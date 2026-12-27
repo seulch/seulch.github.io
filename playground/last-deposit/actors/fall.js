@@ -7,20 +7,37 @@ import {footHit,walk} from '../street-physics.js';
 const {sin,cos,abs,exp,min,max,hypot,PI}=Math;
 const ease=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
 
-export function bodyImpact(w,car,limit=0,life){
-  if(!car||hypot(car.speed,car.slip||0)<=limit)return;
+export function bodyImpact(w,car,limit=0,life,contact){
+  if(!car||(contact?contact.closing:hypot(car.speed,car.slip||0))<=limit)return;
   const box=carBox(car);
-  if(!diskHit(w.x,w.z,.25,box))return;
+  if(!contact&&!diskHit(w.x,w.z,.25,box))return;
   const dx=w.x-box.x,dz=w.z-box.z;
   const x=dx*box.c-dz*box.s,z=dx*box.s+dz*box.c;
   const slip=car.slip||0,speed=car.speed;
   const dir=speed<0?-1:1;
   const side=Math.sign(x)||Math.sign(cos(w.yaw-car.yaw))||1;
-  const lateral=abs(slip)>abs(speed)||dir*z<box.L-1.25;
+  const lateral=contact?abs(contact.nx*box.s+contact.nz*box.c)<.5:abs(slip)>abs(speed)||dir*z<box.L-1.25;
   const glancing=clamp((abs(x)-box.W*.45)/(.64*box.W),0,1);
-  const approach=lateral?max(.18*abs(speed),slip*side):abs(speed);
-  const yaw=car.yaw+(lateral?side*PI/2:dir<0?PI:0);
+  const approach=contact?contact.closing:lateral?max(.18*abs(speed),slip*side):abs(speed);
+  const yaw=contact?Math.atan2(contact.nx,contact.nz):car.yaw+(lateral?side*PI/2:dir<0?PI:0);
   let out=lateral?-side*dir:side*dir;
+  // Look one shoulder ahead as well. The very first slice can be just
+  // millimetres deep even when the next one will close the entire pocket.
+  const wall=life&&contact&&footHit(w.x+contact.nx*.38,w.z+contact.nz*.38,.3,life.cars,life.props,car);
+  if(life&&(contact?.pinned||wall)){
+    // There is no room for a forward fall. Turn along the less obstructed
+    // side of the wall rather than launching the torso into the glass.
+    const axis=wall?Math.atan2(-wall.nx,-wall.nz):yaw;
+    const room=s=>{
+      for(let i=1;i<=6;i++){
+        const q=offset(w,axis,0,s*i*.32);
+        if(footHit(q.x,q.z,.29,life.cars,life.props,car))return i;
+      }
+      return 7;
+    };
+    if(room(-out)>room(out))out=-out;
+    return {yaw:axis+out*PI/2,side:out,speed:min(6,approach*.32),edge:1,pinned:true};
+  }
   if(life&&!lateral){
     // At a narrow parking gap the free side of the bumper matters more
     // than a few centimetres of initial lateral offset.
@@ -38,20 +55,20 @@ export function bodyImpact(w,car,limit=0,life){
 }
 
 export function beginFall(w,hit){
-  const {yaw=w.yaw+PI,side=sin(w.x*33+w.z)<0?-1:1,speed=0,edge=0}=hit||{};
-  const energy=clamp(speed/17,0,1),angle=yaw+side*(.145+.36*edge);
+  const {yaw=w.yaw+PI,side=sin(w.x*33+w.z)<0?-1:1,speed=0,edge=0,pinned=false}=hit||{};
+  const energy=clamp(speed/17,0,1),angle=pinned?yaw:yaw+side*(.145+.36*edge);
   const style=.5+.5*sin(w.x*4.17+w.z*7.34+w.yaw);
   const forward=cos(w.yaw-angle)>.065?1:-1;
   const turn=delta(w.yaw,angle+(forward<0?PI:0));
   const push=speed?min(17,speed*(.7-.2*edge)):.79;
   // A glancing strike gives more lateral spin and less lift than a direct hit.
-  const sweep=speed?side*(1.67+1.23*energy+.84*edge):0;
+  const sweep=speed&&!pinned?side*(1.67+1.23*energy+.84*edge):0;
   const lift=min(2.8,speed*.139)*(1-.46*edge);
   const air=(lift+Math.sqrt(lift*lift+2*9.81*.725))/9.81;
   const stride=(w.speed||0)*.25;
   const f=w.fall={
     time:0,origin:w.yaw,forward,side,energy,style,lift,
-    turn:turn*.71+side*(.13+.27*style+energy*(.35+edge*.39)),
+    pinned,turn:pinned?turn:turn*.71+side*(.13+.27*style+energy*(.35+edge*.39)),
     duration:air+(speed?0:.155),spread:0,
     vx:sin(angle)*push+cos(angle)*sweep+stride*sin(w.yaw),
     vz:cos(angle)*push-sin(angle)*sweep+stride*cos(w.yaw)
@@ -115,15 +132,17 @@ function deflect(p,f,cars,props){
 }
 function move(w,f,dt,cars,props){
   const t=f.time+=dt,k=clamp(t/f.duration,0,1),ground=t>=f.duration;
-  w.yaw=f.origin+f.turn*(ease(k)*.84+.16*(1-exp(-3.6*t)));
+  // Turn the shoulders along the wall before the legs extend. Applying
+  // open-road tumbling here could push both ends through the same pane.
+  w.yaw=f.origin+f.turn*(f.pinned?ease(k*2.6):ease(k)*.84+.16*(1-exp(-3.6*t)));
   const s=sin(w.yaw),c=cos(w.yaw);
-  const u=f.spread=ease((k-.085)/.87);
+  const u=f.spread=f.pinned?ease((k-.24)/.71):ease((k-.085)/.87);
   const x=w.x,z=w.z;
   if(t>.22)deflect(w,f,cars,props);
   slide(w,f,dt,ground?2.53:.79,ground?5.4:0);
   // Include the shoulder and toe sweep while the torso goes horizontal.
   for(let i=0;i<4;i++){
-    let hit=constrain(w,f,0,0,.33,cars,props);
+    let hit=constrain(w,f,0,0,f.pinned?.3:.33,cars,props);
     const end=f.forward*u;
     for(const d of [.63*end,-.745*end]){
       if(abs(d)<.1)continue;

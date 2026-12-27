@@ -5,7 +5,6 @@ import {skyState,cloudWind,skyAtlas,rainSkyGLSL} from './sky-state.js';
 import {renderRearView} from './vehicles/cockpit.js';
 import {makeFootfall} from './actors/footfall.js';
 import {wheelGround} from './vehicles/ground.js';
-import {districtMaps} from './platform.js';
 import {garden,hotelExterior} from './concourse.js';
 import {exteriorShadows} from './street-shadows.js';
 import {makeEdgeAtlas} from './street-edges.js';
@@ -36,26 +35,6 @@ import {streetPlan,streetSectorSize} from './street-obstacles.js';
 import {drawForecourt} from './forecourts.js';
 import { makeAtlas,facade,makeShopGlass } from './facades.js';
 const white=[3,1028,5,5];
-const load=async name=>{
-  const version=/^(?:irradiance|verges)(?:-mobile)?$/.test(name)?'?v=14':'';
-  const url='./art/'+name+'.webp'+version;
-  // A burst of requests can lose one connection. Retry the affected image,
-  // leaving the other decoded textures, meshes and checkpoint alone.
-  for(let attempt=0;attempt<2;attempt++){
-    const img=new Image();
-    img.src=attempt?url+(version?'&':'?')+'retry=1':url;
-    try{
-      await img.decode();
-      return img;
-    }catch(error){
-      if(attempt){
-        if(name==='sky-rain')return null;
-        throw error;
-      }
-      await new Promise(resolve=>setTimeout(resolve,240));
-    }
-  }
-};
 // Surfaces in a block share a single draw. Texture coordinates use design pixels.
 class Batch {
   constructor(){this.v=[];this.uv=[];this.colors=[];this.idx=[];}
@@ -104,6 +83,7 @@ function makeSector(q,mat,leaves,glassMat,ground,lamps){
   trees.plants=q.plants=[];
   batch.emitters=[];batch.assign=ground.media.assign;
   if(!q.profiled)batch.curb=ground.curb;
+  batch.signals=[];
   for(const r of q.roads)roadPaint(batch,r);
   const frames=[];
   if(q.rails)for(const rail of q.rails){
@@ -143,6 +123,7 @@ function makeSector(q,mat,leaves,glassMat,ground,lamps){
   if(batch.emitters.length)ground.media.pool.set(q,batch.emitters);
   if(batch.idx.length){
     const block=batch.mesh(mat);
+    for(const range of batch.signals)lamps.bind(range.foot,block.geometry.attributes,range);
     for(const frame of frames)ground.rails.bind(frame,block.geometry.attributes);
     for(let i=0;i<q.lights.length;i++)lamps.bind(q.lights[i],block.geometry.attributes,spans[i]);
     // One packed orientation per vertex keeps distant rooms pinned to the
@@ -235,10 +216,8 @@ function land(world,surfaces,deck){
     world.add(new T.Mesh(g,mat));
   }
 }
-export async function createCity(renderer,scene){
-  const [walls,shops,paving,asphalt,normal,asphaltARD,paverNormal,tree,skyline,sunrise,noon,rainSky,field,verges,parkMask,turf,trail,turfNormal,hotel,electronic,surfaces,ridges,distantLots]=await Promise.all([
-    ...['windows','shops','concrete_pavement_diff','asphalt_02_diff','asphalt_02_nor_gl','asphalt_02_ard','paver-normal','trees','sky','sky-dawn','sky-day','sky-rain',...districtMaps(renderer.capabilities.maxTextureSize),'parkland','leafy_grass','grass_path_2','leaf-normal','coex-hotel','electronic'].map(load),
-    ...['terrain','ridges','skyline'].map(name=>fetch(new URL('./'+name+'.json',import.meta.url)).then(r=>r.json()))]);
+export async function createCity(renderer,scene,assets){
+  const [walls,shops,paving,asphalt,normal,asphaltARD,paverNormal,tree,skyline,sunrise,noon,rainSky,field,verges,parkMask,turf,trail,turfNormal,hotel,electronic,surfaces,ridges,distantLots]=await assets.city(renderer.capabilities.maxTextureSize);
   const atlas=makeAtlas(walls,shops,paving);
   const pmrem=new T.PMREMGenerator(renderer),studio=new RoomEnvironment();
   scene.environment=pmrem.fromScene(studio,.035).texture;studio.dispose();pmrem.dispose();scene.environmentIntensity=.72;
@@ -286,7 +265,7 @@ export async function createCity(renderer,scene){
   const leaves=makeFoliage(toTex(tree,true),u);
   const ground=wheelGround(surfaces);
   const lamps=world.userData.lamps=lampDamage(streetPlan(streetMap),streetMap.inside);
-  ground.hitLamp=lamps.hit;
+  ground.hitLamp=ground.hitSignal=lamps.hit;
   ground.rails=railDamage();ground.media=media;
   ground.windows=safetyGlass(T);ground.hitGlass=ground.windows.hit;
   const shopView=shopMirror(T,u,ground.windows,type),glassMat=makeShopGlass(u);
@@ -477,7 +456,7 @@ export async function createCity(renderer,scene){
       for(const o of hide)o.visible=true;
       sky.position.copy(camera.position);street.visible=true;landGroup.visible=true;rain.visible=wet>.45;
     }
-    setVehicleEnvironment(environment.texture,wet);setActorEnvironment(environment.texture,wet);
+    setVehicleEnvironment(environment.texture,wet,daylight);setActorEnvironment(environment.texture,wet);
     if(ticks===1||time===0||ticks%[3,2,1,1][quality]===0||far>49){
       refCam.copy(camera);refCam.position.y*=-1;refCam.rotation.x*=-1;refCam.rotation.z*=-1;
       // Give waves real sky and buildings beyond all four screen edges.

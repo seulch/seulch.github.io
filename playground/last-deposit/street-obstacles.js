@@ -91,7 +91,7 @@ function sectors({roads,streetSamples,solids,places,parks,offset,rng,inside,road
           const q=offset(a,piece.yaw,along,side*(piece.width*.5+.54));
           if(inside(q.x,q.z,.205)||!pavement(q,.24,road))continue;
           layout[side>0?'startSignal':'endSignal']=along;
-          post(q,.168,6.19,'signal');
+          layout[side>0?'startFoot':'endFoot']=post(q,.168,6.19,'signal');
           break;
         }
       }

@@ -1,6 +1,7 @@
 // Build an approach in the car's own frame so the short path around its
 // nose or boot stays clear of the bodywork. All distances are in metres.
 import {delta,dist,offset,heading,road,inside,limits,clamp,mix} from './map.js';
+import {carBox,diskHit} from './collision.js';
 
 export const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
 export function approach(car,start,entering,occupied=()=>false,passenger=null){
@@ -53,7 +54,7 @@ export function approach(car,start,entering,occupied=()=>false,passenger=null){
     if(!valid)continue;
     const walk=length<.11?0:Math.min(1.52,.09+length/4.14);
     return {car,entering,foot,side,start:{...nodes[0],yaw:start.yaw},nodes,length,walk,
-      duration:entering?.91:.81,elapsed:0,progress:0,pace:0,actor:{...nodes[0]},origin:{x:car.x,z:car.z}};
+      duration:entering?.91:.81,elapsed:0,progress:0,pace:0,actor:{...nodes[0]},origin:{x:car.x,z:car.z,yaw:car.yaw}};
   }
   return null;
 }
@@ -73,11 +74,57 @@ export function advance(transfer,dt,quick=false){
   const u=(distance-from.distance)/Math.max(.0001,to.distance-from.distance);
   const p=t.actor,last=p.yaw;
   const x=mix(from.x,to.x,u),z=mix(from.z,to.z,u);
+  // A clearance forecast only needs the 2D position. Skip road queries,
+  // heading and pose interpolation for each previewed sample.
+  if(t.predict){p.x=x;p.z=z;return;}
   t.pace=Math.hypot(x-p.x,z-p.z)/Math.max(.001,dt);
   p.x=x;p.z=z;p.y=road(p)?.01:.067;
   const angle=heading(from,to);
   const facing=angle+delta(angle,t.foot.yaw)*smooth((a-.73)/.27);
   p.yaw=last+delta(last,facing)*(1-Math.exp(-dt*21));
+}
+
+// Look ahead along the *timed* foot path, rather than treating every car
+// in the next lane as an obstruction. The latch and open door also need
+// clearance for the part of the turn when a rider is still outside.
+export function crossingTraffic(t,cars,horizon=Infinity,quick=false){
+  const end=t.walk+t.duration*(t.entering?.63:1)+(!t.entering?.13:0);
+  const seconds=Math.min(horizon,end-t.elapsed);
+  if(seconds<=0)return false;
+  const origin=t.elapsed<t.walk?t.actor:t.foot;
+  for(const c of cars){
+    if(!c.active||c===t.car)continue;
+    const speed=Math.hypot(c.speed||0,c.slip||0),spin=c.spin||0;
+    if(!speed&&!spin&&t.elapsed===0&&horizon===Infinity)continue;
+    const reach=3.35+seconds*speed+Math.min(t.length,seconds*8);
+    if(Math.abs(c.x-origin.x)>reach||Math.abs(c.z-origin.z)>reach)continue;
+    const cs=Math.cos(c.yaw),sn=Math.sin(c.yaw);
+    const dx=sn*(c.speed||0)+cs*(c.slip||0),dz=cs*(c.speed||0)-sn*(c.slip||0);
+    const count=Math.max(1,Math.ceil(seconds*(speed+Math.abs(spin)*2.8+8)/.29));
+    const step=seconds/count,q={...t,actor:{...t.actor},predict:true},box={};
+    const probe={type:c.type,model:c.model};
+    for(let i=0;i<=count;i++){
+      if(i)advance(q,step,quick);
+      const seated=q.entering?q.progress:1-q.progress;
+      if(seated>.63)continue;
+      const a=q.elapsed<q.walk?q.actor:q.foot;
+      const time=i*step;
+      probe.x=c.x+dx*time;probe.z=c.z+dz*time;probe.yaw=c.yaw+spin*time;
+      if(diskHit(a.x,a.z,(speed||spin) ? .39 : .27,carBox(probe,box)))return true;
+    }
+  }
+  return false;
+}
+
+// A pass on the far side of a moving car must never be mistaken for the
+// existing emergency exit used when a parked car is boxed in on both sides.
+export function trafficDoor(car,start,entering,blocked,cars){
+  const first=approach(car,start,entering,blocked);
+  if(!first||!crossingTraffic(first,cars))return first;
+  const avoid=(p,c)=>dist(p,first.foot)<.01||blocked(p,c);
+  const other=approach(car,start,entering,avoid);
+  if(other&&!crossingTraffic(other,cars))return other;
+  return false;
 }
 
 // A crew member uses the opposite door and finishes with the driver. If a

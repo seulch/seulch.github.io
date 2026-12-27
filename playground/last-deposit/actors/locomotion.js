@@ -4,7 +4,7 @@
 // of the stride (heel strike, full support and toe-off).
 import { Vector3, Quaternion, Euler, MathUtils } from 'three';
 import {braceBody} from './impact-pose.js';
-import {supportShoe,settleTorso,relaxHands} from './presence.js';
+import {supportShoe,settleTorso,relaxHands,runningForm,driveTorso} from './presence.js';
 import {streetPosture} from './pedestrians.js';
 
 const {max,min,sin,cos,abs,exp,hypot,sqrt,atan2,PI}=Math;
@@ -138,14 +138,17 @@ function placeFoot(leg,phase,r,weight,jog,stance,reach,crouch,air,landing) {
   const release=(.44+.30*jog)*stride;
   const angle=support?release*smoothstep(t,.66,1)-heelAngle*(1-smoothstep(t,0,.20)):
     release*(1-smoothstep(t,.12,.84))-heelAngle*smoothstep(t,.72,.98)+.45*arc*jog*(1-t);
+  // Fold the shin back as the foot leaves the ground. Taper to zero
+  // at both contacts so the recovery never moves a planted shoe.
+  const fold=r.drive*arc*(1-t);
   const along=reach*(support?1-2*t:-cos(PI*t)-(1-stance)/(PI*stance)*sin(TAU*t)*exp(-4*arc))
-    -(.041+.123*jog)*stride*arc*(1.3-t);
+    -(.041+.123*jog)*stride*arc*(1.3-t)-.154*fold;
   const lead=sign===r.jumpLead;
   const pitch=angle*(1-air)+air*(lead?.095:.59);
   const pivot=pitch>0?toeLength:-heel;
   const height=ankle.y*cos(pitch)+pivot*sin(pitch);
   const roll=pivot*(1-cos(pitch))+ankle.y*sin(pitch);
-  const raise=arc*weight*(.068+jog*.164+r.sprint*.068-.006*crouch)*(1.30-.76*t);
+  const raise=arc*weight*(.068+jog*.164+r.sprint*.068-.006*crouch)*(1.30-.76*t)+.196*fold;
   const width=lerp(abs(ankle.x),.077-.033*jog,weight)+.034*crouch;
   const lateral=sign*(width-.009*arc*weight);
   const forward=ankle.z+lerp(along,lead?.217:-.252,air)+landing*(lead?.017:-.024);
@@ -287,6 +290,7 @@ export function moveBody(group,r,step,target,pose,impact) {
   const landing=r.landed<.31?sin(PI*r.landed/.31)*(1-r.landed/.39):0;
   const crouch=r.crouch,k=r.aim;
   facing(group,r,step,target,amount);
+  const drive=r.drive=runningForm(r,step,jog,air);
   if(r.resetFeet)r.pivot=null;
   const previousDeck=r.deck;
   r.deck=r.surface&&!airborne&&!impact&&!seated?group.position.y:null;
@@ -333,7 +337,7 @@ export function moveBody(group,r,step,target,pose,impact) {
   const hipYaw=-(.111+.048*jog)*lead;
   const easeWeight=r.presence?.weight||0;
   hips.position.set(sway*cy+.048*easeWeight,r.y,r.z-sway*sy-.091*crouch-.012*abs(easeWeight));
-  hips.rotation.set(.029*jog,r.heading+hipYaw+twist*.74,-.052*weightShift-lean-.023*r.transfer,'YXZ');
+  hips.rotation.set(.029*jog+.096*drive,r.heading+hipYaw+twist*.74,-.052*weightShift-lean-.023*r.transfer,'YXZ');
   const h1=placeFoot(r.sides[0],r.cycle,r,amount,jog,stance,reach,crouch,air,landing);
   const h2=placeFoot(r.sides[1],(r.cycle+.5)%1,r,amount,jog,stance,reach,crouch,air,landing);
   if(r.strike&&!seated) {
@@ -353,7 +357,7 @@ export function moveBody(group,r,step,target,pose,impact) {
   hips.position.y=r.hipY;
   r.resetFeet=seated;
   const bow=.044+.13*jog+.05*sprint+.009*breath+.29*crouch+.107*landing
-    +.075*age+.074*airborneSpeed+.117*r.accel;
+    +.075*age+.074*airborneSpeed+.117*r.accel+.044*drive;
   const armWave=lead*(1-k*.9);
   const windup=hipYaw*(1-k);
   const counter=(.42+.56*k)*r.heading;
@@ -363,7 +367,7 @@ export function moveBody(group,r,step,target,pose,impact) {
     -.023*weightShift,'YXZ');
   const glance=smoothstep(sin(.74*time+.38*sin(1.52*time)),.33,.93);
   const glanceYaw=(1-k)*((r.presence?.24:1)*still*(.045*sin(time*.75)+.22*glance*cos(time*.37))+.088*r.turn)-.10*twist;
-  neck.rotation.set(-.62*bow+.007*breath,-.069*armWave+glanceYaw*.31-.21*(r.heading-counter),lean*.52);
+  neck.rotation.set(-.62*bow+.007*breath-.096*drive,-.069*armWave+glanceYaw*.31-.21*(r.heading-counter),lean*.52);
   head.rotation.set(.016+.013*sin(time*1.56)-.29*bow,-.036*armWave+glanceYaw*.69-.20*(r.heading-counter),
     .013*sin(time*1.33)+.02*weightShift+lean*.4);
   if((r.role==='mina'||r.role==='tae')&&!seated&&!r.presence){
@@ -417,7 +421,7 @@ export function moveBody(group,r,step,target,pose,impact) {
       bendKnee(leg,hips);
     }
   }
-  if(r.presence){settleTorso(r,step);relaxHands(r);}
+  if(r.presence){settleTorso(r,step);relaxHands(r);driveTorso(r,phase,drive);}
   if(look&&!seated&&!impact)streetPosture(r,look,controls);
   if(impact){
     braceBody(r,impact);

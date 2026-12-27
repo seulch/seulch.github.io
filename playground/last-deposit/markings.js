@@ -17,6 +17,7 @@ export function paintStencils(c){
     c.restore();
   }
   c.restore();
+  paintPlates(c);
 }
 const cell=id=>[3072+340*(id%3)+4,1536+Math.floor(id/3)*256+4,332,248];
 const chalk='#a9b3b3';
@@ -70,4 +71,42 @@ export function approachMarks(b,layout,plan,dir,lo,hi,phase,sourceLength){
     if(id<0)diamond(b,x,z,width*.86);
     else roadWord(b,id,x,z,width,id===2?4.86:4.27,dir);
   }
+}
+
+// The last stencil cell holds twelve street identifiers. They label the
+// actual carriageway beneath the arm. No association with a destination
+// or a turn is inferred from the street name.
+const names=[
+  ['테헤란로','Teheran-ro'],['강남대로','Gangnam-daero'],['봉은사로','Bongeunsa-ro'],
+  ['삼성로','Samseong-ro'],['영동대로','Yeongdong-daero'],['선릉로','Seolleung-ro'],
+  ['논현로','Nonhyeon-ro'],['역삼로','Yeoksam-ro'],['도곡로','Dogok-ro'],
+  ['학동로','Hakdong-ro'],['언주로','Eonju-ro'],['사임당로','Saimdang-ro']
+];
+const signCell=id=>[1704+170*(id%2),1792+42*Math.floor(id/2)];
+export function roadPlate(name){
+  const id=names.findIndex(([street])=>street===name);
+  if(id<0)return null;
+  const [x,y]=signCell(id);
+  return [2048+x+3,y+2,164,38];
+}
+function paintPlates(c){
+  c.save();
+  c.textAlign='center';c.textBaseline='alphabetic';
+  names.forEach(([street,roman],i)=>{
+    const [x,y]=signCell(i);
+    c.fillStyle='#074088';c.fillRect(x,y,170,42);
+    c.strokeStyle='#cde8fa';c.lineWidth=1.3;
+    c.strokeRect(x+5,y+4,160,34);
+    c.fillStyle='#f7fcff';
+    c.font='bold 19px "Apple SD Gothic Neo","Malgun Gothic","Noto Sans CJK KR",sans-serif';
+    c.fillText(street,x+85,y+23,150);
+    c.font='bold 12px Arial,sans-serif';
+    c.fillText(roman,x+85,y+35,148);
+    for(const dx of [13,146]){
+      c.fillRect(x+dx+4,y+14,2.5,14);
+      c.beginPath();c.moveTo(x+dx,y+19);c.lineTo(x+dx+5,y+12);
+      c.lineTo(x+dx+10,y+19);c.lineWidth=2;c.stroke();
+    }
+  });
+  c.restore();
 }

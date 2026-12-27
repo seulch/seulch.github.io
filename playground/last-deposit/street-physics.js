@@ -14,14 +14,16 @@ export function near(x,z){
   if(!query)query=streetIndex(map.solids.concat(streetObstacles(map)));
   return query(x,z);
 }
-function carFootHit(x,z,r,c){
+function carFootHit(x,z,r,c,sweep=false){
   const a=carBox(c);
-  const h=diskHit(x,z,r,a)||diskHit(x,z,r,bumperBox(a,1))||diskHit(x,z,r,bumperBox(a,-1));
-  if(h)return h;
+  const h=diskHit(x,z,r,a);
+  if(h&&!sweep)return h;
+  const plate=diskHit(x,z,r,bumperBox(a,1))||diskHit(x,z,r,bumperBox(a,-1));
+  if(h||plate)return plate&&(!h||plate.depth>h.depth)?plate:h;
   for(const side of [-1,1]){
     if(c.folded&(side>0?1:2))continue;
     const wing=diskHit(x,z,r,mirrorBox(a,side));
-    if(wing)return wing;
+    if(wing){wing.mirror=true;return wing;}
   }
 }
 
@@ -510,15 +512,23 @@ function compress(c,a,other,b,h,budget,cars,props){
 // Resolve people during the same bounded sweep as walls and vehicles.
 // A car may push someone into free space. If the next step would pin them,
 // roll back that slice instead of projecting them through the other object.
-function pedestrianContact(p,c,cars,props,dx,dz,turn,dt,bystander=false){
-  const hit=carFootHit(p.x,p.z,.32,c);
+function pedestrianContact(p,c,cars,props,dx,dz,turn,dt,bystander=false,driver){
+  const hit=carFootHit(p.x,p.z,.32,c,!!driver);
   if(!hit)return true;
   const {nx,nz}=hit;
   // Include the sweep of a corner on a turning car, but never generate
   // an injury from a parked vehicle, a save correction or tangential slip.
   const vx=dx+turn*(hit.z-c.z),vz=dz-turn*(hit.x-c.x);
   const closing=min((vx*nx+vz*nz)/dt,hypot(c.speed,c.slip||0)+abs(turn/dt)*2.8);
-  if(closing>.04){
+  if(driver&&!hit.mirror&&(p.hp<=0||closing>4)){
+    // A second car can reach someone already down. Let the existing fall
+    // solver handle free motion, but never advance into a gap too narrow
+    // for a torso. Test the complete plate depth before committing a slice.
+    const x=p.x+nx*(hit.depth+.002),z=p.z+nz*(hit.depth+.002);
+    const pinned=!!footHit(x,z,.315,cars,props,c)||inWater(x,z);
+    if(p.hp<=0||driver.hitWalker(p,c,{nx,nz,closing,pinned}))return !pinned;
+  }
+  if(!driver&&closing>.04){
     c.brake=true;c.recover=max(c.recover||0,min(1.8,.42+closing*.09));
   }
   if(bystander){
@@ -587,7 +597,8 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestri
   const speed=hypot(c.speed,c.slip||0);
   const steps=max(1,ceil((speed+abs(angular)*2.72)*dt/.16));
   const slice=dt/steps,a={},otherBox={};
-  const nearby=street&&nearbyPeople(street,c,3.55+speed*dt);
+  const driver=street?.p.car===c?street:null;
+  const nearby=street&&nearbyPeople(street,c,3.55+speed*dt,!!driver);
   let strongest,blocked;
   function resolve(h,other){
     const closing=-c.speed*(a.s*h.nx+a.c*h.nz)-(c.slip||0)*(a.c*h.nx-a.s*h.nz);
@@ -646,7 +657,7 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestri
     if(pedestrian&&slice>0&&abs(c.x-pedestrian.x)<3.5&&abs(c.z-pedestrian.z)<3.5&&
        !pedestrianContact(pedestrian,c,cars,props,c.x-ox,c.z-oz,c.yaw-oldYaw,slice))pinned=pedestrian;
     if(!pinned&&nearby&&slice>0)for(const w of nearby){
-      if(!pedestrianContact(w,c,cars,props,c.x-ox,c.z-oz,c.yaw-oldYaw,slice,true)){
+      if(!pedestrianContact(w,c,cars,props,c.x-ox,c.z-oz,c.yaw-oldYaw,slice,true,driver)){
         pinned=w;break;
       }
     }

@@ -3,7 +3,7 @@
 import {roads,offset,dist,clamp,road} from './map.js';
 import {dressRoad,granite} from './roadside.js';
 import {roadLanes,signalFor} from './traffic.js';
-import {approachMarks,busOnly} from './markings.js';
+import {approachMarks,busOnly,roadPlate} from './markings.js';
 
 const {abs,min,max,round,ceil,cos,sin,PI}=Math;
 const white='#a8b3b6',stripe='#95a3aa',yellow='#cca13e',blue='#308bc6';
@@ -52,7 +52,8 @@ function refuge(b,r,start,end,startCross,endCross){
   }
 }
 
-function signal(b,r,z,side){
+function signal(b,r,z,side,foot){
+  const start=b.v.length;
   // Facing the inbound half only. A shared road-axis phase keeps facing
   // signals consistent across the two carriageways at large intersections.
   const x=side*(r.width*.5+.54),arm=min(6.34,r.width*.41+1.88);
@@ -67,22 +68,43 @@ function signal(b,r,z,side){
     }
   };
   b.box(x,.066,z,.405,.095,.4,'#394044');
-  post(.15,.168,.136,.65);post(.80,.119,.07,5.39);
+  post(.15,.168,.136,.65);post(.80,.136,.12,.19);
+  post(.99,.12,.113,1.19);post(2.18,.113,.07,4.01);
+  for(const y of [.33,.54])post(y,.169,.166,.094);
+  for(const y of [.35,.57])b.face(x,z+side*.169,y,.184,.058,side,0,'#e4a329');
+  b.box(x,1.34,z+side*.119,.235,.4,.074,'#536066','#91a5a4');
+  b.face(x,z+side*.159,1.38,.185,.315,side,0,'#899497');
+  for(let k=0;k<3;k++)b.face(x,z+side*.161,1.43+k*.035,.116,.018,side,0,dark);
   for(const y of [.77,1.2,5.63,5.94])b.box(x,y,z,.246,.07,.24,steel);
+  const bracket=b.v.length;
   b.box(x-side*arm/2,5.91,z,arm,.131,.137,steel,'#91a0a1');
   b.box(x-side*.25,5.77,z,.54,.14,.155,'#425255');
+  // Cinch straps, galvanised back plate and a shallow rolled visor on
+  // each lens. Recessed LEDs share the traffic controller's phase.
+  const sign=roadPlate(r.name);
+  if(sign){
+    const at=x-side*2.015;
+    const width=min(2.73,arm-3.27);
+    for(const d of [-.84,.84])b.box(at+d,5.26,z,.067,.66,.066,'#485358');
+    b.box(at,5.14,z+side*.068,width,.63,.062,'#667574','#a4acaa');
+    b.face(at,z+side*.102,5.153,width-.028,.604,side,0,'#ffffff',sign);
+  }
   for(const d of [-.63,.63])b.box(lamp+d,5.64,z,.078,.29,.114,'#3e4a4b');
-  b.box(lamp,5.04,z,1.88,.63,.282,dark,'#3d494c');
-  b.face(lamp,z+side*.145,5.074,1.806,.564,1,0,'#0e1417');
+  b.box(lamp,5.04,z,1.88,.63,.262,dark,'#526065');
+  b.face(lamp,z+side*.132,5.067,1.837,.588,side,0,'#556264');
+  b.face(lamp,z+side*.135,5.08,1.81,.562,side,0,'#14191d');
   for(let k=0;k<4;k++){
     const u=lamp+side*(k-1.5)*.438;
     const color={isColor:true,r:-1,g:k,b:phase};
-    const lens=a=>[u+cos(a)*.164,5.36+sin(a)*.164,z+side*.152];
-    for(let j=0;j<10;j+=2)b.quad(lens(j*PI/5),lens((j+1)*PI/5),lens((j+2)*PI/5),[u,5.36,z+side*.152],color);
-    // Shallow sun hood, leaving the lit lens legible close to the stop line.
-    b.flat(u,z+side*.237,5.557,.372,.191,'#344244');
-    b.face(u,z+side*.33,5.524,.373,.042,1,0,dark);
+    b.face(u,z+side*.141,5.145,.43,.43,side,0,color,[0,0,2048,2048]);
+    const lip=(a,d)=>[u+cos(a)*.191,5.36+sin(a)*.191,z+side*d];
+    for(let j=0;j<6;j++){
+      const a=j*PI/6,t=a+PI/6;
+      b.quad(lip(a,.142),lip(t,.142),lip(t,.235+.113*sin(t)),lip(a,.235+.113*sin(a)),
+        ['#182229','#2f3e42','#526065','#465256','#243239','#172124'][j]);
+    }
   }
+  b.signals?.push({foot,start,arm:bracket,bulb:b.v.length,end:b.v.length});
 }
 
 export function roadPaint(b,layout){
@@ -200,6 +222,6 @@ export function roadPaint(b,layout){
     const mid=oneway?(outer+edge)/2:side*(leftLimit/2+.035);
     b.flat(mid,stop,.027,edge-outer-.22,.346,'#b8c1be');
     const pole=side===1?startSignal:endSignal;
-    if(pole!=null)signal(b,r,pole,side);
+    if(pole!=null)signal(b,r,pole,side,side===1?layout.startFoot:layout.endFoot);
   }
 }

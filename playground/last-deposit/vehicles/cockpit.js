@@ -1,5 +1,5 @@
 import * as T from 'three';
-export {windowOpticsGLSL,windscreenEdges} from './window-optics.js';
+export {windowOpticsGLSL,windscreenEdges,rearScreenEdges} from './window-optics.js';
 import {driverSeat,mirrorInterval,driverEye} from './camera-modes.js';
 
 const cabins=new WeakMap(), views=new WeakMap();

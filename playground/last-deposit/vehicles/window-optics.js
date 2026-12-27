@@ -12,11 +12,58 @@ export function windscreenEdges(uv,first,rows,end){
   }
 }
 
+// A short upright hatch and a long, raked saloon backlight need a
+// different pitch. Parameterise along the actual bent centreline. The
+// second channel holds normalised arc length, independent of trunk damage.
+export function rearScreenEdges(uv,first,rows){
+  const arc=[0];
+  for(let i=1;i<rows.length;i++){
+    const [,y,z]=rows[i][0],[,py,pz]=rows[i-1][0];
+    arc.push(arc[i-1]+Math.hypot(y-py,z-pz));
+  }
+  const length=arc.at(-1);
+  for(let i=0;i<rows.length;i++){
+    const edge=rows[i].at(-1)[0];
+    for(const [x] of rows[i]){
+      uv[first++]=Math.abs(edge-x);
+      uv[first++]=arc[i]/length;
+    }
+  }
+}
+
 // These are rest-space results on the actual panes, never a full-screen
 // overlay. The driver's eyes, wipers, damage and side windows can all move.
 export const windowOpticsGLSL=/* glsl */ `
 uniform vec3 cabinEye;
 uniform vec4 filmMotion; // blade clock, time, air speed, moving runoff
+
+// The opaque ceramic border, copper traces and silver bus bars sit
+// beneath the outer reflecting surface. Filter sub-pixel conductors over
+// the footprint so they fade into the tint instead of flickering in motion.
+void ldRearPane(vec2 q,vec3 p,float incidence,float sun,float wet,
+                inout vec3 light,inout float opacity){
+  float upright=halfSize.y>2.45?1.:0.;
+  float foot=q.y+.021*p.x*p.x;
+  float edge=min(q.x,min(foot*.78,(1.-q.y)*.71));
+  float seal=1.-smoothstep(.018,.024,edge);
+  float band=1.-smoothstep(.021,.045,edge);
+  vec2 cells=vec2(p.x*.9,q.y)*157.;
+  cells.x+=.5*mod(floor(cells.y),2.);
+  float dots=1.-smoothstep(.19,.31,length(fract(cells)-.5));
+  float farDots=smoothstep(.42,.96,fwidth(cells.y));
+  float frit=max(seal,band*mix(dots,.23,farDots));
+  float stripe=foot*mix(15.,20.,upright);
+  float px=max(.016,fwidth(stripe));
+  float wire=(1.-smoothstep(.0,px*.64,abs(fract(stripe+.5)-.5)))*min(1.,.031/px);
+  float bus=1.-smoothstep(.002,.004+fwidth(q.x)*.39,abs(q.x-.039));
+  wire=max(wire,.59*bus)*smoothstep(.03,.037,q.x)*smoothstep(.031,.068,edge);
+  // The lamination reduces transmission more strongly than reflection.
+  // Deep charcoal edges still carry broad reflected building highlights.
+  float tint=.796+.076*(1.-incidence)+.039*wet+.068*frit;
+  opacity=max(opacity,min(.976,tint));
+  light=light*vec3(.75,.879,.84)*(.925-.56*frit);
+  light=mix(light,vec3(.116,.061,.036)*(.22+.78*sun),wire*.56);
+}
 
 // Invert the sprung blade's transform. The curved rubber is offset from its
 // hinge, so the angle of the pixel is not the angle of the arm. Return the

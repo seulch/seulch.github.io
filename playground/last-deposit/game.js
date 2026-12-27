@@ -29,22 +29,22 @@ export class Game{
     this.indoor=null;this.scale=1;this.frames=[];this.lastStep=0;this.steerUntil=0;
     this.slow=0;this.sinceUpdate=0;this.lastHud=0;this.lastSave=0;this.lastMix=0;this.lastTick=0;
   }
-  async init(){
-    this.ui.progress('Loading faces, cars and street textures');
+  async init(assets){
     this.scene=new T.Scene();this.camera=new T.PerspectiveCamera(63,innerWidth/innerHeight,.063,595);
     this.camera.rotation.order='YXZ';
     this.renderer=new T.WebGLRenderer({canvas:$('scene'),antialias:true,powerPreference:'high-performance'});
     this.configure();
-    const [city]=await Promise.all([createCity(this.renderer,this.scene),loadActors(),loadCars()]);
+    const [city]=await Promise.all([createCity(this.renderer,this.scene,assets),loadActors(assets),loadCars()]);
     this.city=city;
-    this.ui.progress('Opening the streets of Gangnam');
+    this.ui.progress('Opening the streets',1);
     this.dress=await dressStreets(city.world,city.mat.uniforms);
-    this.rooms=await createInteriors(this.scene,city);
+    this.rooms=await createInteriors(this.scene,city,assets.rooms);
     this.life=new StreetLife(this.scene,this.s,this.audio,t=>this.say(t),city.ground,city.footfall);
+    this.life.onTransferInterrupted=()=>this.checkpoint();
     this.gigs=new Gigs(this);this.navigation=new Navigation(this);this.hud=new Hud(this);
     this.staff=new Map();this.guest=makeActor('civilian',4);this.staff.set('clinic',this.guest);this.guest.visible=false;this.scene.add(this.guest);
     this.touch=new TouchControls(this);this.input();
-    this.ui.progress('Warming up the renderer');
+    this.ui.progress('Lighting interiors',2);
     // Compile the separate indoor light setup and upload the room atlas behind the loading screen.
     const prepared=this.city.prepareStreet(this.life.p,this.quality);
     this.rooms.enter('garage',true);
@@ -55,6 +55,7 @@ export class Game{
     await this.renderer.compileAsync(this.scene,this.camera);
     this.rooms.exit();this.guest.visible=false;
     this.life.show(0,false,this.quality);
+    this.ui.progress('Preparing street lighting',3);
     await prepared;
     const {p,ride}=this.life;
     this.dress(p,0);this.city.update(p,this.quality);

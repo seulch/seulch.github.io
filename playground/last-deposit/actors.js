@@ -17,7 +17,6 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 
 const { PI, sin, max, abs } = Math;
 const { clamp } = THREE.MathUtils;
-const models = ['joon', 'mina', 'tae', 'patrol', 'elder', 'student'];
 const assets = new Map(), rigs = new WeakMap();
 let preload, patches, twill, faces, haircuts, profiles, bomber;
 
@@ -65,23 +64,20 @@ function surfaceGrain(){
 }
 // All variants share geometry, textures, and shader programs. Only the joint transforms
 // and animation clocks are per-instance. All imports are relative to this module.
-export async function loadActors() {
+export async function loadActors({cloth,bodies}) {
   if (!preload) {
     const loader = new GLTFLoader();
-    const fabricMap = new THREE.TextureLoader().loadAsync(new URL('./actors/twill.webp',import.meta.url).href).then(map=>{
-      twill=map;
-      twill.anisotropy=4;
-    });
-    const portraitMap = async asset => {
-      const map=await new THREE.TextureLoader().loadAsync(new URL('./actors/'+asset+'.webp',import.meta.url).href);
-      map.colorSpace=THREE.SRGBColorSpace;
+    const texture = async name => {
+      const map=new THREE.Texture(await cloth[name]);
+      map.needsUpdate=true;
+      if(name!=='twill')map.colorSpace=THREE.SRGBColorSpace;
       map.anisotropy=4;
       return map;
     };
-    preload = Promise.all([fabricMap,portraitMap('bomber').then(m=>bomber=m),portraitMap('faces').then(m=>faces=m),
-      portraitMap('hair').then(m=>haircuts=m),portraitMap('profiles').then(m=>profiles=m),...models.map(async name => {
-      const src = new URL('./actors/' + name + '.glb?v=2', import.meta.url).href;
-      const { scene } = await loader.loadAsync(src);
+    preload = Promise.all([texture('twill').then(m=>twill=m),texture('bomber').then(m=>bomber=m),
+      texture('faces').then(m=>faces=m),texture('hair').then(m=>haircuts=m),texture('profiles').then(m=>profiles=m),
+      ...bodies.map(async ([name,bytes]) => {
+      const { scene } = await loader.parseAsync(await bytes,new URL('./actors/',import.meta.url).href);
       const body = scene.getObjectByName('Character');
       body.material.map.anisotropy = 4;
       articulate(body.geometry,name);
@@ -564,7 +560,7 @@ export function makeActor(role = 'player', variant = 0) {
   const v = Math.abs(variant|0);
   const model = role === 'civilian' ? ['elder','student','mina','tae','student','elder','mina','joon'][v%8]
     : role === 'police' ? 'patrol' : role === 'tae' ? 'tae' : role === 'mina' ? 'mina' : 'joon';
-  if (!assets.has(model)) throw new Error('Call await loadActors() before makeActor().');
+  if (!assets.has(model)) throw new Error('Call await loadActors(assets) before makeActor().');
   const group = new THREE.Group();
   group.name = role;
   const person = clone(assets.get(model));

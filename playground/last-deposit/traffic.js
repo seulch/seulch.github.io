@@ -612,14 +612,16 @@ export function driveTraffic(c,life,dt,steer){
         (police||o===p.car||t<where/max(c.speed,2)||o.serial<c.serial))gap=min(gap,where-5.65);
     }
   }
-  if(!p.car){
+  const boarding=life.boarding;
+  if(!p.car||boarding){
     const yieldTo=w=>{
       const x=w.x-c.x,z=w.z-c.z,d=x*plus+z*ahead;
       if(d>0&&d<27&&abs(x*ahead-z*plus)<1.78)gap=min(gap,d-4.85);
     };
-    const x=p.x-c.x,z=p.z-c.z,d=x*plus+z*ahead,side=x*ahead-z*plus;
+    const person=boarding?(boarding.elapsed<boarding.walk?boarding.actor:boarding.foot):p;
+    const x=person.x-c.x,z=person.z-c.z,d=x*plus+z*ahead,side=x*ahead-z*plus;
     if(d>0&&d<39&&abs(side)<15){
-      const vx=life.flow.footX||0,vz=life.flow.footZ||0;
+      const vx=boarding?0:life.flow.footX||0,vz=boarding?0:life.flow.footZ||0;
       const toward=vx*plus+vz*ahead,lateral=vx*ahead-vz*plus;
       const relative=max(2,c.speed-toward);
       const arrival=max(0,(d-2.5)/relative);
@@ -634,7 +636,9 @@ export function driveTraffic(c,life,dt,steer){
         if(c.speed*c.speed>10*room)urgent=true;
       }
     }
-    for(const w of life.crew)if(w.active)yieldTo(w);
+    if(boarding){
+      for(const a of boarding.passengers)if(a)yieldTo(a.elapsed<a.walk?a.actor:a.foot);
+    }else for(const w of life.crew)if(w.active)yieldTo(w);
   }
   for(const w of life.walkers||[]){
     const x=w.x-c.x,z=w.z-c.z;

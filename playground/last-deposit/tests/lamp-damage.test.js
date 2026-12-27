@@ -89,3 +89,34 @@ test('a sector can stream out and back without waking the LEDs or translating th
   assert.deepEqual(first.position.array,next.position.array);
   assert.deepEqual(first.color.array,next.color.array);
 });
+
+test('Teheran-ro signal keeps a solid base, traffic phase and van clearance after a crash and stream-out',()=>{
+  const frame=[...plan.sectors.values()].find(t=>t.roads.some(r=>r.piece.id===1850&&r.endFoot));
+  const road=frame.roads.find(r=>r.piece.id===1850&&r.endFoot),f=road.endFoot;
+  const rig=lampDamage(plan,map.inside),s=rig.signals.get(f);
+  assert.equal(rig.signals.size,plan.obstacles.filter(o=>o.kind==='signal').length);
+  const yaw=road.piece.yaw-.68;
+  const c={...map.offset(f,yaw,-12.5),yaw,speed:22,type:'hero'};
+  const attribute=a=>({array:new Float32Array(a),addUpdateRange(){}});
+  const make=()=>({position:attribute([f.x,.11,f.z,f.x,6.19,f.z,f.x+s.ax*6.1,5.04,f.z+s.az*6.1]),
+    color:attribute([1,1,1,1,1,1,-1,3,12])});
+  const mesh=make(),next=make(),range={start:0,arm:6,bulb:9,end:9};
+  rig.bind(f,mesh,range);
+  let hit;
+  for(let i=0;i<90&&!hit;i++)travel(c,1/60,0,[],[],null,(_,event)=>{hit=rig.hit(event);});
+  assert.equal(hit,s);
+  assert.ok(fits(c)&&footHit(f.x,f.z,.2));
+  for(let t=0;t<=130;t++){
+    rig.update(t/60);
+    assert.ok(mesh.position.array[7]>3.15);
+    assert.equal(mesh.color.array[8],12);
+  }
+  assert.equal(rig.outages(f,[{}]),0);
+  assert.ok(mesh.position.array[7]<4.7);
+  assert.deepEqual(mesh.position.array.slice(0,3),next.position.array.slice(0,3));
+  rig.release(frame);
+  assert.equal(s.mesh,null);
+  rig.bind(f,next,range);
+  assert.deepEqual(mesh.position.array,next.position.array);
+  assert.deepEqual(mesh.color.array,next.color.array);
+});

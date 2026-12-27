@@ -5,7 +5,7 @@ import * as map from '../map.js';
 import {streetPlan} from '../street-obstacles.js';
 import {roadLanes,signalFor} from '../traffic.js';
 import {wheelPaths,makeCarriageway,coverage,roadWear,snapPath} from '../carriageway.js';
-import {approachMarks,busOnly,roadWord,paintStencils} from '../markings.js';
+import {approachMarks,busOnly,roadWord,paintStencils,roadPlate} from '../markings.js';
 
 const {roads,dist,offset}=map;
 const layouts=[...streetPlan(map).sectors.values()].flatMap(block=>block.roads);
@@ -136,7 +136,8 @@ test('stencil UVs sample the intended cell, including the reading order of the t
     save(){stack.push([x,y]);},restore(){[x,y]=stack.pop();},
     translate(a,b){x+=a;y+=b;},scale(){},
     measureText(){return {width:260,actualBoundingBoxAscent:100,actualBoundingBoxDescent:100};},
-    fillText(text){labels.push({x,y,text});}
+    fillRect(){},strokeRect(){},beginPath(){},moveTo(){},lineTo(){},stroke(){},
+    fillText(text,dx=0,dy=0){labels.push({x:x+dx,y:y+dy,text});}
   });
   assert.equal(stack.length,0);
   const read=(a,b,c,d,color,[u,v,w,h])=>{
@@ -148,6 +149,11 @@ test('stencil UVs sample the intended cell, including the reading order of the t
   for(const i of [0,1,2])roadWord(batch,i,0,0,2,4,-1);
   busOnly(batch,0,0);
   assert.deepEqual(text,['50','30','천천히','버스','전용']);
+  const [u,v,w,h]=roadPlate('테헤란로');
+  assert.ok(u>=3752&&u+w<=4096&&v>=1792&&v+h<=2048);
+  assert.deepEqual(labels.filter(g=>Math.abs(g.x-(u-2048+w/2))<1&&g.y>v&&g.y<v+h).map(g=>g.text),
+    ['테헤란로','Teheran-ro']);
+  assert.equal(roadPlate(''),null);
 });
 
 test('the atlas follows the player in whole texels, restores the caller target and preserves overlapping wear',()=>{

@@ -1,3 +1,4 @@
+import {prepareAssets} from './launch-assets.js';
 import {chapters} from './story.js';
 import {fresh,readSave,save,backup,restore,money,mission} from './session.js';
 import {Soundscape} from './audio.js';
@@ -273,17 +274,37 @@ async function launch(state){
   sound ||= new Soundscape();sound.resume();
   mode='loading';title.hidden=layer.hidden=hud.hidden=true;loading.hidden=false;
   try{
-    const {Game}=await import('./game.js');
+    const local=['localhost','127.0.0.1'].includes(location.hostname);
+    const source=local&&!new URLSearchParams(location.search).has('release');
+    const runtime=source?import('./game.js'):import('./runtime.min.js').catch(()=>import('./game.js'));
+    let preparing=false;
+    const progress=(label,step=0)=>{
+      preparing=step>0;
+      $('progress').textContent=label;
+      $('load-step').textContent=step?'0'+step+' / 03':'';
+      loading.style.setProperty('--filled',step?[0,.8,.88,.96][step]:0);
+    };
+    progress('Loading Gangnam');
+    const assets=prepareAssets((done,total)=>{
+      if(preparing)return;
+      $('load-step').textContent=done+' / '+total+' ASSETS';
+      loading.style.setProperty('--filled',.8*done/total);
+    });
+    const {Game}=await runtime;
     const ui={panel,row,play,dialogue,challenge,pause,prefs,layer,mode:()=>mode,signal:()=>listeners.signal,
-      progress:s=>$('progress').textContent=s,help,menu,confirm:confirmAction};
+      progress,help,menu,confirm:confirmAction};
     game=new Game(state,ui,sound);
-    await game.init();
+    await game.init(assets);
     loading.hidden=true;
     if(location.hostname==='127.0.0.1'||location.hostname==='localhost')window.localSession=game;
     game.start();
   }catch(error){
     console.error(error);loading.hidden=true;
-    panel('Unable to start','Connection interrupted','<p>Last Deposit needs WebGL 2 and hardware acceleration. Check your connection and reload. Your previous save is unchanged.</p>',[row('Reload',()=>location.reload())]);
+    const graphics=/webgl|rendering context/i.test(error.message);
+    const message=graphics?'Enable hardware acceleration and WebGL 2 in your browser, then reload.':
+      'Some game files could not be opened. Check your connection and reload.';
+    panel('Unable to start',graphics?'Graphics unavailable':'Loading interrupted',
+      '<p>'+message+' Your previous save is unchanged.</p>',[row('Reload',()=>location.reload())]);
   }
 }
 function startNew(free){
