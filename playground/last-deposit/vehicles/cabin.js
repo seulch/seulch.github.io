@@ -12,7 +12,7 @@ const leather=finish(0x252833,.52,.035), weave=finish(0x464749,.78,.038);
 const hide=finish(0x2b2a2e,.69,.038), charcoal=finish(0x15161b,.7), black=finish(0x090d14,.51);
 const stitch=finish(0x78726c), satin=finish(0x898c90,.32,.02,0,.72);
 const fabric=finish(0x363539,.85), trim=finish(0x363b45,.42,.02,0,.5);
-const glass=finish(0x17252d,.12,.2,0,.77);
+const glass=finish(0x17252d,.12,.238,0,.77);
 const cyan=finish(0x54d3fd,.41,.02,11), amber=finish(0xff913d,.38,.02,11);
 const display=finish(0xffffff,.44,.02,12);
 const unitSphere=new T.SphereGeometry(1,12,7);
@@ -188,7 +188,25 @@ export function trimCabin(b,spec) {
   ellipsoid(b,.035,.655+rise,front+.301,.044,.042,.059,satin);
   // Dash cap, recessed instruments, silver vents and a wrapped ambient light strip.
   b.box(0,y-.156,dash+.151,1.539,.394,.418,leather);
-  b.box(0,y+.036,dash+.184,1.57,.052,.453,fabric,-.053);
+  // A continuous stitched soft-touch cap runs all the way to the bonded
+  // glass. The old instrument shelf stopped short of the windshield seal.
+  const reach=van?2.067:sport?1.222:1.209;
+  const dashPoint=(u,t,lift=0)=>{
+    const x=u*(.77+.048*t),z=dash-.049+t*(reach-dash+.049)-.025*u*u;
+    const heave=.025*sin(t*PI)-.013*u*u-.006*t;
+    const brow=.038*Math.exp(-((x-track)**2)/.037-t*t*14);
+    return [x,y+.051+heave+brow+lift,z];
+  };
+  const across=t=>Array.from({length:29},(_,i)=>dashPoint(i/14-1,t));
+  const lip=across(0).map(([x,y,z])=>[x,y-.042,z+.005]);
+  b.grid([lip,...[0,.035,.21,.43,.66,.91,1].map(across)],leather);
+  const seam=t=>Array.from({length:29},(_,i)=>dashPoint(i/14-1,t,.0006));
+  b.line(seam(.052),.0013,stitch);b.line(seam(.065),.0011,stitch);
+  for(const side of [-1,1]){
+    const slots=Array.from({length:15},(_,i)=>dashPoint(side*(.088+i*.047),.74,.005));
+    b.line(slots,.013,black);
+    b.line(slots.map(([x,y,z])=>[x,y+.004,z-.004]),.0023,trim);
+  }
   b.box(0,y-.018,dash-.065,1.477,.023,.02,trim);
   b.line([[-.726,y-.052,dash-.067],[-.16,y-.032,dash-.078],[.725,y-.052,dash-.067]],.004,tint);
   for(const x of [-.622,-.167,.173,.654]){
@@ -199,22 +217,38 @@ export function trimCabin(b,spec) {
     b.box(x,h,z,w+.015,d+.014,.027,black,.12);
     b.grid([-1,1].map(e=>[1,-1].map(s=>[x+s*w/2,h+e*d/2,z-.015+e*d*.06])),display,true,rect);
   }
-  ellipsoid(b,track,y+.028,dash+.066,.229,.101,.154,charcoal);
+  // Recess the cluster in a stitched eyebrow with a dark underside.
+  const hood=(t,extra=0)=>Array.from({length:25},(_,i)=>{
+    const a=PI*i/24;
+    return [track+(.184-.031*t)*curve(cos(a)),y+.025+(.084-.029*t)*curve(sin(a))+extra,
+      dash-.114+t*.227+.024*abs(cos(a))];
+  });
+  b.grid([0,.11,.43,1].map(t=>hood(t)),charcoal,true);
+  b.grid([hood(0,-.009),hood(0)],leather);
+  b.grid([0,.11,.43,1].map(t=>hood(t,-.007)),black);
+  b.line(hood(.045,.0003),.0015,stitch);
   screen(track,y+.031,dash-.086,.319,.114,[824,7,193,87]);
   screen(-.019,y+.026,dash-.088,.254,.127,[824,113,191,127]);
   b.line([[track,wheelY,wheelZ],[track,y-.054,dash-.04]],.045,charcoal);
   for(const s of [-1,1])b.line([[track,wheelY,wheelZ+.039],[track+s*.159,wheelY+.024,wheelZ+.054]],.008,trim);
   const z=van?1.135:sport?.286:.354;
-  b.line([[0,roof-.061,z],[0,roof-.142,z-.064]],.014,black);
-  b.box(0,roof-.144,z-.076,.239,.068,.046,black,-.11,.076);
-  b.box(0,roof-.145,z-.099,.219,.053,.009,glass,-.11,.076);
+  const mz=van?1.315:sport?.460:.517,my=van?1.623:roof-.154;
+  b.line([[0,roof-.073,z],[.083,my+.018,mz+.034]],.011,black);
+  const mirror=(scale,d)=>points(24,a=>{
+    const round=t=>Math.sign(t)*abs(t)**.29;
+    const x=.121*round(cos(a))*scale,v=.035*round(sin(a))*scale;
+    return [.104+x,my+v,mz+.196*x+.071*v+d];
+  });
+  b.grid([mirror(.01,.049),mirror(.75,.043),mirror(.97,.028),mirror(1,.012),
+    mirror(.996,.002),mirror(.93,0)],black);
+  b.grid([mirror(.93,.001),mirror(.005,.001)],glass);
   b.box(0,roof-.047,z-.175,.137,.032,.207,charcoal);
   b.box(0,roof-.089,z+.007,.087,.077,.043,black,-.36);
   for(const s of [-1,1])b.box(s*.346,roof-.066,z-.181,.337,.027,.176,leather,.149);
 }
 
 export function steeringMesh(b) {
-  b.primitive(new T.TorusGeometry(.165,.017,7,36),new V(),new V(1,1,1),leather,q.identity());
+  b.primitive(new T.TorusGeometry(.165,.019,10,54),new V(),new V(1,1,1),leather,q.identity());
   b.primitive(new T.TorusGeometry(.157,.0034,4,32),new V(0,0,-.014),new V(1,1,1),trim,q.identity());
   for(const s of [-1,1]){
     b.box(s*.101,.001,0,.124,.043,.033,trim,0,0,.113*s);
@@ -224,7 +258,8 @@ export function steeringMesh(b) {
   }
   ellipsoid(b,0,-.005,-.007,.076,.064,.039,leather);
   b.box(0,-.006,-.047,.037,.009,.005,satin);
-  b.box(0,.165,-.001,.011,.036,.034,amber);
+  b.box(0,.165,-.001,.008,.035,.038,finish(0x956342,.61));
+  b.line(points(44,a=>[.158*cos(a),.158*sin(a),-.017]),.0013,stitch);
 }
 
 const dest=new V(),pole=new V(),lower=new V(),twist=new T.Quaternion(),wrist=new T.Quaternion(),euler=new T.Euler();
@@ -233,6 +268,10 @@ function seatActor(state,role,seat) {
   const model=makeActor(role,role==='civilian'?state.variant:0);
   model.userData.lowDetail=role==='civilian'||role==='police';
   animateActor(model,0,0,'sit');
+  if(seat===0){
+    const grip=model.getObjectByName('Strands and hands');
+    if(grip)grip.morphTargetInfluences[0]=.92;
+  }
   const {track,rise,front,rear,wheelZ,wheelY}=cabin;
   const back=seat===2, driver=seat===0;
   const scale=back?.864:role==='civilian'?.892:.927;
@@ -252,7 +291,7 @@ function seatActor(state,role,seat) {
       hand.rotation.x=.35;
       continue;
     }
-    hand.scale.y=.71;
+    hand.scale.y=driver?.84:.71;
     arm.parent.updateWorldMatrix(true,false);
     const toChest=arm.parent.matrixWorld.clone().invert().multiply(seated.matrixWorld);
     arms.push({arm,elbow,hand,d,toChest,u:elbow.position.clone().normalize(),v:hand.position.clone().normalize(),
@@ -266,8 +305,8 @@ function seatActor(state,role,seat) {
 function steerHands(driver,angle) {
   const turn=angle*.88/(1+.35*abs(angle));
   for(const {arm,elbow,hand,d,toChest,u,v,a,b,x,y,z} of driver.arms) {
-    const at=turn+(d>0?.28:PI-.28),h=sin(at)*.151;
-    dest.set(x+.153*cos(at),y+h*.952,z-.049+h*.297).applyMatrix4(toChest).sub(arm.position);
+    const at=turn+(d>0?.28:PI-.28),h=sin(at)*.177;
+    dest.set(x+.177*cos(at),y+h*.952,z-.045+h*.297).applyMatrix4(toChest).sub(arm.position);
     const l=min(a+b-.0005,max(abs(a-b)+.001,dest.length()));
     dest.normalize();
     const along=(l*l+a*a-b*b)/(2*l);
@@ -277,7 +316,7 @@ function steerHands(driver,angle) {
     arm.quaternion.setFromUnitVectors(u,pole.normalize());
     twist.setFromUnitVectors(v,lower.normalize());
     elbow.quaternion.copy(arm.quaternion).invert().multiply(twist);
-    wrist.setFromEuler(euler.set(-1.6,-d*.34,-d*.28+turn,'ZXY'));
+    wrist.setFromEuler(euler.set(-1.52,-d*.075,d*.28+turn,'ZXY'));
     hand.quaternion.copy(twist).invert().multiply(wrist);
   }
 }

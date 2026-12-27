@@ -38,7 +38,8 @@ export function makeFoliage(tree,{day,clock,lightField,haze,wet}){
         vec3 leaf=mix(albedo.rgb*.71,albedo.rgb*vec3(.52,.7,.79)+vec3(.007,.008,.009),crown);
         vec3 c=leaf*(sky+bounce+day*vec3(1.45,1.3,.94))*(.55+.45*smoothstep(.04,1.,wp.y));
         float d=distance(wp,cameraPosition);
-        float mist=1.-exp(-(.000018+.000009*wet)*d*d-.0014*d);
+        // Distant crowns remain darker than the haze behind the skyline.
+        float mist=1.-exp(-(.00149+.00094*wet)*d);
         gl_FragColor=vec4(mix(c,haze,mist),1.);
         #include <colorspace_fragment>
       }`

@@ -30,7 +30,7 @@ Use a WebGL 2 browser with hardware acceleration. The game automatically selects
 | Right drag | Aim and turn the camera |
 | Hold left Alt | Look around with the mouse or arrow keys while keeping your heading |
 | Tab | Recall full objective details, cash, equipment and control hints |
-| V | Switch between third person and an eye-level view on foot or a hood camera in the car |
+| V | Switch between third person and eye level on foot. In a vehicle, cycle through chase, cockpit and hood views |
 | G | Hide or restore the HUD, world markers and route arrows |
 | Arrow keys | Look around with the keyboard |
 | X | Crouch and hide |
@@ -54,11 +54,17 @@ Cars and pedestrians share [street object positions](street-obstacles.js) with t
 
 Hard hits leave [localized damage](vehicles/damage.js) on both vehicles in a player collision. Contact direction and speed determine which panels crumple, where paint scrapes, and how the occupants move against their belts. Damaged glass can crack, individual lamps can go out, and a crushed radiator can vent steam. Choose **Workshop → Repair** at the garage to restore the car. Checkpoints and exports remember up to four damage areas on the current car and any required mission vehicle. Older saves keep their original vehicle health.
 
+Patrol cars brake before an officer steps out through an unobstructed door. Officers and guards check parked cars and fallen objects as they move, and can go around a row of vehicles.
+
 Nearby pedestrians watch for traffic in both directions, including reversing or skidding cars. They slow down, step away from an approaching bumper and leave more space for open umbrellas. A horn draws glances. A hard crash can make bystanders flinch and run.
 
 ## Graphics
 
 New desktop players start on Balanced. New mobile players start on Performance. Saved graphics choices take priority. High increases the visibility range, mirror resolution and rain density. Performance reduces those costs and disables multisampling, live street shadows, light scattering and screen-space ambient occlusion. These three modes can reduce render resolution if frame times rise. Native uses High effects at the display pixel ratio, with a budget of 8.3 million pixels and adaptive resolution disabled. The frame counter shows the actual render dimensions. Start with Balanced on laptops.
+
+The cockpit has working instruments, navigation and mirrors. All three mirrors share one rear camera at a reduced refresh rate. Nearby vehicles can appear slightly offset in the side mirrors. Press V twice from chase view to see over the hood.
+
+The [distant city](MAP.md) uses the same building footprints as the street underneath, with additional mapped buildings and terrain beyond the playable district. Two stadiums on the east bank, Lotte World Tower and N Seoul Tower have custom silhouettes. Their architecture is approximate.
 
 The district combines a [baked street lighting map](MAP.md) with two local shadow maps on Balanced, High and Native. At night the maps follow nearby streetlamps. In daylight they cover 43 metres around the player and a wider 216-metre area. Characters and cars receive the same shadows as the street. The skyline faces Namsan from the district.
 
@@ -88,5 +94,5 @@ The story, vehicles, businesses and characters are fictional. The street network
 - [Furniture, tools and close trees](props/README.md) use CC0 assets from Poly Haven and the [MIT-licensed meshoptimizer decoder](vendor/LICENSE-meshoptimizer.md).
 - Day and dawn use Poly Haven’s [Kloofendal 48d Partly Cloudy](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) by Greg Zaal and Jarod Guest, and [Belfast Sunset](https://polyhaven.com/a/belfast_sunset_puresky) by Dimitrios Savva, Greg Zaal and Jarod Guest. Both are [CC0](https://polyhaven.com/license) panoramas, stored as 2048 × 1024 WebP.
 - Road and paving textures use Poly Haven’s [Asphalt 02](https://polyhaven.com/a/asphalt_02) and [Concrete Pavement](https://polyhaven.com/a/concrete_pavement) under [CC0](https://polyhaven.com/license). They are converted to WebP. The asphalt data image packs ambient occlusion, roughness and height. The paver image packs tangent-space X and Y normals with roughness in the blue channel.
-- The cover, dialogue portraits, skyline, distant trees, [storefront artwork](art/facade-credits.md), [street materials](art/facade-materials.md) and [room textures](interiors/README.md) were generated for this game with OpenAI image tools. The score and ambience were made with OpenAI Sound. The engine, impact, siren and interaction effects use Web Audio synthesis.
+- The cover, dialogue portraits, night sky, distant trees, [storefront artwork](art/facade-credits.md), [street materials](art/facade-materials.md) and [room textures](interiors/README.md) were generated for this game with OpenAI image tools. The score and ambience were made with OpenAI Sound. The engine, impact, siren and interaction effects use Web Audio synthesis.
 - [Anton](art/anton-LICENSE.txt) and [DM Sans](../../fonts/dm-sans-LICENSE.txt) use the SIL Open Font License.

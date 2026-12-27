@@ -2,6 +2,7 @@ import * as T from 'three';
 import {blend,clamp,delta,dist,inside,mix} from './map.js';
 import {smooth} from './transfer.js';
 import {heightAfterLanding} from './movement.js';
+import {clearCockpit,placeDriver} from './vehicles/cockpit.js';
 
 const {sin,cos,min,max,abs,PI}=Math;
 // The boom is pulled in immediately on obstruction. Ease it out again more
@@ -22,6 +23,16 @@ export class FollowCamera{
     const van=(boarding?.car||vehicle)?.type==='van';
     this.zoom=damp(this.zoom,aim?1:0,aim?19:14);
     const zoom=this.zoom;
+    if(eyeLevel&&vehicle&&!boarding&&!g.hoodView&&!indoor){
+      const look=clamp(delta(p.yaw,g.view),-1.205,1.205);
+      if(placeDriver(camera,vehicle,look,pitch,reduced)){
+        g.view=p.yaw+look;p.model.visible=false;
+        this.setFov(camera,74+(reduced?0:min(speed*.123,4)),dt,snap);
+        camera.updateMatrixWorld();this.fresh=false;
+        return;
+      }
+    }
+    clearCockpit(camera);
     if(boarding){
       const b=boarding,overall=clamp(b.elapsed/(b.walk+b.duration),0,1);
       const q=smooth(overall),c=b.car;

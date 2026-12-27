@@ -15,6 +15,7 @@ import {offset,places,dist,clamp,blend,delta,nearestPlace} from './map.js';
 import {Hud} from './hud.js';
 import {TouchControls} from './touch.js';
 import {FollowCamera} from './follow.js';
+import {cycleCamera} from './vehicles/camera-modes.js';
 import {FootMotion,recenter} from './movement.js';
 
 const {sin,cos,PI,abs,min,max}=Math;
@@ -180,7 +181,7 @@ export class Game{
       return;
     }
     if(e.code==='KeyV'){
-      this.eyeLevel=!this.eyeLevel;this.pitch=0;
+      cycleCamera(this,!!p.car);
       this.aimCamera(0,true);
       return;
     }

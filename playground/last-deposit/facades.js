@@ -7,6 +7,35 @@ import {streetSide,openingBlock} from './street-obstacles.js';
 // The white swatch is at (3,1028). The southeast quarter holds the retail
 // fit-out. Keep these bounds in sync with the material ranges in surfaces.js.
 const WINDOW = i => [2+(i%2)*416, 2+(i>>1)*208, 412,204];
+// The photographed buildings have different bay widths and storey heights.
+// Rectify each bay once during atlas creation so a room can be rearranged
+// behind the same masonry and its mullions still line up at each floor.
+// Coordinates are measured on 830 × 830 contact prints of the two sheets.
+const ELEVATIONS=[
+  [[24,72,120,171,220,269,326,374],[29,112,198,289,375],.935,.110,.88],
+  [[425,506,585,664,744,824],[12,104,196,288,380],.845,.249,.765],
+  [[1,104,208,312,414],[420,522,623,725,827],.796,.254,.764],
+  [[421,478,543,609,678,745,813],[422,524,628,730,830],.657,.286,.824],
+  [[17,149,273,401],[15,115,212,307,403],.951,.153,.852],
+  [[425,560,685,820],[12,112,210,308,407],.865,.180,.842],
+  [[14,149,278,408],[423,525,622,720,820],.841,.176,.816],
+  [[426,556,691,820],[427,526,622,721,820],.769,.087,.917]
+];
+export const elevationBays=ELEVATIONS.map(([xs,,width,head,sill])=>
+  `vec4(${xs.length-1}.,${width},${head},${sill})`).join(',');
+
+function rectifyWindows(ctx,sheet,start){
+  const sx=sheet.naturalWidth/830,sy=sheet.naturalHeight/830;
+  for(let style=start;style<start+4;style++){
+    const [xs,ys]=ELEVATIONS[style];
+    const [x,y,w,h]=WINDOW(style),W=w/(xs.length-1),H=h/4;
+    for(let j=0;j<4;j++)for(let i=0;i<xs.length-1;i++){
+      const left=xs[i],top=ys[j],dx=xs[i+1]-left,dy=ys[j+1]-top;
+      // A small bleed covers fractional atlas pixels, especially at 1×.
+      ctx.drawImage(sheet,left*sx,top*sy,dx*sx,dy*sy,x+W*i-.36,y+H*j-.36,W+.72,H+.72);
+    }
+  }
+}
 const STOCK = i => [1027+(i%2)*512,1027+(i>>1)*256,506,250];
 const STICKER = i => [17+i*83,1028,80,25];
 const NOTICE = i => [770+i*63,1962,60,76];
@@ -239,7 +268,7 @@ function detailSurfaces(c,image,kind){
   }else if(kind===2){
     for(let i=0;i<8;i++)sample(i%2*.5+.002,(i>>1)*.25+.002,.496,.246,STOCK(i));
   }else if(kind===3){
-    for(let i=0;i<4;i++)sample(i%2*.5+.002,(i>>1)*.5+.002,.496,.496,WINDOW(4+i));
+    rectifyWindows(c,image,4);
   }else{
     sample(.006,.084,.487,.405,MASONRY(false));
     sample(.507,.114,.487,.373,MASONRY(true));
@@ -255,6 +284,7 @@ export function makeAtlas(windows,shops,paving){
   const c=canvas.getContext('2d',{alpha:false});c.imageSmoothingQuality='high';c.scale(scale,scale);
   c.fillStyle='#fff';c.fillRect(0,0,2048,2048);
   c.drawImage(windows,0,0,832,416);
+  rectifyWindows(c,windows,0);
   // Base sheets provide an immediate fallback while enhanced maps decode.
   c.drawImage(windows,0,416,832,416);
   c.drawImage(shops,1024,1024,1024,1024);
@@ -530,6 +560,73 @@ function villaWing(a,u,width,H,s){
 // Atlas indices select refrigerators, dry goods, dispensary, electronics,
 // a late-night grill, café, bookstore and florist respectively.
 const STOCK_FOR={0:0,1:3,2:4,4:2,5:5,12:7,13:4,14:6,16:2,17:6};
+
+// The three shops opposite the garage are in the very first sight line.
+// Dress the window side of their fixtures with stock at its real scale.
+// Everything sits behind the glass, clear of the recessed door.
+function shopDisplay(a,tile,x,width,side){
+  if(width<.8)return;
+  const {face,ledge,jamb}=a;
+  const book=tile===14,tech=tile===1;
+  const span=Math.min(width-.27,book?1.64:1.48),b=x-span*.5;
+  const w=span-.034,v=-.189;
+  const top=book?.688:tech?.81:.702;
+  const edge=book?'#765239':tech?'#30383f':'#bbc4c6';
+  const foot=book?'#422818':tech?'#12222f':'#5b777d';
+  const cap=book?'#ab8969':tech?'#74838c':'#e6e8da';
+  for(const s of [-1,1]){
+    const u=x+s*(span/2-.037);
+    face(u,v-.05,.083,.046,top-.083,edge);
+    jamb(u+s*.021,v-.185,.083,.316,top-.083,foot);
+  }
+  ledge(x,v-.107,top,span+.028,.338,cap);
+  face(x,v+.063,top-.059,span+.028,.062,edge);
+  face(x,v+.065,top-.009,span+.034,.011,cap);
+  if(tech){
+    // One laptop and one larger display. Recess the backlight and add a
+    // sliver of cream paper for the price on the front of the stand.
+    for(let i=0;i<2;i++){
+      const big=i!==side,unit=w*(big?.425:.321),u=x+(i-.5)*w*.503;
+      const y=top+(big?.102:.018),h=unit*.602;
+      face(u,v-.116,top,.051,.155,'#393d43');
+      ledge(u,v-.115,top+.009,unit*.78,.143,edge);
+      face(u,v-.063,y,unit,h,'#12171d');
+      face(u,v-.061,y+.016,unit-.033,h-.035,big?'#b1e4ff':'#d2b893',crop(STOCK(3),big?.038:.204,.099,.116,.147));
+      jamb(u+unit/2,v-.079,y,.031,h,foot);
+      if(!big)ledge(u,v+.002,y,unit,.146,'#6b7179');
+      face(u+unit*.4,v+.07,top-.047,.079,.041,'#e8d9ac');
+    }
+    face(x,v-.081,.141,w,.386,'#93a5b4',crop(STOCK(3),.627,.514,.337,.319));
+    return;
+  }
+  const print=STOCK(book?6:2);
+  face(x,v-.112,.196,w,.36,'#c4b9af',crop(print,book?.126:.017,book?.835:.636,.637,book?.138:.111));
+  const count=Math.floor(w/(book?.186:.139));
+  const step=w/count;
+  for(let i=0;i<count;i++){
+    const u=b+.017+(i+.5)*step,kind=(i+side*2)%5;
+    if(book&&(kind===1||kind===4)){
+      // Low, alternating stacks catch light from above the aisle.
+      for(let j=0;j<(kind===1?3:5);j++){
+        const y=top+.033*j,dx=(j%2)*.009;
+        face(u+dx,v+.012,y,step*.89,.029,'#cfc3a8');
+        face(u+dx,v+.014,y+.026,step*.92,.006,j%2?'#213747':'#9e4f35');
+        ledge(u+dx,v-.098,y+.032,step*.92,.222,j%2?'#213747':'#9e4f35');
+      }
+    }else{
+      const h=book?.231+.019*(kind%3):.128+.029*(kind%3);
+      const depth=book?.036:.109,dx=book?.179:.083;
+      const z=v-.056-.011*kind,ww=Math.min(dx,.885*step);
+      const image=book?crop(print,.596,.451,.079,.183):crop(print,[.028,.177,.542,.696,.237][kind],kind%2?.395:.145,.047,.076);
+      const tint=book?['#e3cfad','#abb1b9','#98b2c4','#b28870','#daded9'][kind]:'#e6eadf';
+      face(u,z,top,ww,h,tint,image);
+      jamb(u+ww*.5,z-depth*.5,top,depth,h,edge);
+      jamb(u-ww*.5,z-depth*.5,top,depth,h,foot);
+      ledge(u,z-depth*.5,top+h,ww,depth,cap);
+    }
+  }
+}
+
 function glazedShop(a,x,w,H,tile,hero=false){
   const {face,jamb,ledge,glass,diagonal}=a;
   const profile=STOCK_FOR[tile],warm=profile>=4&&tile!==17,bar=profile===4||profile===5;
@@ -722,6 +819,10 @@ function glazedShop(a,x,w,H,tile,hero=false){
       for(const n of [-1,1])face(cashier+n*across*.33,v-.213,topY+.287,.018,.19,DARK);
     }
   }
+  if(a.merchants&&(tile===14||tile===4||tile===1)){
+    shopDisplay(a,tile,(left+dl)*.5,dl-left,0);
+    shopDisplay(a,tile,(right+dr)*.5,right-dr,1);
+  }
   // Separate glass leaves, threshold, stiles, steel lock rails and handles.
   const transom=H-.087;
   for(const n of [-1,1]){
@@ -882,10 +983,105 @@ function service(a,u,width,H,brick,rand,allowDoor) {
   }
 }
 
-// Vary the silhouette as well as the surface. A midrise may have one
-// recessed cap or a split mechanical crown, a tower a stepped top floor.
-// Keep everything above the actual OSM footprint and outside headroom.
+// The kerb across a broad plaza may be well beyond the usual retail range.
+// Stop at the first obstruction so hidden alleys don't pay for a full lobby.
+function acrossPlaza(batch,lot,side){
+  const yaw=lot.yaw+side*Math.PI/2,x=Math.sin(yaw),z=Math.cos(yaw);
+  const reach=(side%2?lot.w:lot.l)*.5;
+  for(const d of [2,7,13,17,21,26,32,38,44]){
+    const p={x:batch.x+x*(reach+d),z:batch.z+z*(reach+d)};
+    if(streetMap.road(p))return true;
+    if(streetMap.inside(p.x,p.z,.3))return false;
+  }
+  return false;
+}
 
+// Tower podiums on a plaza can be set well back from the carriageway. A
+// recessed side lobby occupies one structural bay. The remaining bays alternate
+// between a perimeter office and dark service louvres, inside the footprint.
+function lobbyDoors(a,x,w,d,top,index,metal){
+  const image=BAY(index),round=index===10;
+  const lo=round?.363:index===9?.381:.352,hi=round?.705:index===9?.675:.724;
+  const left=x+w*(lo-.5),span=(hi-lo)*w,h=top-.162;
+  const bend=round?Math.min(d-.11,span*.35):.143;
+  const count=round?6:2;
+  for(const [u,t] of [[0,lo],[hi,1-hi]])
+    a.face(x+w*(u+t*.5-.5),-d,.162,w*t,h,'#ece6d7',crop(image,u,0,t,1));
+  // Revolving doors are a faceted drum. The other lobbies have paired
+  // sliding leaves and deep chrome jambs between the glass and the sidelights.
+  const v=i=>-d+(round?Math.sin(Math.PI*i/count)*bend:bend);
+  for(let i=0;i<count;i++){
+    const u=left+span*i/count,z=v(i);
+    a.diagonal(u,z,u+span/count,v(i+1),.162,h,'#f5eee4',
+      crop(image,lo+(hi-lo)*i/count,0,(hi-lo)/count,1));
+    if(!round||i===1||i===5){
+      a.face(u,z+.021,.166,.036,h-.005,metal);
+      a.jamb(u+.018,z,.166,.041,h-.005,'#162229');
+    }
+  }
+  for(const u of [left,left+span]){
+    if(!round)a.jamb(u,-d+bend/2,.162,bend,h,metal);
+    a.face(u,v(0)+.031,.166,.046,h-.005,'#222831');
+    a.face(u+.009,v(0)+.034,.167,.011,h-.007,metal);
+  }
+}
+
+function podium(a,H,design,side){
+  const {width,face,ledge,jamb}=a;
+  const count=Math.max(3,Math.round(width/5.4)),span=width/count;
+  const entrance=1+Math.min(count-3,Math.floor((count-2)*design.skin));
+  const cool=design.family===3||design.family===0,gold=!cool&&design.pattern>.58;
+  const post=gold?'#74675b':cool?'#293749':'#677077';
+  const trim=gold?'#ba9f74':cool?'#728598':'#999c9b';
+  const ceiling=gold?'#534236':'#343c42',lamp=gold?'#ffd7a0':'#d1edff';
+  const canopy=H-.456,ht=canopy-.19;
+  const recess=Math.min(.93,a.depth*.15);
+  const louvre=Math.floor((count-1)*design.pattern);
+  for(let i=0;i<count;i++){
+    const x=(i+.5-count/2)*span,entry=i===entrance;
+    const d=entry?recess:Math.min(.256,recess*.48);
+    const right=x+span/2;
+    const edge=Math.min(.21,span*.049),w=span-edge*2;
+    face(x,-d,0,span,.179,'#424342',MASONRY(false));
+    if(entry){
+      const img=side===1?22:side===2?(gold?10:9):gold?9:cool?10:22;
+      lobbyDoors(a,x,span,d,ht,img,trim);
+      ledge(x,-d*.5,.162,span,d,'#686d6e',MASONRY(false));
+      face(x,-.002,.057,span,.107,'#444c53');
+      const reach=.876;
+      ledge(x,(reach-d)*.5,ht,span+.16,reach+d,ceiling);
+      face(x,reach,ht,span+.16,.158,post);
+      face(x,reach+.004,ht+.11,span+.16,.016,trim);
+      ledge(x,reach-.27,ht-.014,w*.77,.067,lamp);
+      for(const n of [-1,1])jamb(x+n*(span*.5+.08),reach*.5,ht,reach,.158,post);
+      face(right-edge*.54,.079,1.378,edge*.82,.226,'#e3dfce',DETAIL(3));
+    }else if(i===louvre||((i+side)%4===0&&count>4)){
+      face(x,-d,.167,span,ht-.167,post,MASONRY(false));
+      const y=.474,pitch=(ht-.8)*.5;
+      for(let j=0;j<2;j++)face(x,.003,y+j*pitch,w-.327,pitch-.149,'#9b9d9b',DETAIL(1));
+    }else{
+      // Deep shop-office windows with a projecting plinth, bronze cap
+      // and a high transom. Crop the photograph clear of masonry borders.
+      const row=(i+side+1)%4;
+      face(x,-d,.167,span,ht-.167,gold?'#d4ad85':'#c2ced3',
+        crop(WINDOW(5),((i+side)%3+.061)/3,(row+.193)/4,.878/3,.639/4));
+      face(x,-d+.008,.169,.074,ht-.176,post);
+      face(x,-d+.016,ht-.678,span,.067,post);
+      face(x,.037,.045,w,.276,post);
+      ledge(x,-d*.5+.018,.322,w,d+.037,trim);
+    }
+    for(const n of [-1,1]){
+      const v=x+n*(span-edge)*.5;
+      face(v,.051,0,edge,canopy,post);
+      jamb(x+n*w*.5,(.05-d)*.5,0,d+.05,ht,ceiling);
+      face(v-n*edge*.36,.057,.31,.023,ht-.31,trim);
+    }
+    if(!entry)ledge(x,-d*.5,ht,span,d,ceiling);
+  }
+  face(0,.067,ht,width,H-ht,post);
+  face(0,.07,ht+.069,width,.027,trim);
+  ledge(0,.041,ht,width,.082,ceiling);
+}
 
 // A second-floor tenant plate and its frame. These are separate from the
 // sign over the shop below, as on the mixed-use streets around Yeoksam.
@@ -922,7 +1118,7 @@ function roofLevel(b,w,l,h,design,tint){
   const xset=setback,zset=setback*(.58+.44*pattern);
   const W=w-2*xset,L=l-2*zset;
   b.box(0,base-.135,0,w+.17,.236,l+.17,'#252f3a','#424e55');
-  const floors=Math.max(1,Math.round(drop/3.6)),rows=family===0?5:4;
+  const floors=Math.max(1,Math.round(drop/3.6)),rows=4;
   for(let side=0;side<4;side++){
     const nx=[0,1,0,-1][side],nz=[1,0,-1,0][side];
     const half=nx?W/2:L/2,width=nx?L:W;
@@ -971,16 +1167,17 @@ function articulation(a,width,base,H,design,floors,cols,front,tower,brick){
     }
     for(let i=0;i<=cols;i++)band((width-.21)*(i/cols-.5),reach,base,.194,H,true);
   }else if(family===4||family===3||family===0||tower){
-    const fin=family===3?.218:.122;
-    const depth=family===4?.236:family===3?.33:.117+skin*.24;
-    const n=Math.max(2,Math.min(9,Math.round(width/(family===3?4.6:5.6))));
-    if(pattern<.8||near)for(let i=1;i<n;i++){
+    const fin=family===3?.218:family===4?.104:.124;
+    const depth=family===4?.17+skin*.265:family===3?.33:.117+skin*.24;
+    const n=cols*(ELEVATIONS[family][0].length-1);
+    const spacing=family===4||family===3?1:n>10?3:2;
+    if(pattern<.8||near||tower)for(let i=spacing;i<n;i+=spacing){
       const u=width*(i/n-.5);
       band(u,depth,base,fin,H);
       face(u-fin*.38,depth+.006,base,.018,H,edge);
     }
-    if(near||pattern>.59)for(let j=1;j<floors;j+=(tower?3:2)){
-      lip(base+j*pitch+.019,.142,.115,frame);
+    if(near||pattern>.59||tower)for(let j=1;j<floors;j+=(tower&&skin>.49?3:2)){
+      lip(base+j*pitch+.019,.142,tower&&skin>.7?.234:.115,frame);
     }
     if(near&&H>8.45){
       const y=base+pitch*2;
@@ -1018,16 +1215,12 @@ function articulation(a,width,base,H,design,floors,cols,front,tower,brick){
 // A sill, two side reveals and a lintel project from the photographed wall
 // by 13–18 cm. Use the actual off-axis UV crop on all four edge pieces.
 function windowReveal(a,u,base,w,height,style,tint,tex,band,count,flip){
-  const rows=style===6?[[.059,.218],[.305,.462],[.548,.699],[.788,.938]]:
-    style===5?[[.074,.229],[.311,.463],[.549,.704],[.789,.936]]:
-    [[.066,.244],[.31,.478],[.542,.7],[.779,.945]];
-  const openings=style===6?[[.061,.329],[.38,.646],[.695,.95]]:
-    style===5?[[.055,.332],[.365,.633],[.667,.946]]:
-    [[.043,.348],[.367,.645],[.663,.959]];
+  const [xs,,width,head,sill]=ELEVATIONS[style],n=xs.length-1;
+  const openings=Array.from({length:n},(_,i)=>[(i+.5-width/2)/n,(i+.5+width/2)/n]);
   const {face,jamb,ledge,glass}=a,deep=style===4?.109:.165;
   const reveal=style===6?'#352b2a':style===4?'#283342':'#3d4244';
   for(let k=0;k<Math.min(count,2);k++){
-    const [top,bottom]=rows[band+count-1-k];
+    const row=band+count-1-k,top=(row+head)/4,bottom=(row+sill)/4;
     const y=base+height*((band+count)-bottom*4),H=height*4*(bottom-top);
     for(const [l,r] of openings){
       const x=u+w*((l+r)*.5-.5)*(flip?-1:1),W=w*(r-l);
@@ -1050,8 +1243,8 @@ function windowReveal(a,u,base,w,height,style,tint,tex,band,count,flip){
     }
     const span=(v0,v1)=>face(u,deep-.006,base+height*(band+count-v1*4),w,(v1-v0)*4*height,tint,
       crop(tex,flip?1:0,v0,flip?-1:1,v1-v0));
-    const from=(band+count-1-k)*.25;
-    span(Math.min(from,top-.005),top);span(bottom,from+.25);
+    const from=row*.25;
+    span(from,top);span(bottom,from+.25);
   }
 }
 
@@ -1064,9 +1257,9 @@ function upper(a,width,base,h,style,tint,rand,brick,front,tower,design) {
   const floors=Math.max(1,Math.round(H/(tower?3.8:3.25)));
   const height=H/floors;
   const simpleBrick=style===2&&(brick||width<=11);
-  const tex=simpleBrick?crop(WINDOW(2),brick?.51:.007,0,.478,1):WINDOW(style);
+  const tex=simpleBrick?crop(WINDOW(2),brick?.5:0,0,.5,1):WINDOW(style);
   const cols=Math.max(1,Math.round(width/(simpleBrick?8:style>=4?11.6:tower?18:15)));
-  const rows=style===0?5:4;
+  const rows=4;
   const W=width/cols;
   for(let i=0;i<cols;i++){
     const u=(i+.5-cols*.5)*W;
@@ -1077,7 +1270,7 @@ function upper(a,width,base,h,style,tint,rand,brick,front,tower,design) {
       const t=crop(tex,flip?1:0,band/rows,flip?-1:1,count/rows);
       const shade=new T.Color(tint).multiplyScalar((.84+.18*rand())*(.92+.08*j/floors));
       a.face(u,0,base+j*height,W,count*height,shade,t);
-      if(j===0&&front&&design.near&&style>=4&&style<=6)
+      if(j===0&&front&&design.near&&style!==2&&style!==7)
         windowReveal(a,u,base,W,height,style,shade,tex,band,count,flip);
     }
     if(front&&i&&(!tower||rand()<.7)){
@@ -1275,8 +1468,9 @@ export function facade(batch,lot,glassBatch){
     a.merchants=fit;
     const exposed=!!fit||streetSide(batch,lot,nx,nz,width,streetMap);
     const retailSide=front||!!fit||(!housing&&exposed);
+    const plaza=tower&&!retailSide&&!housing&&!poi&&width>11.1&&a.depth>4.25&&acrossPlaza(batch,lot,side);
     const color=new T.Color(tint).multiplyScalar(front||exposed?1:corner?.83:.66);
-    upper(a,width,base,h-design.drop,style,color,rand,brick,front||exposed,tower,design);
+    upper(a,width,base,h-design.drop,style,color,rand,brick,front||exposed||plaza,tower,design);
     if(front&&(poi||housing&&!fit)){
       const target=home?5.6:id==='garage'?7.26:tower?9.6:housing?5.9:7.6;
       const mid=width-target<1.45?width:target, leftover=(width-mid)/2;
@@ -1297,6 +1491,8 @@ export function facade(batch,lot,glassBatch){
       }
     } else if(retailSide){
       last=retail(a,0,width,base,rand,tower,last,exposed);
+    } else if(plaza){
+      podium(a,base,design,side);
     } else {
       service(a,0,width,base,brick,rand,!corner||rand()<.6);
     }

@@ -1,6 +1,8 @@
+import {skylineGLSL} from './skyline.js';
 import {visibilityGLSL} from './street-shadows.js';
 import * as T from 'three';
 import {carUniforms,beams} from './road-light.js';
+import {elevationBays} from './facades.js';
 
 // The textures store measured quantities. Light is encoded in square-root
 // space and the alpha plane records visibility of the sky above each point.
@@ -78,9 +80,27 @@ const vertex=`
     coord=uv;
     gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
   }`;
-const blockVS='attribute vec3 color;varying vec3 tint;'+vertex.replace('coord=uv;','coord=uv;tint=color;');
-const blockFS=common+`
+const blockVS=`
+  attribute float bearing;
+  attribute vec3 color;
   varying vec3 tint;
+  flat varying vec2 lotAxis;
+  flat varying vec2 suiteSeed;
+  const vec4 apertures[8]=vec4[8](${elevationBays});
+  flat varying vec4 bay;
+`+vertex.replace('coord=uv;',`
+  coord=uv;tint=color;
+  lotAxis=vec2(cos(bearing*3.14159265),-sin(bearing*3.14159265));
+  vec2 plate=floor(vec2(uv.x,1.-uv.y)*vec2(2048./416.,2048./208.));
+  bay=apertures[int(clamp(plate.x+2.*plate.y,0.,7.))];
+  suiteSeed=floor(color.rb*vec2(3931.,1777.)+.5);
+`);
+const blockFS=common+skylineGLSL+`
+  uniform float lodDistance;
+  varying vec3 tint;
+  flat varying vec2 lotAxis;
+  flat varying vec2 suiteSeed;
+  flat varying vec4 bay;
   uniform sampler2D atlas,sunrise,noon,edgeAtlas,hotelAtlas;
   uniform samplerCube streetProbe;
   uniform vec3 probeOrigin;
@@ -100,7 +120,47 @@ const blockFS=common+`
     vec3 N=normalize(cross(dFdx(wp),dFdy(wp)));
     vec2 px=vec2(coord.x,1.-coord.y)*2048.;
     bool hotel=coord.x>2.,streetEdge=coord.x>1.;
-    vec4 detail=hotel?texture2D(hotelAtlas,coord-vec2(2.,0.)):streetEdge?texture2D(edgeAtlas,coord-vec2(1.,0.)):texture2D(atlas,coord);
+    // Keep projecting concrete, sill edges and condensers continuous. Only
+    // the view through each pane changes. Original gradients keep mip levels
+    // stable at the boundaries of two unrelated rooms and on long approaches.
+    bool upper=px.y<832.&&px.x<832.;
+    vec2 rooms=coord,cell=vec2(0.),suite=vec2(.5);
+    float glassMask=0.,valance=0.;
+    vec2 ux=dFdx(coord),uy=dFdy(coord);
+    if(upper){
+      vec2 page=floor(px/vec2(416.,208.));
+      vec2 grid=vec2(bay.x,4.);
+      vec2 pattern=(px-page*vec2(416.,208.)-2.)*grid/vec2(412.,204.);
+      vec2 address=floor(pattern);
+      vec2 f=fract(pattern);
+      cell=(f-vec2(.5,bay.z))/vec2(bay.y,bay.w-bay.z)+vec2(.5,0.);
+      vec2 mask=min(cell,1.-cell);
+      float margin=min(mask.x,mask.y);
+      glassMask=smoothstep(-.008,.034,margin);
+      suite=hash2(suiteSeed+address);
+      if(margin>0.){
+        // The four room photographs with fixed city reflections in the
+        // steel sheet face exactly the same way. Prefer furnished offices
+        // and let the actual sky and the street probe supply reflections.
+        // Cycle through a row before reusing a room. Adjacent offices
+        // never inherit the same pendant lamp, printer or hanging coat.
+        vec2 unit=floor(vec2(fract(address.x/grid.x+hash2(suiteSeed+address.y).x),suite.y)*grid);
+        if(page.y==2.&&page.x==0.){
+          float pick=unit.x+unit.y*3.;
+          if(pick==0.||pick==5.||pick==9.||pick==11.)unit.y=2.;
+        }
+        if(page.y==1.&&page.x==0.)unit.x=mod(unit.x,2.)+floor(address.x*.5)*2.;
+        vec2 shift=(unit-address)*vec2(412.,204.)/grid;
+        // A short recess gives the contents parallax without moving trim.
+        float slant=dot(V.xz,vec2(N.z,-N.x))*sign(ux.x);
+        vec2 offset=vec2(-slant,V.y)*vec2(.027,.03)*(1.-smoothstep(15.,39.,d));
+        if(page.y==3.&&page.x==1.)offset=vec2(0.);
+        shift+=offset*min(1.,margin*9.)*vec2(412.,204.)/grid;
+        rooms+=shift*vec2(1.,-1.)/2048.;
+        if(page.y<3.)valance=step(.779,suite.x)*smoothstep(-.013,.008,.112+(.61*suite.y)-cell.y);
+      }
+    }
+    vec4 detail=hotel?texture2D(hotelAtlas,coord-vec2(2.,0.)):streetEdge?texture2D(edgeAtlas,coord-vec2(1.,0.)):textureGrad(atlas,rooms,ux,uy);
     vec3 base=detail.rgb*tint;
     bool painted=wp.y<.033;
     if(mirrorPass>.5&&wp.y<.13)discard;
@@ -182,26 +242,43 @@ const blockFS=common+`
       c+=base*base*(.88+.88*wet);
       c*=1.-.57*day;
       c+=glazing(N,V,d,1.4)*day*(.18+.36*glass);
-    }else if(px.y<833.&&px.x<833.){
-      // Upper-floor windows vary by floor and street frontage.
-      float shade=hash2(floor(vec2((wp.x+wp.z)*.275,wp.y/3.38))).r;
+    }else if(upper){
+      // Occupancy follows the exact opening even on diagonal roads, so a
+      // warm office never casts a rectangular patch across its neighbours.
+      float shade=fract(suite.x*7.19+suite.y*3.745);
+      float porch=step(624.,px.y)*step(416.,px.x);
       float spec=pow(clamp(1.-abs(dot(N,V)),0.,1.),3.);
-      float window=smoothstep(.105,.36,high);
-      c=base*(.36+lighting*.73)*variation*(1.-.47*day)*mix(1.,shadowing,.56);
-      c+=window*base*(.38+1.82*shade)*(1.-.79*day);
+      vec3 masonry=base*(.14+.87*lighting)*variation*mix(1.,shadowing,.79);
+      float lit=smoothstep(.183,.475,shade);
+      float close=1.-smoothstep(17.,59.,d);
+      float rim=min(min(cell.x,1.-cell.x),cell.y*.76);
+      float inset=.46+.54*smoothstep(.006,.095,rim);
+      float thread=.83+.17*cos(151.*cell.y)*(1.-smoothstep(.001,.018,fwidth(cell.y)));
+      vec3 blind=vec3(.12,.128,.133)*(.041+.71*day+lit*.167)*thread;
+      vec3 room=mix(base,blind,valance*.63);
+      room*=mix(vec3(.79,.89,1.),vec3(1.14,1.,.81),suite.y);
+      float lamps=smoothstep(.037,.31,high);
+      room*=.27+.84*lit+lamps*(.54+1.28*shade)*lit;
+      room*=mix(1.03,.61,day)*mix(1.,inset,close);
+      vec3 view=mix(room,base*(.65+.51*lit+.45*day),porch);
       if(day>.005){
         vec3 ray=reflect(-V,N);
         float angle=(atan(ray.z,ray.x)-atan(solarAxis.z,solarAxis.x))/6.283185;
         vec2 uv=vec2(angle+.638,.501+asin(clamp(ray.y,0.,1.))/3.14159);
         vec3 outside=mix(textureLod(sunrise,uv,2.6).rgb,textureLod(noon,uv,2.3).rgb,smoothstep(.32,.92,day));
-        float glass=smoothstep(.002,.031,high)*(.83+.19*shade);
         float viewSky=smoothstep(-.072,.348,ray.y)*(.41+.59*sky);
-        vec3 fill=mix(haze*.39,outside*vec3(.81,.945,1.05),viewSky);
-        c+=day*glass*fill*(.65+.43*spec);
-        c+=glazing(N,V,d,1.)*.31*day;
+        // Laminate tint and specularity differ by construction. Much less
+        // of the sky is visible in a recessed apartment sash than on an
+        // exposed curtain wall, and the top edge lies under the slab.
+        float curtain=smoothstep(.82,.968,bay.y);
+        float shadow=mix(.56,1.,smoothstep(.0,.195,cell.y));
+        vec3 coating=normalize(tint+.045)*vec3(1.34,1.55,1.65);
+        vec3 fill=mix(haze*.235,outside*coating,viewSky);
+        view+=day*fill*(.245+.249*curtain+.5*spec)*(.61+.48*shade)*mix(shadow,1.,.55*curtain)*(.64+.36*inset)*(1.-.84*porch);
       }
-      c+=spec*vec3(.012,.032,.051)*(sky+.26);
-      c+=glazing(N,V,d,1.27+micro*2.)*(.029+.16*spec)*(.98-.56*window);
+      view+=spec*vec3(.012,.032,.051)*(sky+.26);
+      view+=glazing(N,V,d,.9+micro*2.)*(.16+.25*spec+.265*day)*(1.-.49*lamps*lit)*(1.-.82*porch);
+      c=mix(masonry,view,glassMask);
     }else if((px.y>1050.&&px.x<1024.&&(px.y<1504.||px.y>1635.))){
       c=base*(1.23+smoothstep(.17,.76,high)*1.68+.085*lighting)*(1.-day*.51);
     }else if(px.x<12.&&px.y>1026.&&px.y<1042.){
@@ -211,7 +288,16 @@ const blockFS=common+`
         c+=base*glow*(1.-day*.976);
       }
     }
-    gl_FragColor=vec4(atmosphere(c,d),1.);
+    vec3 result=atmosphere(c,d);
+    // Match the two representations before the first facade sector retires.
+    if(d>lodDistance-79.&&wp.y>.14){
+      vec2 axis=lotAxis;
+      if(abs(dot(N.xz,axis))<.707)axis=vec2(-axis.y,axis.x);
+      axis*=dot(axis,N.xz)<0.?-1.:1.;
+      vec3 normal=abs(N.y)>.7?vec3(0.,1.,0.):vec3(axis.x,0.,axis.y);
+      result=mix(result,highRise(wp,normal,d),smoothstep(lodDistance-79.,lodDistance,d)*smoothstep(.14,3.,wp.y));
+    }
+    gl_FragColor=vec4(result,1.);
     #include <colorspace_fragment>
   }`;
 const deckFS=common+`
@@ -313,7 +399,10 @@ const deckFS=common+`
       varnish=.016;
     }else if(kind==3.){
       base=vec3(.008,.034,.043);varnish=.96;
-      n=(texture2D(normalField,p*vec2(.065,.31)+clock*.018).rg-.5)*.17;
+      vec2 swell=texture2D(normalField,p*vec2(.065,.31)+clock*.018).rg-.5;
+      vec2 chop=texture2D(normalField,p.yx*vec2(.31,.14)-clock*vec2(.021,.037)).rg-.5;
+      n=swell*.162+chop*.088;
+      rough=.0018+.006*smoothstep(6.,40.,d);
     }
     if(runoff>.014){
       vec2 flow=current(p,along,(plot.r-.5)*34.);
@@ -356,7 +445,7 @@ const deckFS=common+`
   }`;
 export function makeSurfaces(textures,mirror,shadows){
   const uniforms={};
-  for(const [k,value] of Object.entries({...carUniforms(),...textures,mirror:mirror.texture,wet:1,day:0,hour:0,clock:0,
+  for(const [k,value] of Object.entries({...carUniforms(),...textures,lodDistance:201,mirror:mirror.texture,wet:1,day:0,hour:0,clock:0,
     streetProbe:null,probeOrigin:new T.Vector3(),mirrorPass:0,mirrorVP:new T.Matrix4(),head:new T.Vector4(),
     blueLight:new T.Vector4(),haze:new T.Color('#16293a')}))uniforms[k]={value};
   Object.assign(uniforms,shadows);

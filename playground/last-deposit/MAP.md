@@ -1,12 +1,20 @@
 # Gangnam and Seoul map data
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The downloadable adapted databases [district.json](district.json), [terrain.json](terrain.json) and [seoul.json](seoul.json) are available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The data is provided without warranty. These files are game assets and are unsuitable for real-world navigation.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The downloadable adapted databases [district.json](district.json), [terrain.json](terrain.json), [skyline.json](skyline.json) and [seoul.json](seoul.json) are available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). The data is provided without warranty. These files are game assets and are unsuitable for real-world navigation.
 
 The source is the [Seoul extract from BBBike](https://download.bbbike.org/osm/bbbike/Seoul/). The projection is centred at 127.045° E, 37.504° N. Local coordinates use metres, with east along X and south along Z. Around this origin the conversion uses 88,420 metres per degree of longitude and 110,990 per degree of latitude.
 
 The playable rectangle is 4.86 × 3.33 km. Its 7,085 road segments total 358.5 km of centre lines, counting each mapped carriageway separately. The graph retains the largest connected component, street names, one-way flags, turns and bends. It excludes private access, driveways, most underground sections and parking aisles. Lane widths are estimated for play. GPS penalizes wrong-way travel but permits an escape at a cropped boundary. Bridges and underpasses share a flat rendering surface.
 
 The bake fits oriented rectangles to building footprints and reduces their size where needed for road clearance. Heights come from mapping tags or seeded estimates. Open spaces are reserved for interactive landmarks. The 11,074 fitted structures use procedural exterior details. The COEX forecourt also has [a custom hotel exterior and 41 planted seats](concourse.js). The tower occupies part of the mapped hotel site. Its 112-metre height, facades and landscaping are artistic approximations. Story businesses and interior layouts are invented. The full city overview uses the municipal boundary, waterways, vegetation and major roads. Only the highlighted district is playable.
+
+## Horizon and riverfront
+
+The [skyline bake](tools/skyline.py) uses the same BBBike extract. It retains 4,636 additional buildings outside the driving area. Each record in skyline.json is a sequence of six numbers giving the centre X and Z, width, depth, height in metres and rotation in degrees. Where no heights were mapped, these are estimates. The distant shells inside the driving area reuse the fitted lots in district.json. None of the additional buildings change the street graph or the save format.
+
+The two [Jamsil venues](https://stadium.seoul.go.kr/reserve/jamsil) use the fitted sites of OSM relations 20348235 and 6114542. Their rectangular ground floors match the collision boundaries. The projecting canopies and lights are artistic interpretations. The tapering [Lotte World Tower](https://www.kpf.com/news/sky-bridge-opens-at-lotte-world-tower-541-meters-above-seoul) and the Namsan broadcast tower use OSM node 12520558001 and way 370286010 as anchors.
+
+The separate [elevation grid](ridges.json) uses Mapzen [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) in Skadi format, accessed 2026-12-27. Global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey. Global ETOPO1 terrain data from the U.S. National Oceanic and Atmospheric Administration. See [terrain source acknowledgments](https://github.com/tilezen/joerd/blob/master/docs/attribution.md). The 233 × 233 grid has 144-metre spacing. It suppresses rooftop returns and eases down to the level surface of the playable district. Heights are for the distant view only.
 
 ## Street surfaces and lighting
 
@@ -29,6 +37,10 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r tools/requirements.txt
 curl --fail --location https://download.bbbike.org/osm/bbbike/Seoul/Seoul.osm.pbf -o Seoul.osm.pbf
 .venv/bin/python tools/prepare_map.py Seoul.osm.pbf
+for tile in N37E126 N37E127; do
+  curl --fail --location "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N37/$tile.hgt.gz" -o "$tile.hgt.gz"
+done
+.venv/bin/python tools/skyline.py .
 node tools/verges.mjs
 sh tools/bake-light.sh
 npm test

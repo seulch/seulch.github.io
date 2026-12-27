@@ -10,6 +10,7 @@ import {makeCar,updateCar,groundCar,setCarDamage,setCarColor,setCarOccupants,pos
 import {makeActor,animateActor,setOutfit,trackFootContacts} from './actors.js';
 import {makeContacts} from './actors/contact.js';
 import {prepareWalker,resetWalker,rainGear,sidewalkIntent,separateWalkers} from './actors/sidewalk.js';
+import {patrolExit,pursuitTarget} from './actors/pursuit.js';
 import {colors,weapons,mission,names,wetness} from './session.js';
 
 const {abs,sin,cos,PI,min,max}=Math;
@@ -153,8 +154,21 @@ function carData(c){
 }
 const injury=loss=>loss>4.1?min(82,.122*(loss-3)**2+.39*(loss-4)):0;
 function place(obj,p){obj.position.set(p.x,.067,p.z);obj.rotation.y=p.yaw;}
-function walkToward(w,to,pace,dt){
-  stride(w,heading(w,to),pace,dt,dist(w,to));
+function finishExit(c){
+  if(!c.exit)return;
+  finishBoarding(c.model,c.officer.model,false);
+  c.exit=null;
+}
+function walkToward(w,to,pace,dt,life){
+  const next=pursuitTarget(w,to,life);
+  const gap=dist(w,next);
+  const hit=stride(w,heading(w,gap<.04?to:next),pace,dt,gap,life);
+  if(hit&&w.speed<.15)w.detour=null;
+}
+// Test before walking resolves the contact. A passing door at arm's length
+// is clear, but the front or rear bumper may reach someone first.
+function struck(w,p,speed){
+  return p.car&&abs(p.speed)>speed&&diskHit(w.x,w.z,.24,carBox(p.car));
 }
 
 // Once the driver stops, let the crew settle into a loose conversation.
@@ -359,7 +373,8 @@ export class StreetLife{
       for(let i=0;i<step.ambush;i++){
         const w=this.guards[i];w.active=true;w.hp=75;const q=offset(site,site.yaw,i%2?1:.1,(i%2?-1:1)*(2+i*1.9));
         Object.assign(w,inside(q.x,q.z,.35)?offset(site,site.yaw,i+1):q);
-        w.yaw=site.yaw;w.cool=1.8+i*.45;
+        w.yaw=site.yaw;w.cool=1.8+i*.45;w.speed=w.probeAt=0;w.detour=null;
+        walk(w,0,0,.318,this.cars,this.props);
       }
     }
   }
@@ -604,7 +619,7 @@ export class StreetLife{
       const d=dist(w,p);
       if(w.hp<=0){w.dead+=dt;if(w.dead>13||d>72)this.recycle(w,true);continue;}
       if(d>100||w.slot<14&&d>59&&dot(p,w)<0){this.recycle(w,true);continue;}
-      if(p.car&&abs(p.speed)>7.5&&d<3.1&&diskHit(w.x,w.z,.24,carBox(p.car))){
+      if(d<3.1&&struck(w,p,7.5)){
         w.hp=0;this.raise(2);this.audio.fx('punch');p.car.speed*=.75;continue;
       }
       const pace=sidewalkIntent(w,this,dt,wet);
@@ -652,6 +667,7 @@ export class StreetLife{
         pos=offset(q,q.yaw,0,-min(1.55,q.width/4));
         if(dist(p,pos)>29&&!inside(pos.x,pos.z,1.2)&&!this.blockingCar(pos))break;
       }
+      finishExit(c);
       Object.assign(c,pos);resetDynamics(c);this.repair(c);
       c.active=true;c.hp=105;c.yaw=heading(c,p);c.speed=5;c.wait=0;c.foot=false;c.target=null;c.cool=2;
       settle(c);c.officer.hp=90;c.officer.active=false;c.officer.cool=1.5;
@@ -659,7 +675,7 @@ export class StreetLife{
   }
   clearHeat(){
     this.s.heat=0;this.caught=this.outOfSight=0;this.seen=false;
-    for(const c of this.cops){c.active=c.officer.active=false;}
+    for(const c of this.cops){finishExit(c);c.active=c.officer.active=false;}
   }
   enforcement(dt,indoor){
     const {p,s}=this;
@@ -667,9 +683,9 @@ export class StreetLife{
     if(!s.heat)return;
     let watched=false,arrest=false;
     for(const c of this.cops){
-      if(!c.active||c.hp<=0)continue;
+      if(!c.active||c.hp<=0){finishExit(c);continue;}
       const unit=c.foot?c.officer:c,d=dist(unit,p);
-      if(unit.hp<=0)continue;
+      if(unit.hp<=0){finishExit(c);continue;}
       const sight=!indoor&&d<(p.hide?8:p.car?69:42)&&clear(unit,p,.1);
       if(d<65&&(!this.closest||dist(this.closest,p)>d))this.closest=unit;
       if(sight){watched=true;this.lastSeen={x:p.x,z:p.z};}
@@ -689,7 +705,10 @@ export class StreetLife{
         }
         const diff=delta(c.yaw,heading(c,intercept));
         const goalDistance=dist(c,intercept);
-        const desired=goalDistance<2.5?0:min(13+s.heat*2.9,abs(diff)>.8?4:max(2,(goalDistance-2)*1.25));
+        // Decelerate before stepping out. If both doors are pinned,
+        // creep along the approach until an actual door clears.
+        const exit=sight&&!p.car&&d<14?patrolExit(c,this):null;
+        const desired=exit||goalDistance<2.5?0:min(13+s.heat*2.9,abs(diff)>.8?4:max(2,(goalDistance-2)*1.25));
         c.brake=desired<c.speed;
         c.speed=blend(c.speed,desired,c.brake?6.2:2.7,dt);
         const {blocked:block}=this.moveCar(c,dt,steerCar(c,diff,dt,true));
@@ -703,15 +722,31 @@ export class StreetLife{
             }
           }
         }
-        if(sight&&!p.car&&d<14){
-          c.foot=true;c.officer.active=true;c.officer.x=c.x;c.officer.z=c.z;c.speed=0;
+        if(exit&&Math.abs(roadSpeed(c))<.55&&Math.abs(c.spin)<.25){
+          const foot=patrolExit(c,this);
+          if(foot){
+            c.foot=true;c.speed=c.slip=c.spin=0;c.brake=true;
+            c.exit={x:c.x,z:c.z,progress:0,yaw:c.yaw};
+            Object.assign(c.officer,foot,{active:true,speed:0,yaw:heading(foot,t),detour:null,probeAt:0,aim:false});
+            continue;
+          }
         }
       }else{
         const w=c.officer;
-        if(v>1.36)walkToward(w,t,3.25+s.heat*.22,dt);else w.speed=0;
-        w.aim=sight&&d<16;
+        if(c.exit){
+          const e=c.exit;e.progress+=dt/.79;
+          // Don't tether an officer to the car if the cruiser is struck.
+          if(e.progress<1&&dist(e,c)<.22&&abs(delta(c.yaw,e.yaw))<.11&&
+            !footHit(w.x,w.z,.318,this.cars,this.props))continue;
+          finishExit(c);
+        }
+        if(d<3.1&&struck(w,p,6)){w.hp=0;this.raise(min(5,s.heat+1));continue;}
+        if(v>1.36)walkToward(w,t,3.25+s.heat*.22,dt,this);
+        else {w.speed=0;w.detour=null;walk(w,0,0,.318,this.cars,this.props);}
+        // Low-heat officers run to apprehend. A drawn sidearm only makes
+        // sense when this unit can actually shoot, and not at a full sprint.
+        w.aim=sight&&s.heat>=3&&d<16&&(w.speed<1.75||c.cool<.55);
         if(p.car&&d>22){c.foot=false;w.active=false;}
-        if(p.car&&d<2&&abs(p.speed)>6){w.hp=0;this.raise(min(5,s.heat+1));}
       }
       c.cool-=dt;
       if(sight&&s.heat>=3&&c.cool<=0&&d<26){
@@ -730,15 +765,16 @@ export class StreetLife{
     const p=this.p;
     for(const w of this.guards)if(w.active&&w.hp>0){
       const d=dist(w,p);
+      if(d<3.1&&struck(w,p,4)){w.hp=0;this.audio.fx('punch');continue;}
       if(d<24&&clear(w,p))this.triggered=true;
       if(!this.triggered)continue;
-      w.cool-=dt;w.yaw=heading(w,p);
-      if(d>8)walkToward(w,p,2.35,dt);else w.speed=0;
+      w.cool-=dt;
+      if(d>8)walkToward(w,p,2.35,dt,this);
+      else {w.yaw=heading(w,p);w.speed=0;w.detour=null;walk(w,0,0,.318,this.cars,this.props);}
       w.aim=d<29&&clear(w,p);
       if(w.aim&&w.cool<0){
         w.cool=2.45+Math.random();this.trace(w,p);this.audio.fx('pistol');this.hurt(6);
       }
-      if(p.car&&d<2.2&&abs(p.speed)>4){w.hp=0;this.audio.fx('punch');}
     }
   }
   refill(){
@@ -858,7 +894,7 @@ export class StreetLife{
       place(c.model,c);
       const shifted=groundCar(c.model,this.ground,c,dt);
       const driving=c===transfer?.car?transfer.elapsed>=transfer.walk:c===p.car;
-      const who=driving?'player':c.task==='traffic'?'civilian':c.task==='patrol'&&!c.foot?'police':null;
+      const who=driving?'player':c.task==='traffic'?'civilian':c.task==='patrol'&&(!c.foot||c.exit)?'police':null;
       setCarOccupants(c.model,who,s.coat,driving&&s.crew.includes('mina'),driving&&s.crew.includes('tae'));
       if(shifted||c.task!=='parked'||c.speed||c.slip||c.collision)updateCar(c.model,dt,c.speed,c.steer,c.brake,c.task==='patrol',c.collision);
     }
@@ -875,7 +911,13 @@ export class StreetLife{
       show(w,dist(w,p)<[31,45,61][quality]);
     }
     for(const w of this.guards)show(w,w.active&&dist(w,p)<65);
-    for(const c of this.cops)show(c.officer,c.active&&c.foot);
+    for(const c of this.cops){
+      const w=c.officer;
+      if(!c.exit||!c.active){show(w,c.active&&c.foot);continue;}
+      w.model.userData.lowDetail=false;
+      poseBoarding(c.model,w.model,w,c.exit.progress,false,dt);
+      w.shadow.visible=w.model.visible;
+    }
     for(const w of this.crew)show(w,w.active&&!p.car&&!transfer);
     if(transfer){
       const t=transfer;

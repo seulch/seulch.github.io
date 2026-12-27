@@ -203,9 +203,9 @@ class Section {
 // eight floats. Sector culling keeps distant lamps off the GPU entirely.
 function lampBatch(){
   const pos=[],colors=[],size=[];
-  function glow(x,y,z,r,color,power,ground=false){
+  function glow(x,y,z,r,color,power,ground=false,downlight=false){
     pos.push(x,y,z);size.push(ground?-r:r);
-    colors.push(color[0],color[1],color[2],power);
+    colors.push(color[0],color[1],color[2],downlight?-power:power);
   }
   function build(material){
     if(!size.length)return;
@@ -236,9 +236,13 @@ function lampMaterial(day){
       void main(){
         vec4 p=modelViewMatrix*vec4(center,1.);
         float fade=1.-smoothstep(88.,178.,-p.z);
-        vUv=position.xy;vColor=vec4(tint.rgb,tint.a*fade*(1.-.955*day));
+        vUv=position.xy;vColor=vec4(tint.rgb,abs(tint.a)*fade*(1.-.955*day));
         if(extent>0.) {
-          p.xy+=position.xy*extent*fade;
+          // The downlights sit just under the steel canopy. Compress the
+          // upper half of the light cone so it fades before the ceiling.
+          vec2 shape=position.xy;
+          if(tint.a<0.)shape.y=shape.y*.65-.53;
+          p.xy+=shape*extent*fade;
           p.z+=.09;
         } else {
           p+=modelViewMatrix*vec4(vec3(-position.x,0.,position.y)*extent*fade,0.);
@@ -514,7 +518,7 @@ function plazaScreen(b,lights){
     for(const k of [3.2,8.35,13]){
       b.box(x+s*k,z-1,.27,11,7.18,.3,steel,metal);
       b.box(x+s*k,z-1,.14,9.75,7.14,.07,'#fcdeb3','#fff');
-      lights.glow(x+s*k,7.09,z+3.3,2.7,[.94,.77,.54],.26);
+      lights.glow(x+s*k,7.09,z+3.3,2.14,[.94,.77,.54],.126,false,true);
     }
     // The angled braces sit at the two outer edges of the plaza.
     for(const dz of [-6.6,2.8]){
@@ -530,7 +534,7 @@ function plazaScreen(b,lights){
     lights.glow(x+s*13.6,3,z+7.27,1.33,[.27,.84,1],.47);
   }
   // A broad wash beneath the illuminated screen, kept off the driving lanes.
-  lights.glow(x,.078,z+9.35,8.4,[.25,.43,1],.27,true);
+  lights.glow(x,.078,z+9.35,7.5,[.27,.45,.75],.062,true);
 }
 
 // The convention hall's service side occupies the adjoining enclosed parcel.

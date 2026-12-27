@@ -1,5 +1,6 @@
 import {dimensions} from './collision.js';
 import {support} from './vehicles/ground.js';
+import {registerCabin} from './vehicles/cockpit.js';
 import {zones} from './vehicles/damage.js';
 import {setBodywork} from './vehicles/bodywork.js';
 import {fractureGLSL} from './vehicles/fracture.js';
@@ -411,7 +412,9 @@ function carMaterial(uniforms,sport,glazing=false) {
       uniform vec2 sweep;
       uniform float streetStrength, rainFilm;
       uniform samplerCube streetCube;
-      uniform sampler2D waterMap;
+      uniform sampler2D waterMap,rearView,cabinMap;
+      uniform float cockpitView;
+      uniform vec4 mirrorFold;
     ` +
       shader.fragmentShader
         .replace('#include <color_fragment>', `
@@ -486,6 +489,12 @@ function carMaterial(uniforms,sport,glazing=false) {
               slope+=vec2(.16*flake,.18*(wear-.41))*wipe;
               applyPanelCrease(vPanel,hit,halfSize,drag,flake,diffuseColor.rgb,slope,scuff);
             }
+          }
+          if(cockpitView>.5&&vPart.z>.03&&vPart.z<.046&&vPart.w<.5){
+            vec2 leatherUV=vec2(vPanel.x+.42*vPanel.y,vPanel.z+.49*vPanel.y);
+            vec3 hide=texture2D(waterMap,leatherUV*4.62).rgb;
+            diffuseColor.rgb*=.95+.28*flake+.11*hide.y;
+            slope+=(hide.rg-.5)*.085;
           }
           if(abs(vPart.z-.037)<.004) {
             vec2 panelUV=vec2(vPanel.x,vPanel.y-vPanel.z*.49)*197.;
@@ -667,6 +676,12 @@ function carMaterial(uniforms,sport,glazing=false) {
               outgoingLight=vec3(.003,.009,.013);
             }
           }
+          if(cockpitView>.5&&windowPane&&vPart.z> -4.5) {
+            float sideGlass=step(vPart.z,-2.5);
+            float glancing=1.-smoothstep(.06,.58,incidence);
+            diffuseColor.a=.061+.055*sideGlass+.045*glancing+.43*wet*film.b;
+            outgoingLight=vec3(.005,.012,.019)+vec3(.31,.39,.44)*wet*max(0.,slope.y+.33*slope.x);
+          }
           if(body) {
             // A little of the tail-lamp energy reflects off the adjacent lacquer.
             // Restrict the spill to its local surround rather than the entire body.
@@ -686,6 +701,35 @@ function carMaterial(uniforms,sport,glazing=false) {
           if(vPart.z>.065 && vPart.z<.12) {
             float weave=sin((vPanel.x+vPanel.y)*442.)*sin((vPanel.x-vPanel.y)*442.);
             outgoingLight*=.74+weave*.075;
+          }
+          #ifdef USE_MAP
+            if(cockpitView>.5&&id>11.5&&id<12.5){
+              vec2 at=vMapUv*vec2(1024.,-512.)+vec2(-824.,512.);
+              vec2 screen=at.y<96.?vec2(at.x/193.,(at.y-7.)/87.*144.):
+                vec2(at.x/191.,144.+(at.y-113.)/127.*200.);
+              vec3 pixels=texture2D(cabinMap,vec2(screen.x,1.-screen.y/344.)).rgb;
+              float strength=at.y<96.?.96:.76;
+              outgoingLight=vec3(.002,.005,.009)+pixels*strength;
+            }
+          #endif
+          if(cockpitView>.5&&abs(vPart.z-.2375)<.0009){
+            bool centerGlass=vPart.z>.2375;
+            float mirrorSide=sign(vPanel.x);
+            float fold=mirrorSide>0.?mirrorFold.x:mirrorFold.y;
+            if(centerGlass||fold<.65){
+              bool tall=halfSize.y>2.45;
+              vec2 st;
+              if(centerGlass){
+                float mirrorY=tall?1.623:halfSize.x>.94?1.245:1.321;
+                st=vec2(.5+(vPanel.x-.104)*2.17,.51+(vPanel.y-mirrorY)*6.47);
+              }else{
+                float dx=vPanel.x-mirrorSide*(halfSize.x+.047);
+                float dy=vPanel.y-(tall?1.096:.984)-.069*dx*mirrorSide;
+                st=vec2(.5+.218*mirrorSide+dx*1.55,.49+dy*4.35);
+              }
+              vec3 rearColor=texture2D(rearView,clamp(st,vec2(.002),vec2(.998))).rgb;
+              outgoingLight=rearColor*vec3(.78,.88,.94)+vec3(.007,.012,.014);
+            }
           }
           if(hitCount>0&&(windowPane||id>.5)){
             for(int i=0;i<${zones};i++){
@@ -1533,6 +1577,7 @@ export function makeCar(type='sedan',color=0x415477) {
     interior: { value:new THREE.Vector4() },
     driveLights: { value:1 },
     sweep: {value:new THREE.Vector2(1,0)},
+    cockpitView:{value:0},rearView:{value:null},cabinMap:{value:null},
     mirrorFold:{value:new THREE.Vector4(0,0,spec.W-.116,spec.van?1.49:.844)},
     bladePitch: {value:spec.van?new THREE.Vector4(.687,.727,2.015,.052):
       spec.sport?new THREE.Vector4(.874,.486,1.182,.062):new THREE.Vector4(.815,.579,1.167,.065)}
@@ -1573,6 +1618,7 @@ export function makeCar(type='sedan',color=0x415477) {
   motion.set(group, {spec,uniforms,tires,skin,panes,distant,near,bumper,roll:0,time:0,angle:NaN,lastSpeed:0,
     occupants:[],cabin,seated,steering,lastTurn:0,variant:group.id%8,wipeTime:1.25+(group.id%8)*.113,pitchRate:0,heaveRate:0,leanRate:0,travel:0,accel:0});
   updateCar(group,0,0,0,false);
+  registerCabin(group,motion.get(group));
   return group;
 }
 

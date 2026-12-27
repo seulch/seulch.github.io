@@ -173,12 +173,12 @@ function help(onBack){
         ['Weapons','Tap your weapon to cycle through your loadout. Tap Reload to refill the magazine.']
       ])+guide('Getting around',[
         ['Map','Tap Map at the top to find jobs or set a GPS destination.'],
-        ['Camera','Tap Camera to switch your view on foot or in a car.'],
+        ['Camera','Tap Camera for first person on foot. In a car, cycle through chase, cockpit and hood views.'],
         ['Pause','Tap Pause for settings, checkpoint exports and your casebook.']
       ])+'</div><p>To lose the police, turn corners or switch cars out of sight. Slip into a building once they lose you.</p>',[],onBack,true);
     return;
   }
-  const lines=[['W S','Move forward / back'],['A D','Turn or steer'],['Shift','Sprint'],['Space','Jump / handbrake'],['F','Enter / leave vehicle'],['E','Interact / enter building'],['B','Local services'],['M','City map and GPS'],['Tab','Recall objective'],['J / click','Attack'],['Right drag','Aim and turn camera'],['← →','Rotate camera'],['↑ ↓','Tilt view'],['C','Toggle mouse look'],['Hold left Alt','Look around without aiming'],['V','First person / hood camera'],['G','Show / hide HUD and GPS'],['1 – 7','Select weapon'],['R','Reload'],['X','Crouch to hide'],['H','Horn'],['P / Esc','Pause / back']];
+  const lines=[['W S','Move forward / back'],['A D','Turn or steer'],['Shift','Sprint'],['Space','Jump / handbrake'],['F','Enter / leave vehicle'],['E','Interact / enter building'],['B','Local services'],['M','City map and GPS'],['Tab','Recall objective'],['J / click','Attack'],['Right drag','Aim and turn camera'],['← →','Rotate camera'],['↑ ↓','Tilt view'],['C','Toggle mouse look'],['Hold left Alt','Look around without aiming'],['V','First person · chase / cockpit / hood'],['G','Show / hide HUD and GPS'],['1 – 7','Select weapon'],['R','Reload'],['X','Crouch to hide'],['H','Horn'],['P / Esc','Pause / back']];
   panel('Field guide','How to play','<p>Follow the orange route. Park near the marker and finish on foot. To escape police, turn corners, change vehicles out of sight, or slip into a building when they lose you.</p><div class="controls">'+lines.map(([k,v])=>'<div><span>'+v+'</span><kbd>'+k+'</kbd></div>').join('')+'</div><p>Checkpoints save automatically on this device. Export a copy from Settings before clearing browser data.</p>',[],onBack,true);
 }
 function settings(onBack){
@@ -292,7 +292,7 @@ function startNew(free){
   else start();
 }
 function credits(){
-  panel('An original game by Matt An','Last Deposit','<p>Set along the Gangnam–COEX corridor in Seoul. The streets follow real geography. The buildings are adapted for play, and the people, businesses and events are fictional.</p><p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · ODbL 1.0.</p><p>Built with Three.js. Base characters by Mint. Street and interior props, tree geometry and pavement materials by Poly Haven (CC0). Mesh compression by meshoptimizer. Original artwork and soundtrack created using OpenAI image and sound tools.</p><p><a href="https://github.com/seulch/seulch.github.io/tree/main/playground/last-deposit" target="_blank" rel="noopener">Source, licenses and full credits</a></p>',[],menu);
+  panel('An original game by Matt An','Last Deposit','<p>Set along the Gangnam–COEX corridor in Seoul. The streets follow real geography. The buildings are adapted for play, and the people, businesses and events are fictional.</p><p>Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · ODbL 1.0. Terrain by Mapzen, including SRTM elevation data courtesy of the U.S. Geological Survey.</p><p>Built with Three.js. Base characters by Mint. Street and interior props, tree geometry and pavement materials by Poly Haven (CC0). Mesh compression by meshoptimizer. Original artwork and soundtrack created using OpenAI image and sound tools.</p><p><a href="https://github.com/seulch/seulch.github.io/tree/main/playground/last-deposit" target="_blank" rel="noopener">Source, licenses and full credits</a></p>',[],menu);
 }
 const commands={story:()=>saveData?launch(saveData):startNew(false),roam:()=>startNew(true),new:()=>startNew(false),
   fullscreen,settings:()=>settings(menu),help:()=>help(menu),credits};

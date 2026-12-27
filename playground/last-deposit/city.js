@@ -1,3 +1,4 @@
+import {renderRearView} from './vehicles/cockpit.js';
 import {makeFootfall} from './actors/footfall.js';
 import {wheelGround} from './vehicles/ground.js';
 import {districtMaps} from './platform.js';
@@ -14,6 +15,8 @@ import {makeFoliage} from './foliage.js';
 import {makeRoomLight} from './room-light.js';
 import {roadLighting} from './road-light.js';
 import {makeRain} from './weather.js';
+import {sportsGround,makeJamsil} from './jamsil.js';
+import {makeSkyline} from './skyline.js';
 import {makeLens} from './lens.js';
 import {makeSurfaces} from './surfaces.js';
 import {setVehicleEnvironment} from './vehicles.js';
@@ -79,7 +82,9 @@ function makeSector(q,mat,leaves,glassMat,ground){
       plant(trees,planting,planting.h,planting.variant);
     }
   }
+  const bearings=[];
   for(const lot of q.lots){
+    bearings.push(batch.v.length/3,lot.yaw);
     batch.origin(lot,lot.yaw);
     glass.origin(lot,lot.yaw);
     if(lot.concourse==='garden'){
@@ -87,6 +92,7 @@ function makeSector(q,mat,leaves,glassMat,ground){
       plant(trees,lot,6.17+.91*Math.sin(lot.z*.41),lot.x%2>1);
       continue;
     }
+    if(sportsGround(lot))continue;
     if(lot.concourse==='podium')hotelExterior(batch,glass,lot);
     else facade(batch,{...lot,x:0,z:0},glass);
     batch.flat(0,0,.046,lot.w+1.22,lot.l+1.22,'#2c3b48');
@@ -94,7 +100,17 @@ function makeSector(q,mat,leaves,glassMat,ground){
   for(const p of q.trees)plant(trees,p,p.h,p.variant);
   const result=[];
   if(batch.idx.length){
-    const block=batch.mesh(mat);block.layers.enable(2);result.push(block);
+    const block=batch.mesh(mat);
+    // One packed orientation per vertex keeps distant rooms pinned to the
+    // parcel. Recovering an angle from screen derivatives flickers at 150 m.
+    const heading=new Int16Array(batch.v.length/3);
+    for(let k=0;k<bearings.length;k+=2){
+      const a=bearings[k+1];
+      heading.fill(Math.round(Math.atan2(Math.sin(a),Math.cos(a))*32767/Math.PI),
+        bearings[k],bearings[k+2]??heading.length);
+    }
+    block.geometry.setAttribute('bearing',new T.BufferAttribute(heading,1,true));
+    block.layers.enable(2);result.push(block);
   }
   if(trees.idx.length){
     const mesh=trees.mesh(leaves),g=mesh.geometry;
@@ -169,9 +185,9 @@ function land(world,surfaces,deck){
   }
 }
 export async function createCity(renderer,scene){
-  const [walls,shops,paving,asphalt,normal,asphaltARD,paverNormal,tree,skyline,sunrise,noon,field,verges,hotel,surfaces]=await Promise.all([
+  const [walls,shops,paving,asphalt,normal,asphaltARD,paverNormal,tree,skyline,sunrise,noon,field,verges,hotel,surfaces,ridges,distantLots]=await Promise.all([
     ...['windows','shops','concrete_pavement_diff','asphalt_02_diff','asphalt_02_nor_gl','asphalt_02_ard','paver-normal','trees','sky','sky-dawn','sky-day',...districtMaps(renderer.capabilities.maxTextureSize),'coex-hotel'].map(load),
-    fetch(new URL('./terrain.json',import.meta.url)).then(r=>r.json())]);
+    ...['terrain','ridges','skyline'].map(name=>fetch(new URL('./'+name+'.json',import.meta.url)).then(r=>r.json()))]);
   const atlas=makeAtlas(walls,shops,paving);
   const pmrem=new T.PMREMGenerator(renderer),studio=new RoomEnvironment();
   scene.environment=pmrem.fromScene(studio,.035).texture;studio.dispose();pmrem.dispose();scene.environmentIntensity=.72;
@@ -185,6 +201,10 @@ export async function createCity(renderer,scene){
   const lens=makeLens(renderer);
   const hdr=renderer.extensions.has('EXT_color_buffer_float');
   const type=hdr?T.HalfFloatType:T.UnsignedByteType;
+  const banks=streetMap.water.map(poly=>{
+    const xs=poly.map(p=>p[0]),zs=poly.map(p=>p[1]);
+    return [Math.min(...xs)-265,Math.max(...xs)+265,Math.min(...zs)-265,Math.max(...zs)+265];
+  });
   const reflection=new T.WebGLRenderTarget(768,432,{type}),refCam=new T.PerspectiveCamera();
   const shadowTarget=new T.WebGLRenderTarget(1024,1024);
   shadowTarget.depthTexture=new T.DepthTexture(1024,1024,T.UnsignedIntType);
@@ -254,14 +274,12 @@ export async function createCity(renderer,scene){
     }
   }
   const skyMat=new T.ShaderMaterial({side:T.BackSide,depthWrite:false,uniforms:{sunrise:u.sunrise,noon:u.noon,solarAxis:u.solarAxis,wet:u.wet,daylight:{value:0},fullSun:{value:0},photo:{value:toTex(skyline,true)},horizon:{value:fog.color},zenith:{value:new T.Color('#071629')}},
-    vertexShader:'varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+    vertexShader:'varying vec3 dir;void main(){dir=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);gl_Position.z=gl_Position.w;}',
     fragmentShader:`varying vec3 dir;uniform vec3 horizon,zenith;uniform sampler2D photo,noon,sunrise;uniform float daylight,fullSun,wet;uniform vec3 solarAxis;void main(){
       vec3 v=normalize(dir);float a=max(v.y,0.);
       float azimuth=atan(v.z,v.x)/6.283185+.5;
-      // Anchor the skyline once, facing the mapped Namsan tower to the NW.
-      // The bearing changes when driving east from Gangnam towards COEX.
-      vec2 tower=vec2(-4760.,-5218.)-cameraPosition.xz;
-      float skylineU=azimuth+.023-atan(tower.y,tower.x)/6.283185;
+      // The clouds stay fixed in azimuth. Landmarks have their own geometry.
+      float skylineU=azimuth+.39;
       vec2 uv=vec2(skylineU,.436+asin(a)/3.14159+.053*(1.-exp(-a*12.)));
       vec3 sky=texture2D(photo,uv).rgb;
       sky=mix(horizon,sky*vec3(.54,.674,.84),smoothstep(-.016,.092,a));
@@ -281,6 +299,8 @@ export async function createCity(renderer,scene){
       #include <colorspace_fragment>
     }`});
   const sky=new T.Mesh(new T.SphereGeometry(300,36,18),skyMat);world.add(sky);
+  world.add(makeJamsil(u));
+  const backdrop=makeSkyline(u,ridges,distantLots);world.add(backdrop);
   const rain=makeRain(lighting,u,ground);world.add(rain);
   const puddle=new T.Color('#172b39'),dawn=new T.Color('#c08772'),day=new T.Color('#89a1ae');
   const nightAxis=new T.Vector3(-10,22,-7).normalize();
@@ -318,7 +338,7 @@ export async function createCity(renderer,scene){
     update(player,quality);showWires(player);lightPlayer(player,daylight);
     rain.update(time,wet,daylight,quality,renderer.domElement.height,camera);
     movingLights(player,cars,quality);props(player,quality);spray(player,cars,wet,time,quality);
-    u.clock.value=time;u.wet.value=wet;
+    u.clock.value=time;u.wet.value=wet;u.lodDistance.value=[201,266,334][quality];
     u.head.value.set(player.x,player.z,player.car?Math.sin(player.yaw):0,player.car?Math.cos(player.yaw):0);
     if(police)u.blueLight.value.set(police.x,police.z,Math.sin(time*14)>.1?1:0,Math.sin(time*14)<-.1?1:0);
     else u.blueLight.value.set(0,0,0,0);
@@ -347,15 +367,27 @@ export async function createCity(renderer,scene){
     setVehicleEnvironment(environment.texture,wet);setActorEnvironment(environment.texture,wet);
     if(ticks===1||time===0||ticks%[3,2,1,1][quality]===0||far>49){
       refCam.copy(camera);refCam.position.y*=-1;refCam.rotation.x*=-1;refCam.rotation.z*=-1;
+      // Give waves real sky and buildings beyond all four screen edges.
+      // No additional render pass, just a slightly wider water reflection.
+      const river=banks.some(([a,b,c,d])=>player.x>a&&player.x<b&&player.z>c&&player.z<d);
+      backdrop.visible=river;
+      if(river){
+        refCam.projectionMatrix.elements[0]*=.84;refCam.projectionMatrix.elements[5]*=.84;
+        refCam.projectionMatrixInverse.copy(refCam.projectionMatrix).invert();
+      }
       refCam.updateMatrixWorld();u.mirrorVP.value.multiplyMatrices(refCam.projectionMatrix,refCam.matrixWorldInverse);
       street.visible=rain.visible=landGroup.visible=false;u.mirrorPass.value=1;
       // The facade and deck share uniforms. Unbind the color attachment during the mirror pass.
       u.mirror.value=null;
       renderer.setRenderTarget(reflection);renderer.render(scene,refCam);renderer.setRenderTarget(null);
+      backdrop.visible=false;
       u.mirror.value=reflection.texture;u.mirrorPass.value=0;
       rain.visible=wet>.45;street.visible=landGroup.visible=true;
     }
+    renderRearView(renderer,scene,camera,player,quality,time);
+    backdrop.visible=true;
     lens(scene,camera,quality,false,daylight,airLights,wet);
+    backdrop.visible=false;
   }
   // Sample the opposite frontage at the venue when the door opens. The
   // panoramic render is shared by the two glass panes until the player exits.
