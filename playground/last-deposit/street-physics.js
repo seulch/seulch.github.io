@@ -456,7 +456,7 @@ function tireGrip(c,dt,emergency){
   // drag the rear tires sideways across the ground.
   const path=c.task==='driver'?rollingSide(c):0;
   const side=c.slip||0,sideways=side-path,yaw=c.spin||0;
-  const locked=c.task==='parked'||c.recover>0&&c.task!=='driver';
+  const locked=c.task==='parked'||c.disabled||c.stranded||c.recover>0&&c.task!=='driver';
   if(!sideways&&!yaw&&!locked){c.slip=path;c.spin=0;return;}
   const roll=locked?c.speed:0;
   const axle=c.type==='van'?1.55:1.38;

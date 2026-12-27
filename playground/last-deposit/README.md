@@ -56,7 +56,13 @@ Cars and pedestrians share [street object positions](street-obstacles.js) with t
 
 At the print shop, a bumper can push the cardboard into both recycling bins. Loose items slide together while there is room. If the car pins a bin against a solid obstacle, [the plastic folds](bin-damage.js) and the rim creases. A turning bumper can also strike a scooter even if the car is barely moving forward.
 
+After a [delivery scooter](scooter-fall.js) tips, its lower mirror and grip bend inward and the stand folds back. The weight of the frame and engine determines how it rests on the curb. A scooter wedged against a wall can block the bumper. Back away to give it room to fall.
+
 A side impact can send a parked car sliding across several lanes. Its weight, the point of contact and the available tire grip determine how far it moves and how quickly it spins. The hood and trunk fold separately from their supports. The plate twists on its bracket and the lamp mounts can give way.
+
+A near head-on collision spreads the force across the overlapping bumper faces. A hard enough hit can tear the grille, expose the cooling pack and knock individual projectors out of their mounts. The main opening follows the strongest frontal hit. Other damage zones still deform independently.
+
+After a spin, [traffic drivers](traffic.js) check the lanes near their wheels before trying to rejoin. A stranded driver waits with the hazards on. Severe impacts can disable an ordinary traffic car. It coasts to a stop, stays solid and cannot be driven. The car can clear once you leave the area. A mission pickup keeps its reserved parking space.
 
 The [street fleet](vehicles/fleet.js) includes crossovers and liftbacks. Their different roof heights affect the chase camera. They share the existing save format.
 
@@ -94,6 +100,10 @@ The [street materials](art/facade-materials.md) include a window and lobby textu
 
 On commercial streets, [digital displays and projecting shop signs](shopfront-light.js) share a texture. The displays change on staggered schedules. Up to four nearby screens cast coloured highlights on the cars, pedestrians and pavement. The businesses and the placement of the screens are fictional.
 
+A hard bumper impact can fracture a [shop window](shop-windows.js). Each pane keeps the crack at its own contact point, bounded by the metal frame. The laminated panel stays solid. The most recent 64 strikes can be restored when the block loads again during that session. Checkpoints do not store storefront damage.
+
+On Balanced and above, a nearby shop window can reflect passing vehicles and pedestrians. A single off-axis camera looks through the most prominent sheet of glass from behind the storefront. Other windows and the Performance preset use the six-sided street capture and local ground lighting.
+
 On Balanced and above, [office glass](window-cast.js) reflects nearby buildings using their positions, widths, depths, orientations and heights. The renderer traces the outgoing ray against a small set of nearby boxes. It approximates the reflected windows and omits small rooftop details. Performance uses the street capture and sky without the extra intersection tests.
 
 Near the player, a six-sided capture of the street supplies reflections for the paint, glass and windows. A separate mirrored camera provides wet-road reflections. On Balanced and above, a reduced-resolution pass samples nearby surfaces for contact shade and reflected colour. It checks sun, streetlamp and headlamp visibility along the view ray. The final pass combines this light with reflections and glow before mapping highlights to the display. HDR buffers use half floats where supported. The game falls back to eight-bit color on other devices.
@@ -105,6 +115,8 @@ All three presets use 3D branches and wind-driven foliage nearby. A second, ligh
 The [park paths](MAP.md) follow mapped footways. Trees leave room along each path and avoid open lawns. Grass bends near shoes and tires. Cars on soil slow down sooner when coasting, take longer to brake and lose more grip in rain. Each wheel samples the terrain separately. The same paving, grass and curbs determine the height of a planted shoe and its shadow.
 
 The crowd combines 48 profiles with different coats, accessories and walking rhythms. The crew keep their individual looks. At close range, the eyelids follow the revised curvature of each eye socket. The irises and lashes are shaded on the head mesh. They shift their gaze and adjust their sleeves while waiting. In conversations, the speaker can turn toward the listener, change their phone grip or gesture with a free hand. Quick advances blend into the next pose. At curbs, heel and toe samples guide the planted foot and the hips settle over the change in height. Some vehicles in traffic have a different body or livery. An acquired car keeps its trim and paint through a save, reload or export. Existing version 1 saves remain supported.
+
+On wet sidewalks, walkers tilt and raise [umbrellas](actors/umbrella.js) around one another, signs, walls and traffic. They can step sideways when the pavement is clear. The arm follows the handle and the canopy settles after passing the obstruction.
 
 A [moving cloud layer](sky-state.js) arrives before the rain. Its colour and position carry into office windows, car paint and puddles. Distant upper floors remain visible above the denser mist near the road. Rain streaks respond to the moving camera, passing headlights and the two nearby streetlights. A camera cut resets the motion estimate.
 

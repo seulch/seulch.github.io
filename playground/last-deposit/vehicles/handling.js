@@ -14,6 +14,7 @@ export function resetHandling(c){
   c.turnRate=c.handbrake=c.braking=c.motor=c.shiftTime=0;
   c.lateralGrip=c.steerAngle=undefined;
   c.roadWet=c.rejoin=c.softWheels=c.soil=0;
+  c.recover=0;c.disabled=c.realign=c.stranded=false;
 }
 
 // Pedals are digital on both control schemes. Blend their pressure instead
@@ -93,6 +94,19 @@ export function driveIntent(c,dt,pedal,turn,hand,parking,rain,engine){
   c.steerAngle=atan(wheelbase*c.steer*(rate+rear*.62)/max(v,.1));
   if(v<1)c.steerAngle+=(1-v)*((van?.50:.535)*c.steer-c.steerAngle);
   return c.turnRate;
+}
+
+// The closing speed of a scrape can be enormous while the actual impulse
+// is tiny. Use each vehicle's normal change of velocity in m/s instead.
+// Brakes act through the tyre solver, never by discarding the collision's
+// outgoing momentum. Only ordinary traffic can become a disabled wreck.
+export function trafficImpact(c,loss){
+  if(loss<=3||(c.task!=='traffic'&&c.task!=='patrol'))return;
+  c.brake=true;
+  c.recover=max(c.recover||0,min(c.task==='patrol'?1.1:3.3,.34+loss*.129));
+  if(c.task!=='traffic'||c.story||c.owned)return;
+  c.rejoin=0;c.realign=true;
+  if(loss>=17.5)c.disabled=true;
 }
 
 // Resume lane following only after the car has traction. Wait out a slide

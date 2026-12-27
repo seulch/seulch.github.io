@@ -1,7 +1,7 @@
-import {TrafficFlow,driveTraffic,vehicleRange,patrolPosition} from './traffic.js';
+import {TrafficFlow,driveTraffic,vehicleRange,patrolPosition,steerCar} from './traffic.js';
 import {kick,propPose,standProp,propWaiting,parkProp} from './loose-props.js';
 import * as T from 'three';
-import {carBox,diskHit,dimensions,markImpact} from './collision.js';
+import {carBox,diskHit,dimensions,markImpact,overlaps} from './collision.js';
 import {fits,settle,travel,walk,footHit,resetDynamics,tickDebris,advanceProp,advanceStrike} from './street-physics.js';
 import {places,limits,rng,snapRoad,offset,road,heading,dist,clamp,route,delta,inside,clear,blend} from './map.js';
 import {approach,advance,passengerRoute,crossesVehicle,walkAround,crewDetour} from './transfer.js';
@@ -99,15 +99,6 @@ function stride(w,a,pace,dt,limit=Infinity,life){
   const hit=walk(w,sin(dir)*step,cos(dir)*step,crew?.322:.318,life?.cars,life?.props);
   w.speed=Math.hypot(w.x-x,w.z-z)/dt;
   return hit;
-}
-// Couple steering to distance travelled. Even at full lock a stopped car
-// cannot pivot in place. Only a physical impact can spin a stationary car.
-function steerCar(c,turn,dt,emergency=false){
-  const speed=abs(c.speed);
-  const limit=min(speed/(c.type==='van'?5.75:4.88),emergency?1.83:1.36);
-  const wanted=clamp(turn*4.6,-limit,limit);
-  c.steer=blend(c.steer,speed>.16?wanted/max(.01,limit):0,emergency?11:7,dt);
-  return c.steer*limit*(c.speed<0?-1:1);
 }
 function steerLane(n,walk,dt,pace,avoid=0,life){
   const d=dist(n,n.goal);
@@ -297,6 +288,8 @@ export class StreetLife{
   }
   repair(car){
     car.hp=100;car.collision=null;car.recover=car.folded=0;
+    car.disabled=car.stranded=car.realign=false;
+    car.model.userData.hazards=false;
     if(!car.damage.length)return;
     car.damage.length=0;
     setCarDamage(car.model,car.damage);
@@ -363,7 +356,13 @@ export class StreetLife{
     const site=places[step.at],spot=site.parking;
     if(step.take){
       if(this.required&&this.required!==this.p.car)this.required.story=false;
-      for(const c of this.cars)if(c.active&&c.task!=='patrol'&&dist(c,spot)<4){
+      const incoming={...spot,type:step.take};
+      for(const c of this.cars)if(c.active&&c.task!=='patrol'&&(dist(c,spot)<4||overlaps(c,incoming))){
+        // A mission can reserve this bay after the player has caused a
+        // pileup. Retire an ambient wreck rather than stacking two cars.
+        if(c.task==='traffic'&&(c.disabled||c.stranded)){
+          c.active=c.model.visible=false;c.pending=true;continue;
+        }
         for(const along of [7,-7,13,-13,19,-19]){
           const q=offset(spot,spot.yaw,along);
           if(!fits({...q,type:c.type,yaw:c.yaw},this.cars,c))continue;
@@ -386,7 +385,8 @@ export class StreetLife{
     }
   }
   nearestCar(){
-    return this.cars.filter(c=>c.active&&c.task!=='patrol'&&abs(c.speed)<4&&c.hp>0&&dist(this.p,c)<5.1)
+    return this.cars.filter(c=>c.active&&c.task!=='patrol'&&!c.disabled&&c.hp>0&&
+      Math.hypot(c.speed,c.slip||0,(c.spin||0)*2.3)<4&&dist(this.p,c)<5.1)
       .sort((a,b)=>Number(!!b.story)-Number(!!a.story)||dist(this.p,a)-dist(this.p,b))[0];
   }
   startTransfer(t,blocked){
@@ -495,7 +495,7 @@ export class StreetLife{
   }
   moveCar(c,dt,rate){
     const before=c.folded||0;
-    if(c!==this.p.car&&(c.recover||c.spin||c.slip||c.task==='parked'))c.roadWet=wetness(this.s);
+    if(c!==this.p.car&&(c.recover||c.disabled||c.stranded||c.spin||c.slip||c.task==='parked'))c.roadWet=wetness(this.s);
     const person=!this.p.car&&!this.boarding?this.p:null,prior=person?.struck;
     const result=travel(c,dt,rate,this.cars,this.props,this.onProp,this.onCrash,person,c===this.p.car?null:this);
     if(person?.struck&&person.struck!==prior){
@@ -512,6 +512,7 @@ export class StreetLife{
     if(!involved&&dist(c,this.p)>70)return;
     if(event.material==='rail')this.ground?.rails?.hit(event);
     if(event.material==='streetlamp'||event.material==='utility pole')this.ground?.hitLamp?.(event);
+    if(!other&&event.approach>5&&this.ground?.hitGlass?.(event))this.audio.fx('glass');
     if(involved&&event.approach>2.4&&(c===player?other:c)?.task==='patrol')this.raise(max(2,this.s.heat));
     // Respond to each contact at its actual point in the sweep. A rear-end
     // collision may push a second car into a third in the same tick.
@@ -530,7 +531,6 @@ export class StreetLife{
         this.impact=.36+severity*.32;
       }else{
         car.hp=max(1,car.hp-injury(hit.loss));
-        if(hit.loss>3)car.recover=min(car.task==='patrol'?1.1:3.3,.34+hit.loss*.129);
         if(!involved&&car===c&&hit.loss>4.5){
           const gain=max(0,1-dist(car,this.p)/28);
           if(gain>.05)this.audio.fx('crash',severity*gain*.64,material,slide*gain);
@@ -544,7 +544,7 @@ export class StreetLife{
     this.flow.frame++;
     this.flow.refresh(this);
     for(const c of this.flow.pool){
-      if(!c.active||c.task!=='traffic'||c.recover>0)continue;
+      if(!c.active||c.task!=='traffic'||c.recover>0||c.disabled||c.stranded)continue;
       driveTraffic(c,this,dt,steerCar);
     }
   }
@@ -859,7 +859,9 @@ export class StreetLife{
     for(const c of this.cars){
       if(c.collision&&(c.collision.age+=dt)>1.35)c.collision=null;
       if(!c.active||c===p.car)continue;
-      if(c.recover>0&&c.task!=='parked'){
+      if(c.disabled||c.stranded){
+        c.recover=0;c.brake=true;
+      }else if(c.recover>0&&c.task!=='parked'){
         recoverTraffic(c,dt);c.brake=true;
         c.steer=blend(c.steer,0,6,dt);
         if(c.recover<=0)continue;
@@ -905,6 +907,7 @@ export class StreetLife{
       const shifted=groundCar(c.model,this.ground,c,dt);
       const driving=c===transfer?.car?transfer.elapsed>=transfer.walk:c===p.car;
       const who=driving?'player':c.task==='traffic'?'civilian':c.task==='patrol'&&(!c.foot||c.exit)?'police':null;
+      c.model.userData.hazards=c.task==='traffic'&&(c.disabled||c.stranded||c.realign&&c.recover>0);
       setCarOccupants(c.model,who,s.coat,driving&&s.crew.includes('mina'),driving&&s.crew.includes('tae'));
       if(shifted||c.task!=='parked'||c.speed||c.slip||c.collision)updateCar(c.model,dt,c.speed,c.steer,c.brake,c.task==='patrol',c.collision);
     }

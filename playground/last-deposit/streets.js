@@ -3,6 +3,7 @@ import {dippedLight} from './beam-field.js';
 import {shadeStandard,visibilityGLSL} from './street-shadows.js';
 import {places,rng} from './map.js';
 import * as streetMap from './map.js';
+import {mountScooter} from './scooter-fall.js';
 import {binDeformer} from './bin-damage.js';
 import {streetPlan,poseLoose,coexDoorFrames,freightPiers} from './street-obstacles.js';
 
@@ -239,7 +240,10 @@ class Section {
     this.positions.push(...a,...b,...c,...d);
     if(!palette.has(hex)) palette.set(hex,new T.Color(hex));
     const col=palette.get(hex);
-    for(let k=0;k<4;k++)this.colors.push(col.r,col.g,col.b);
+    for(let k=0;k<4;k++){
+      this.colors.push(col.r,col.g,col.b);
+      if(this.finishes)this.finishes.push(...(hex.coat||baseTrim));
+    }
     const [x,y,w,h]=rect,L=(x+1.3)/W,R=(x+w-1.3)/W,lo=1-(y+h-1.3)/H,hi=1-(y+1.3)/H;
     this.uvs.push(L,lo,R,lo,R,hi,L,hi);
     this.indices.push(i,i+1,i+2,i,i+2,i+3);
@@ -262,6 +266,7 @@ class Section {
     geo.setAttribute('position',new T.Float32BufferAttribute(this.positions,3));
     geo.setAttribute('color',new T.Float32BufferAttribute(this.colors,3));
     geo.setAttribute('uv',new T.Float32BufferAttribute(this.uvs,2));geo.setIndex(this.indices);
+    if(this.finishes)geo.setAttribute('finish',new T.Float32BufferAttribute(this.finishes,3));
     geo.computeBoundingSphere();
     return new T.Mesh(geo,material);
   }
@@ -905,15 +910,66 @@ function frame(section,origin,yaw=origin.yaw){
   return [local,{glow}];
 }
 
+// Satin vinyl, alloy, paint and mirror glass stay in the same draw call.
+// Capture the street in the smooth surfaces, never in the painted decals.
+const baseTrim=[.57,.11,.035];
+const finish=(color,...coat)=>Object.assign(new T.Color(color),{coat});
+function scooterPaint(map,environment){
+  const material=new T.MeshStandardMaterial({map,vertexColors:true,side:T.DoubleSide});
+  material.onBeforeCompile=shader=>{
+    shadeStandard(shader);
+    shader.uniforms.wet=environment.wet;
+    shader.uniforms.streetProbe=environment.streetProbe;
+    shader.vertexShader='attribute vec3 finish; varying vec3 coating,localPos;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+      #include <begin_vertex>
+      coating=finish;localPos=position;
+    `);
+    shader.fragmentShader='varying vec3 coating,localPos;uniform float wet;uniform samplerCube streetProbe;\n'+shader.fragmentShader
+      .replace('#include <roughnessmap_fragment>',`
+        #include <roughnessmap_fragment>
+        roughnessFactor=max(.07,coating.x*(1.-wet*.28));
+      `)
+      .replace('#include <metalnessmap_fragment>',`
+        #include <metalnessmap_fragment>
+        metalnessFactor=coating.y;
+      `)
+      .replace('#include <opaque_fragment>',`
+        vec3 eye=normalize(cameraPosition-streetPoint);
+        vec3 bounce=reflect(-eye,streetNormal);
+        float fresnel=pow(clamp(1.-abs(dot(streetNormal,eye)),0.,1.),3.);
+        float reach=length(cameraPosition-streetPoint);
+        vec2 uv=vec2(localPos.x+.63*localPos.z,localPos.y-.66*localPos.z);
+        vec2 cell=uv*vec2(185.,152.);
+        float speck=fract(52.982*fract(dot(floor(cell),vec2(.06711,.00584))));
+        float closeUp=1.-smoothstep(1.3,4.5,reach);
+        vec2 drop=fract(cell)-.5;
+        float bead=(1.-smoothstep(.011,.092,dot(drop,drop)))*step(.86,speck)*wet*closeUp;
+        bounce.xy+=drop*bead*.95;
+        vec3 glint=textureLod(streetProbe,bounce,roughnessFactor*4.4).rgb;
+        glint/=1.+.51*glint;
+        float pane=step(.84,coating.z);
+        float gloss=coating.z*(.72+fresnel*.8)+wet*(.039+.22*fresnel)+.29*bead;
+        outgoingLight*=.93+.16*(speck-.5)*closeUp;
+        outgoingLight+=glint*gloss;
+        outgoingLight=mix(outgoingLight,(glint*1.74+.021)*vec3(.8,.96,1.),pane);
+        #include <opaque_fragment>
+      `);
+  };
+  return material;
+}
+
 // Static detail close to a wall has its own short draw distance. The wheels,
 // fairings, fork and cargo case all share the sign atlas and a single mesh.
+const scooterLean=variant=>variant%2?-.073:.073;
 function courier(b,variant){
   const tau=2*Math.PI,{sin,cos,pow,abs,sign}=Math;
-  const rubber='#14181d',tyre='#1c2228',alloy='#7e8789',rim='#414c55',gunmetal='#2d3742';
-  const body=['#92a8ad','#a6382b','#234e61','#b47737'][variant%4];
+  const rubber=finish('#101316',.73,.015,.016),tyre=finish('#191c21',.71,.04,.019);
+  const alloy=finish('#9ca5a4',.28,.77,.34),rim=finish('#414c55',.34,.56,.154),gunmetal=finish('#29323b',.41,.47,.107);
+  const chrome=finish('#b1bfc2',.16,.87,.7),silver=finish('#516069',.078,.97,.98),optic=finish('#1b2738',.125,.63,.54);
+  const body=finish(['#617c85','#9b3126','#164051','#9e5d29'][variant%4],.238,.54,.325);
   const cargoColor=['#2b343d','#292d37','#35414a','#2b3a40'][variant%4];
   // A scooter rests on its side stand, just off vertical.
-  const lean=variant%2?-.073:.073,L=cos(lean),R=sin(lean);
+  const lean=scooterLean(variant),L=cos(lean),R=sin(lean);
   const turn=([x,y,z])=>[x,.064+y*L-z*R,y*R+z*L];
   const m=Object.create(Section.prototype);
   const quad=m.quad=(a,c,d,e,tint,rect)=>b.quad(turn(a),turn(c),turn(d),turn(e),tint,rect);
@@ -925,7 +981,7 @@ function courier(b,variant){
     }
   };
   // Superellipse sections give the vinyl seat and case rounded corners.
-  function skin(rows,tint,exp=1,n=10){
+  function skin(rows,tint,exp=1,n=20){
     const curve=t=>sign(t)*pow(abs(t),exp);
     let prev;
     for(const [x,y,h,w,z=0] of rows){
@@ -947,7 +1003,7 @@ function courier(b,variant){
     }
   }
   function wheel(x){
-    const y=.251,n=22;
+    const y=.251,n=32;
     const ring=(r,z)=>Array.from({length:n},(_,i)=>[x+cos(tau*i/n)*r,y+sin(tau*i/n)*r,z]);
     let prev=ring(.175,-.039);
     for(const [r,z,color] of [[.19,-.052,tyre],[.229,-.047,tyre],[.253,-.023,rubber],[.253,.023,rubber],[.229,.047,tyre],[.19,.052,tyre],[.175,.039,tyre],[.175,-.039,gunmetal]]){
@@ -996,7 +1052,7 @@ function courier(b,variant){
   part(-.219,.302*side,.022,.082,.054,.011,rim,tyre,alloy);
   // A stepped saddle and painted side panels.
   skin([[-.931,.652,0,0],[-.858,.635,.067,.122],[-.664,.587,.121,.197],[-.404,.539,.176,.202],[-.241,.485,.19,.168],[-.164,.408,.12,.152],[-.119,.332,.016,.125],[-.116,.332,0,0]],body,.63);
-  skin([[-.838,.717,0,0],[-.773,.727,.052,.148],[-.61,.726,.068,.191],[-.432,.691,.073,.188],[-.336,.674,.067,.171],[-.181,.666,.06,.144],[-.13,.657,.034,.112],[-.111,.654,0,0]],rubber,.69,12);
+  skin([[-.838,.717,0,0],[-.773,.727,.052,.148],[-.61,.726,.068,.191],[-.432,.691,.073,.188],[-.336,.674,.067,.171],[-.181,.666,.06,.144],[-.13,.657,.034,.112],[-.111,.654,0,0]],rubber,.69,24);
   for(const s of [-1,1]){
     const z=.198*s;
     quad([-.681,.615,.203*s],[-.361,.514,.209*s],[-.361,.533,.211*s],[-.681,.638,.203*s],'#b6bfba');
@@ -1013,22 +1069,65 @@ function courier(b,variant){
     tube([.65,.267,s*.088],[.599,.413,s*.088],.041,'#46515a');
     part(.575,.103*s,.377,.037,.019,.062,'#c57018',rim,alloy);
   }
-  skin([[.186,.27,0,0],[.222,.362,.104,.131],[.302,.547,.295,.173],[.396,.681,.319,.216],[.506,.77,.239,.216],[.591,.805,.159,.186],[.681,.826,.085,.151],[.71,.842,0,0]],body,.68,12);
+  skin([[.186,.27,0,0],[.222,.362,.104,.131],[.302,.547,.295,.173],[.396,.681,.319,.216],[.506,.77,.239,.216],[.591,.805,.159,.186],[.681,.826,.085,.151],[.71,.842,0,0]],body,.68,28);
   skin([[.212,.347,0,0],[.233,.447,.111,.136],[.303,.67,.206,.156],[.35,.798,.174,.165],[.388,.916,.094,.145],[.398,.937,0,0]],gunmetal,.76);
   skin([[.619,.85,0,0],[.671,.841,.082,.172],[.714,.844,.068,.143],[.74,.846,0,0]],rubber,.71);
-  skin([[.699,.845,0,0],[.718,.846,.047,.137],[.739,.849,.039,.127],[.753,.852,0,0]],'#a2bbc2',.62,12);
+  // A pair of recessed projectors. Shallow annuli leave the internal
+  // reflector and the blue-black aspheric lens visible through the bezel.
+  skin([[.702,.845,0,0],[.722,.846,.057,.144],[.739,.849,.049,.134],[.743,.851,0,0]],rim,.65,26);
+  skin([[.733,.846,0,0],[.743,.846,.047,.131],[.746,.847,.044,.126],[.746,.847,0,0]],rubber,.63,28);
+  for(const s of [-1,1]){
+    const z=s*.056;
+    const dish=(x,r)=>Array.from({length:24},(_,i)=>[x,.846+r*sin(tau*i/24),z+r*cos(tau*i/24)]);
+    join(dish(.746,.042),dish(.755,.038),chrome);
+    join(dish(.755,.038),dish(.75,.028),gunmetal);
+    join(dish(.75,.028),dish(.756,.024),alloy);
+    join(dish(.756,.024),dish(.758,.021),chrome);
+    skin([[.755,.846,.022,.022,z],[.761,.846,.02,.02,z],[.767,.846,.014,.014,z],[.77,.846,0,0,z]],optic);
+    for(let i=0;i<5;i++){
+      const a=.091+i*.006;
+      tube([.748,.837,a*s],[.748,.86,(a-.004)*s],.0019,alloy,4);
+    }
+    tube([.718,.791,.105*s],[.732,.785,.044*s],.0033,alloy);
+    tube([.732,.785,.044*s],[.732,.786,.001*s],.0033,alloy);
+    // Rolled knee-shield surround and the upper return of the footboard.
+    const trim=[[.242,.329,.142*s],[.305,.551,.18*s],[.373,.692,.21*s],[.397,.785,.21*s],
+      [.417,.909,.174*s],[.463,.972,.115*s]];
+    for(let k=1;k<trim.length;k++)tube(trim[k-1],trim[k],.007,gunmetal);
+    tube([.321,1.025,.265*s],[.301,1.017,.364*s],.03,rubber,12);
+    tube([.301,1.017,.365*s],[.298,1.015,.376*s],.031,rim,12);
+    for(let j=0;j<5;j++){
+      const a=.276+j*.017;
+      tube([.384-a*.233,1.046-a*.08,a*s],[.383-a*.233,1.046-a*.08,(a+.004)*s],.0303,tyre,10);
+    }
+  }
+  // Intake slats follow the rake of the lower nose.
+  for(let i=0;i<4;i++){
+    const y=.699-.021*i,x=.656-.020*i,w=.091-.008*i;
+    for(const s of [-1,1]){
+      tube([x,y,0],[x-.017,y+.019,s*w],.0078,rubber,7);
+      tube([x+.003,y-.005,0],[x-.013,y+.014,s*w],.0028,rim,5);
+    }
+  }
+  skin([[.661,.746,0,0],[.691,.746,.018,.022],[.696,.746,.015,.019],[.696,.746,0,0]],chrome);
+  skin([[.695,.746,.013,.016],[.698,.746,.011,.014],[.699,.746,0,0]],optic);
   // Bar, brake levers, mirror glass and curved mirror stalks.
   tube([.424,.912,0],[.363,1.06,0],.044,gunmetal);
   skin([[.268,1.019,0,0],[.315,1.036,.061,.087],[.445,1.063,.083,.162],[.515,1.079,.042,.129],[.514,1.083,0,0]],tyre,.61);
   for(const s of [-1,1]){
+    tube([.279,1.024,.074*s],[.293,1.055,.054*s],.006,rim);
+    tube([.293,1.055,.054*s],[.29,1.057,0],.006,rim);
     tube([.405,1.045,0],[.301,1.016,.345*s],.019,alloy);
     tube([.337,1.031,.216*s],[.293,1.015,.376*s],.028,rubber,7);
     tube([.388,1.033,.184*s],[.363,1.002,.373*s],.009,'#a8b4b7',5);
+    part(.364,.195*s,1.019,.058,.056,.049,gunmetal,tyre,rim);
+    part(.334,.19*s,1.037,.006,.019,.008,s<0?'#ab3829':'#989384',rim,rim);
     tube([.383,1.043,.231*s],[.454,1.188,.311*s],.011,gunmetal);
     tube([.454,1.187,.311*s],[.423,1.226,.343*s],.01,rim);
     const z=.364*s;
-    skin([[.393,1.241,0,0,z],[.401,1.245,.053,.086,z],[.449,1.246,.05,.083,z],[.479,1.245,0,0,z]],tyre,.7);
-    skin([[.388,1.245,0,0,z],[.391,1.245,.044,.073,z],[.4,1.245,0,0,z]],'#82aabb',.72);
+    skin([[.393,1.241,0,0,z],[.401,1.245,.053,.086,z],[.421,1.247,.054,.086,z],[.451,1.246,.045,.075,z],[.469,1.244,.03,.061,z],[.48,1.245,0,0,z]],tyre,.77);
+    skin([[.393,1.245,.049,.079,z],[.398,1.245,.052,.085,z],[.408,1.245,.055,.087,z]],rim,.73);
+    skin([[.386,1.245,0,0,z],[.387,1.245,.033,.059,z],[.389,1.245,.044,.074,z],[.398,1.245,.045,.078,z]],silver,.76,24);
     tube([.608,.799,.145*s],[.629,.81,.179*s],.024,'#e89a27');
     tube([.536,.664,.179*s],[.604,.787,.179*s],.008,rim,5);
     for(let j=0;j<3;j++){
@@ -1059,6 +1158,17 @@ function courier(b,variant){
   m.wall(-1.099,0,0,.373,.857,.042,'#c4472c');
   m.wall(-1.1,0,0,.321,.97,.145,'#dde6e3',delivery);
   part(-1.103,0,1.129,.028,.08,.116,gunmetal,alloy,alloy);
+  part(-1.119,0,1.158,.007,.066,.033,rim,alloy,rim);
+  part(-1.123,0,1.137,.009,.047,.017,tyre,alloy,rim);
+  for(const s of [-1,1]){
+    part(-1.099,.188*s,.845,.009,.017,.317,gunmetal,rim,rim);
+    for(const y of [.874,1.122])tube([-1.112,y,.188*s],[-1.116,y,.188*s],.005,alloy);
+    for(let i=0;i<6;i++)part(-.865+i*.042,s*.239,.858,.022,.012,.007,tyre,rim,gunmetal);
+    for(let i=0;i<8;i++){
+      const z=(.01+i*.021)*s;
+      part(-1.101,z,.858,.005,.005,.04,'#df7040',rim,alloy);
+    }
+  }
   b.flat(-.123,0,2.399,.937,.072,'#121a22',contact);
 }
 
@@ -1185,13 +1295,14 @@ export async function dressStreets(world,environment){
   for(const {frame:q,scooter,cartons,variant} of plan.clutter){
     const section={mesh:new Section(),shadow:new Section(),motion:q.motion};
     const local=frame(section,{x:0,z:0,yaw:0})[0];
-    if(scooter)courier(local,variant);
+    if(scooter){section.mesh.finishes=[];section.lean=scooterLean(variant);courier(local,variant);}
     else recycling(local,cartons,variant);
     clutter.push(section);
   }
   const geometry=[];
   const painted=new T.MeshStandardMaterial({map:material.map,vertexColors:true,side:T.DoubleSide,roughness:.42,metalness:.22});
   painted.onBeforeCompile=shadeStandard;
+  const lacquer=scooterPaint(material.map,environment);
   const ambientOcclusion=new T.ShaderMaterial({
     transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
     vertexShader:`varying vec2 d;
@@ -1203,35 +1314,13 @@ export async function dressStreets(world,environment){
       }`
   });
   for(const item of clutter){
-    const group=item.body=item.mesh.build(painted);
+    const group=item.body=item.mesh.build(item.mesh.finishes?lacquer:painted);
     group.layers.enable(2);polish(group.geometry);
     item.contact=item.shadow.build(ambientOcclusion);
     group.name=item.motion.kind;
     if(group.name==='recycling bin')group.userData.foldBin=binDeformer(group.geometry,item.motion);
-    // A scooter settles where two different points support its weight.
-    // Find the tilt where the lower frame and upper hardware both touch
-    // the pavement. The kickstand makes the two sides asymmetric.
     if(item.motion.kind==='delivery scooter'){
-      const pos=group.geometry.attributes.position;
-      item.motion.rest=[-1,1].map(sign=>{
-        function floor(angle){
-          const c=Math.cos(angle),s=sign*Math.sin(angle);
-          let lower=Infinity,upper=Infinity;
-          for(let i=0;i<pos.count;i++){
-            const y=pos.getY(i),level=y*c-pos.getZ(i)*s;
-            if(y<.6)lower=Math.min(lower,level);
-            else upper=Math.min(upper,level);
-          }
-          return {lower,upper,lift:.062-Math.min(lower,upper)};
-        }
-        let lo=0,hi=1.56;
-        for(let i=0;i<12;i++){
-          const angle=(lo+hi)/2,{lower,upper}=floor(angle);
-          if(lower<upper)lo=angle;else hi=angle;
-        }
-        const heights=Array.from({length:25},(_,i)=>floor(lo*i/24).lift);
-        return {angle:lo,heights};
-      });
+      group.userData.foldBars=mountScooter(group.geometry.attributes.position,item.motion,item.lean);
     }
     street.add(group,item.contact);
     poseLoose(group,item.contact,item.motion,0);

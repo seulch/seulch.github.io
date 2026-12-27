@@ -1,9 +1,26 @@
 // Match panel displacement and material damage with one static vertex tag.
 // Saves only carry impacts. Panel geometry is rebuilt from the undamaged mesh.
-export const parts={frame:0,lid:1,core:2,grille:3,plate:4,lamp:5,splitter:6,pipe:7,slat:8};
+export const parts={frame:0,lid:1,core:2,grille:3,plate:4,lamp:5,splitter:6,pipe:7,slat:8,apron:9,radiator:10,bowl:11,trim:12};
 const {min,max,abs,sign}=Math;
 const ramp=t=>t<0?0:t>1?1:t*t*(3-2*t);
 const ridge=(x,a,b)=>max(0,1-abs(x)/(x<0?a:b));
+
+// One centreline shared by the broken grille, bumper skin and the
+// displaced slats. Select the deepest normal hit, independent of save order.
+function mountLine(x,side){
+  return max(-.376,min(.376,x*.748+.053*side));
+}
+
+export function tornMount(marks,L,out){
+  let depth=0,x=0;
+  for(const d of marks){
+    if(d.z!==L)continue;
+    const energy=d.depth*(1-.67*d.slide);
+    if(energy>depth||energy===depth&&d.x<x){depth=energy;x=d.x;}
+  }
+  const side=x<-.035?-1:1;
+  out.set(mountLine(x,side),side,ramp((depth-.174)/.208),x);
+}
 
 // Resolve a rail hit into shortening, one major hinge and a smaller return
 // bend. The creases run obliquely across the sheet from the point of impact.
@@ -17,6 +34,10 @@ export function endPress(mark,{W,L,van,axle},src,dst,panels){
   const shift=side*(.08+.19*abs(mark.x)/W);
   const load=u=>1-ramp((abs(u)/width-flat)/(1-flat));
   const registration=front?(van?.483:.397):.494;
+  // Brackets pull out only after the bumper absorber bottoms out. Scrapes
+  // and parking taps retain the original elastic response and all fasteners.
+  const failure=ramp((mark.depth-.159)/.186)*(1-.91*mark.slide);
+  const root=mountLine(mark.x,side);
   const tilt=yieldRatio*(.108+abs(mark.x)*.23)*side;
   for(let i=0,j=0;i<src.length;i+=3,j++){
     const x=src[i],y=src[i+1],z=src[i+2];
@@ -33,6 +54,7 @@ export function endPress(mark,{W,L,van,axle},src,dst,panels){
     const shortened=1-ramp(travel);
     const crush=mark.depth*sheet*patch*shortened*(1-.94*arch);
     let dx=crush*u*.083,dy=-crush*.028,dz=-crush*.925;
+    const shear=crush*failure;
     if(part===parts.lid){
       const t=max(0,inboard)/hood,k=u*side;
       const hinge=.399+.107*k-.141*abs(k-.16);
@@ -45,13 +67,22 @@ export function endPress(mark,{W,L,van,axle},src,dst,panels){
       const edge=ramp((abs(x)-W*.62)/.173);
       const pinch=ridge(t-.183+.27*k,.094,.109)*ridge(k+.09,.41,.69);
       dy=crush*.015+buckle*(.096+.607*crest+.157*fold-.162*corner+.093*shift*x-.136*pinch);
-      dy*=1-.49*edge;
+      // A diagonal crease where the skin folds against the front rail.
+      // Outboard corners remain pinned to the adjacent inner wing.
+      const dogleg=ridge(t-.23+.171*k-.214*abs(k-.104),.084,.079);
+      const crushRib=ridge(k+.126-.64*t,.063,.154)*ridge(t-.41,.251,.258);
+      dy+=shear*(.149*dogleg-.182*crushRib);
+      dy*=1-(.49+.33*failure)*edge;
+      dx-=shear*.057*dogleg*side;
       dz+=buckle*(.092-.091*crest-.059*corner);
       dx-=buckle*(.056*corner+.045*crest)*side;
-    }else if(part===parts.core){
+    }else if(part===parts.core||part===parts.radiator){
       // Cooling fins stand behind the remaining cross member.
       dz-=crush*.037;
       dy-=crush*.043;
+      const pleat=ridge(u*side+.26*(y-.45)-.11,.251,.167);
+      dz-=shear*(.043+.064*pleat);
+      dy-=shear*(.049*pleat+.042*u*side);
     }else if(part===parts.plate){
       // The stamped plate kinks once along the nearest crushed fixing and
       // hangs by the opposite screw. Its lettering stays on its bracket.
@@ -62,17 +93,46 @@ export function endPress(mark,{W,L,van,axle},src,dst,panels){
       dz=-min(.928*force,crush*.92)+severity*yieldRatio*(fold*.135-.019);
       dy=-severity*(.047+.074*yieldRatio)-x*tilt*load(-mark.x*.71);
       dx=severity*(.057*side+tilt*(y-registration));
-    }else if(part===parts.lamp){
+    }else if(part===parts.lamp||part===parts.bowl){
       // The lamp carrier pivots at the outboard mounting tab. The optic
       // bowls, lens, DRL and reflector move as one assembly.
       const lean=(.75-abs(x))*yieldRatio;
       dy-=crush*(.07+lean*.31)*yieldRatio;
       dz+=crush*(.021+.08*lean);
       dx-=crush*.047*sign(x)*yieldRatio;
+      if(!front&&abs(x)<.316){
+        const joint=ridge(u-.096*side,.19,.116);
+        dy-=shear*(.046*joint+.067*side*x);
+        dz-=shear*.043*joint;
+      }
+      if(part===parts.bowl&&shear>0){
+        // Three separate cups release at different fixings. Keep the
+        // pivot of the powered outermost module close to the carrier.
+        const index=max(0,min(2,Math.round((abs(x)-.459)/.101)));
+        const local=abs(x)-(.459+.101*index);
+        const tilt=(index===1?-.79:index===0?.56:.21)*(x>0?1:-1);
+        const loose=(index===1?.83:index===0?.48:.16)*shear;
+        dy+=loose*(-.079+2.6*tilt*local);
+        dx-=loose*(.021+1.87*tilt*(y-(van?.767:.642)))*sign(x);
+        dz-=loose*(.041+1.3*tilt*local);
+      }
     }else if(part===parts.splitter){
       const flex=ridge(u-.24*side,.47,.28);
       dy-=crush*yieldRatio*(.045+.108*flex);
       dz+=crush*yieldRatio*.027;
+      const flop=ridge((x-root)*side-.192,.34,.464);
+      // A torn chin hangs from the outer screws. It springs slightly
+      // forward of the load beam but never outside the intact envelope.
+      dy-=shear*(front?.139:.079)*flop;
+      dz+=shear*(.092*flop-.053*ridge(x-root,.09,.157));
+      dx-=shear*.047*side*flop;
+      if(!front){
+        // Broken diffuser ribs yaw away from the buckle in the valance.
+        const skirt=ridge(u+.077,.44,.67);
+        dx+=shear*.079*side*skirt;
+        dz+=shear*.061*skirt;
+        dy+=shear*.073*skirt;
+      }
     }else if(part===parts.pipe){
       const force=mark.depth*load(sign(x)*.55-mark.x);
       dy=-force*.084;dz=-force*.838;dx=force*.085*side;
@@ -85,11 +145,23 @@ export function endPress(mark,{W,L,van,axle},src,dst,panels){
       // uniformly from the wheels to the top of the fender.
       dy+=torn*(.074*joint-.078*upper-.031*beam);
       dz-=torn*(.044*joint-.019*beam);
+      if(front&&shear>0){
+        const fold=ridge((x-root)*side+.34*(y-.277),.231,.177);
+        const seam=ridge((x-root)*side-.292+.154*(y-.36),.147,.141);
+        const corner=ridge(abs(x)-.662,.238,.158);
+        const wrap=ramp((y-.126)/.19)*(1-ramp((y-.446)/.28));
+        const split=ramp((y-.188)/.286)*(1-ramp((y-.636)/.127));
+        dz-=shear*wrap*(.104*fold+.041*seam);
+        dy+=shear*(.047*fold-.062*seam-.11*corner)*split;
+        dx-=shear*(.078*fold-.026*seam)*side*wrap*ramp(abs(x)/.137);
+      }
       if(part===parts.slat){
         const k=Math.floor((y-.035)*24);
         const kink=ridge(u-.074*side*(k%4-2),.19,.265);
-        dy+=torn*((k%3-1)*.111*kink-.062);
-        dz+=torn*.068*kink;
+        const end=(x-root)*side;
+        const tongue=ridge(end+.013*(k%4),.42,.36);
+        dy+=torn*((k%3-1)*.111*kink-.062)+shear*tongue*(end<0?-.098:.044);
+        dz+=torn*.068*kink+shear*tongue*(end<0?.128:.036);
       }
     }
     dst[i]+=dx;

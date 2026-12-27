@@ -223,3 +223,22 @@ export function witnessPose(event,out={}){
   out.variation=temper;
   return out;
 }
+
+// The projected canopy may clear its neighbour while the shaft passes
+// through the carrier's temple. Limit the turn to the tangent from palm to
+// head. Both scratch vectors use the same body space as the shaft.
+export function clearShaft(direction,head,scale,away){
+  const distance=Math.max(.001,head.length());
+  const limit=Math.min(.97,.159*scale/distance),axial=Math.sqrt(1-limit*limit);
+  head.multiplyScalar(1/distance);
+  const toward=head.dot(direction);
+  if(toward<=axial)return;
+  away.copy(direction).addScaledVector(head,-toward);
+  // Bias an almost central aim back toward vertical so a small change of
+  // pitch cannot instantly swing the shaft around the other side of the head.
+  const bias=.32*(1-ramp(away.length(),.04,.26));
+  away.y+=bias;
+  away.addScaledVector(head,-head.y*bias);
+  if(away.lengthSq()<1e-10)away.set(0,0,1).addScaledVector(head,-head.z);
+  direction.copy(head).multiplyScalar(axial).addScaledVector(away.normalize(),limit).normalize();
+}

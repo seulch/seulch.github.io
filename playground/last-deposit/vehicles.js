@@ -447,7 +447,11 @@ function carMaterial(uniforms,sport,glazing=false) {
           // A released bonnet rises over several frames. Its cross members
           // already touch the obstacle at the shortened contact plane.
           float rise=max(0.,position.y-restPanel.y);
-          transformed.y+=rise*smoothstep(.013,.047,rise)*(position.z>0.?buckle.x:buckle.y);
+          float rebound=position.z>0.?buckle.x:buckle.y;
+          transformed.y+=rise*smoothstep(.013,.047,rise)*rebound;
+          // The loosened tray oscillates about its clips, with less travel
+          // than a released lid. Keep the bumper contact plane stationary.
+          if(panelKind==6.)transformed.y+=.48*min(0.,vBend.y)*rebound;
         #endif
         vWheelAO=1.;
         #ifdef USE_INSTANCING
@@ -463,12 +467,12 @@ function carMaterial(uniforms,sport,glazing=false) {
       `);
     shader.fragmentShader = panel + `
       uniform vec3 bodyColor;
-      uniform vec4 signals;
+      uniform vec4 signals,rupture;
       uniform vec2 halfSize;
       uniform vec4 hits[${zones}],abrasion,bulbs;
       uniform int hitCount;
       uniform vec4 interior;
-      uniform float driveLights;
+      uniform float driveLights,hazardFlash;
       uniform vec4 bladePitch;
       uniform vec2 sweep;
       uniform float streetStrength, rainFilm;
@@ -861,6 +865,13 @@ function carMaterial(uniforms,sport,glazing=false) {
               outgoingLight=rearColor*vec3(.78,.88,.94)+vec3(.007,.012,.014);
             }
           }
+          // Outer strips double as hazard indicators. Apply the broken
+          // lens and LED circuitry afterwards, including at traffic LOD.
+          if(hazardFlash>.0&&id>.5&&id<2.5&&abs(vPanel.x)>.538&&abs(vPanel.z)>halfSize.y-.43){
+            vec2 pair=vPanel.z>0.?bulbs.xy:bulbs.zw;
+            float flash=hazardFlash*(vPanel.x>0.?pair.x:pair.y);
+            outgoingLight=mix(outgoingLight,vec3(5.8,1.13,.017),flash);
+          }
           if(hitCount>0&&(windowPane||id>.5)){
             for(int i=0;i<${zones};i++){
               if(i>=hitCount)break;
@@ -1050,6 +1061,7 @@ function lowerBody(b, spec) {
     }
   }
   b.box(0,sill+.06,0,2*(W-.178),.115,2*L-.1,gap);
+  b.section(panel.apron);
   // Fascia end faces close the two mirrored, swept panels.
   for (const sign of [-1,1]) {
     const z = sign*L, t = top(z), w = width(z);
@@ -1289,12 +1301,52 @@ function greenhouse(b,spec,panes) {
 // Carrier, reinforcement, hoses and inner boot opening. The fins and
 // brackets sit below the intact lid and become visible when it buckles.
 // These sections are part of the existing opaque shell, including its LOD.
-function engineBay(b,{L,W,van,top}){
+function engineBay(b,{L,W,van,top,width}){
   b.section(panel.core);
   const front=L-.197,cap=top(front)-.072,low=cap-.194;
   const blackSteel=finishes(0x182029,.49,.57,.15);
   const pressed=finishes(0x48505a,.42,.64,.15);
   const zinc=finishes(0x737573,.34,.7,.16);
+  // An opaque boot channel is exposed where the tailgate lifts off
+  // its weatherstrip, especially on a corner strike.
+  if(!van)for(const s of [-1,1]){
+    const seam=[.01,.078,.129,.266,.41].map(d=>{
+      const z=d-L,h=top(z),w=width(z);
+      return [[s*w*.84,h-.042,z],[s*w*.739,h-.066,z],
+        [s*w*.642,h-.074,z],[s*w*.61,h-.24,z]];
+    });
+    b.grid(seam,blackSteel,s>0);
+    b.grid(seam,blackSteel,s<0);
+  }
+  // Turn the wing returns down and in behind the headlamps. The pressed
+  // inner wings occlude the road and arch through the popped hood gap.
+  for(const s of [-1,1]){
+    const wing=[.022,.076,.158,.23,.365,.508,.677].map(d=>{
+      const z=L-d,w=width(z),h=top(z);
+      return [[s*w*.836,h-.036,z],[s*w*.764,h-.042,z],
+        [s*w*.736,h-.079,z],[s*w*.644,h-.093,z],[s*w*.638,.44,z]];
+    });
+    b.grid(wing,blackSteel,s>0);
+    b.grid(wing,blackSteel,s<0);
+    b.line(wing.map(r=>r[1]),.008,rubber);
+  }
+  // A folded impact beam sits ahead of the lower condenser. Corrosion
+  // and the heat exchanger's fine cores are shaded on these actual surfaces.
+  b.section(panel.radiator);
+  const course=(y,depth,w)=>Array.from({length:17},(_,i)=>[(i-8)*w/8,y,L-depth]);
+  const levels=[.152,.251,.336,.399,.507,.579,van?.778:.684];
+  b.grid(levels.map(y=>course(y,.154,.699)),gap,true);
+  b.grid(levels.slice(1,6).map(y=>course(y,.121,.558)),pressed,true);
+  b.section(panel.core);
+  b.grid([[.319,.092],[.331,.065],[.347,.067],[.369,.085],[.391,.068],[.412,.068],[.424,.1]]
+    .map(([y,d])=>course(y,d,.607)),blackSteel,true);
+  for(const s of [-1,1]){
+    b.box(s*.406,.361,L-.076,.032,.259,.027,pressed);
+    b.box(s*.406,.387,L-.051,.044,.036,.025,graphite);
+    b.box(s*.406,.387,L-.036,.016,.013,.009,zinc);
+    b.line([[s*.464,.498,L-.085],[s*.391,.45,L-.064],[s*.327,.423,L-.049],
+      [s*.212,.413,L-.051],[s*.124,.475,L-.093]],.008,rubber);
+  }
   b.box(0,cap-.146,front-.175,1.24,.214,.367,black);
   b.box(0,cap-.119,front-.011,1.117,.18,.038,gap);
   // A recessed row of cooling fins, with straps over the core.
@@ -1384,7 +1436,7 @@ function details(b,spec,panes) {
     b.box(0,lerp(bottom,grilleH,i/7),L+.014,w*1.934,.012,.008,satin);
   }
   for (const s of [-1,1]) {
-    b.section(panel.frame);
+    b.section(panel.trim);
     const intake = crossover?[[.583,bottom],[.781,bottom+.012],[.783,.552],[.666,.552]]:
       liftback?[[.634,.306],[.77,.322],[.78,.532],[.733,.528]]:[[.571,bottom],[.771,bottom+.009],[.787,.468],[.639,.455]];
     const orient = points => s>0 ? points : points.map(([x,y])=>[-x,y]).reverse();
@@ -1413,6 +1465,7 @@ function details(b,spec,panes) {
     guide(day,.0095,led,.043,1);
     // Three recessed, concentric projector bowls. Thin glass over the entire
     // aperture catches long building highlights without washing out the dark gaps.
+    b.section(panel.bowl);
     for(let i=0;i<3;i++){
       const x=s*(.459+i*.101),y=h+.009-.001*i;
       const ring=(w,r,d)=>Array.from({length:15},(_,k)=>{
@@ -1429,6 +1482,7 @@ function details(b,spec,panes) {
       b.primitive(lensBulb,new V(x,y,L+.039),new V(.023,.014,.016),projector,rotation.identity());
       b.box(x,y+.03,L+.039,.066,.003,.008,chrome);
     }
+    b.section(panel.lamp);
     for(const rear of [false,true]){
       const corners=orient(rear?outlineBack():front);
       const row=(q,r)=>Array.from({length:9},(_,k)=>{
@@ -1507,6 +1561,16 @@ function details(b,spec,panes) {
     }
   }
   b.section(panel.splitter);
+  // The outer chin clips bridge the moving lip to the valance. Their
+  // height leaves the broken lower pieces attached even at maximum droop.
+  for(const s of [-1,1]){
+    const tabs=[.248,.381,.598,.661,.721,.777].map(x=>{
+      const z=L-.024-.108*(x-.24);
+      return [[s*x,sill+.021,z],[s*x,sill+.056,z+.003],[s*x,sill+.14,z-.014]];
+    });
+    b.grid(tabs,graphite,s<0);
+    b.grid(tabs,graphite,s>0);
+  }
   b.box(0,sill+.028,L-.009,1.61,.048,.114,black);
   b.box(0,sill+.027,L+.052,1.52,.014,.014,hero?cyan:satin);
   b.section(panel.frame);
@@ -1604,7 +1668,7 @@ function details(b,spec,panes) {
     }
   }
   b.pipesEnd=b.pos.length;
-  b.section(panel.frame);
+  b.section(panel.splitter);
   if (sport) {
     // Sculpted black diffuser with restrained ribs and a woven sill.
     const arch=(lift,d,w)=>Array.from({length:15},(_,i)=>{
@@ -1621,6 +1685,7 @@ function details(b,spec,panes) {
       b.grid([left,right],graphite);
       for(const face of [left,right])b.grid([face,face.map(([u,v])=>[u,v,-L+.038])],black,face===left);
     }
+    b.section(panel.lid);
     // Boot lip for the hero, adjustable wing with endplates for the tuner.
     const z = -L+.166;
     if (tuned&&!spec.hatch) {
@@ -1640,6 +1705,7 @@ function details(b,spec,panes) {
       b.line(arc(.031,-.059,.764),.003,satin);
     }
   }
+  b.section(panel.frame);
   if (van) {
     for(const s of [-1,1]) {
       if(!spec.delivery)b.box(s*.653,roof+.011,-.246,.045,.066,2.757,satin);
@@ -1798,14 +1864,14 @@ function lensGlow({L,van}) {
   return g;
 }
 
-function glowMaterial({signals,driveLights,bulbs}) {
+function glowMaterial({signals,driveLights,bulbs,hazardFlash}) {
   return new THREE.ShaderMaterial({
-    uniforms:{signals,driveLights,bulbs},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+    uniforms:{signals,driveLights,bulbs,hazardFlash},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
     vertexShader:`
       varying vec2 lens;
       varying vec4 tint;
       uniform vec4 signals,bulbs;
-      uniform float driveLights;
+      uniform float driveLights,hazardFlash;
       void main() {
         vec4 p = modelViewMatrix * vec4(position,1.);
         vec3 normalView = normalMatrix * vec3(0.,0.,sign(position.z));
@@ -1813,7 +1879,8 @@ function glowMaterial({signals,driveLights,bulbs}) {
         lens = uv;
         tint = position.z>0. ? vec4(.63,.83,1.,.30) : vec4(1.,.044,.017,.29+.45*signals.x);
         vec2 pair=position.z>0.?bulbs.xy:bulbs.zw;
-        tint.a *= facing*(.09+.91*driveLights)*(position.x>0.?pair.x:pair.y);
+        tint=mix(tint,vec4(1.,.218,.009,.47),hazardFlash);
+        tint.a *= facing*max(hazardFlash,.09+.91*driveLights)*(position.x>0.?pair.x:pair.y);
         gl_Position = projectionMatrix*p;
       }
     `,
@@ -2023,6 +2090,7 @@ export function makeCar(type='sedan',color=0x415477,fleetIndex,savedTrim) {
   const uniforms = {
     bodyColor: { value:new THREE.Color(restored?.color ?? fleetPaint(style,fleetIndex) ?? arguments[1] ?? colors[type] ?? color) },
     signals: { value:new THREE.Vector4() },
+    rupture: { value:new THREE.Vector4() },
     halfSize:{value:new THREE.Vector2(spec.W,spec.L)},
     hits:{value:Array.from({length:zones},()=>new THREE.Vector4())},
     abrasion:{value:new THREE.Vector4()},
@@ -2031,6 +2099,7 @@ export function makeCar(type='sedan',color=0x415477,fleetIndex,savedTrim) {
     bulbs:{value:new THREE.Vector4(1,1,1,1)},
     interior: { value:new THREE.Vector4() },
     driveLights: { value:1 },
+    hazardFlash: { value:0 },
     sweep: {value:new THREE.Vector2(1,0)},
     cockpitView:{value:0},rearView:{value:null},cabinMap:{value:null},
     mirrorFold:{value:new THREE.Vector4(0,0,spec.W-.116,spec.van?1.49:.844)},
@@ -2170,6 +2239,7 @@ export function updateCar(group,dt,speed,steer,braking,siren=false,collision=nul
   const spring=collision&&collision.age<.69&&abs(collision.forward)>.42?
     recoil(collision.age)*min(1,collision.severity*1.4):0;
   uniforms.buckle.value.set(spring&&collision.forward>0?spring:0,spring&&collision.forward<0?spring:0);
+  uniforms.hazardFlash.value=group.userData.hazards===true&&(state.time*1.4)%1<.49?1:0;
   const pulse = (state.time*2.9)%1;
   const flash = siren && (pulse%.5 < .136 || (pulse%.5 > .201 && pulse%.5 < .339));
   uniforms.signals.value.set(braking?1:0,flash && pulse<.5?1:0,flash && pulse>=.5?1:0,speed<-.55?1:0);

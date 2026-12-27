@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {dimensions} from '../collision.js';
-import {bumperProfile,endPress,parts,recoil} from '../vehicles/crumple.js';
+import {bumperProfile,endPress,parts,recoil,tornMount} from '../vehicles/crumple.js';
 
 const car={...dimensions('hero'),axle:1.41,van:false};
 const impact={x:0,z:car.L,depth:.406,span:1.25,slide:0};
@@ -64,4 +64,50 @@ test('bumper profiles include triangle crossings, merge lenses and reset after a
   bumperProfile(result,car,panel,[0,1,2]);
   assert.equal(result.frontProfile,front);
   assert.ok(front[17]<z&&rear[10]<z-.56);
+});
+
+test('only a severe normal load tears front mounts, using the same centre after reloading',()=>{
+  const read=marks=>{
+    let out;
+    tornMount(marks,car.L,{set:(...a)=>out=a});
+    return out;
+  };
+  const corner={...impact,x:-.534}, rear={...impact,z:-car.L}, weaker={...impact,x:.381,depth:.28};
+  assert.equal(read([])[2],0);
+  for(const d of [rear,{...impact,depth:.103},{...impact,slide:1},{...impact,x:car.W,z:1.37}]){
+    assert.equal(read([d])[2],0);
+  }
+  const a=read([corner,rear,weaker]);
+  assert.deepEqual(a,read(structuredClone([weaker,rear,corner])));
+  assert.ok(a[0]<0&&a[1]===-1&&a[2]===1&&a[3]===corner.x);
+  const opposed={...corner,x:-corner.x};
+  assert.deepEqual(read([corner,opposed]),read([opposed,corner]));
+});
+
+test('the condenser stays recessed while a loose lower lip pivots about its outer mounts',()=>{
+  const {L}=car;
+  for(const dir of [1,-1]){
+    const mark={...impact,x:dir*.061};
+    const skin=point([dir*.096,.37,L],parts.apron,mark);
+    const core=point([dir*.096,.37,L-.12],parts.radiator,mark);
+    const loose=point([dir*.31,.167,L+.04],parts.splitter,mark);
+    const pin=point([dir*.765,.167,L+.04],parts.splitter,mark);
+    assert.ok(core[2]-.12<skin[2]-.046);
+    assert.ok(loose[1]<pin[1]-.049);
+    assert.ok(loose[2]<-.23&&pin[2]<0);
+    const tap=point([dir*.31,.167,L+.04],parts.splitter,{...mark,depth:.041});
+    assert.ok(Math.abs(tap[1])<.004);
+  }
+});
+
+test('a released projector moves separately from its housing and leaves the opposite lamp untouched',()=>{
+  const mark={...impact,x:.565,span:.74};
+  const bowl=[.56,.641,car.L-.02];
+  const shell=point(bowl,parts.lamp,mark);
+  const loose=point(bowl,parts.bowl,mark);
+  assert.ok(loose[1]<shell[1]-.018);
+  assert.ok(loose[2]<shell[2]-.009);
+  assert.deepEqual([...point([-.56,.641,car.L-.02],parts.bowl,mark)],[0,0,0]);
+  const gentle={...mark,depth:.056};
+  assert.deepEqual(point(bowl,parts.bowl,gentle),point(bowl,parts.lamp,gentle));
 });

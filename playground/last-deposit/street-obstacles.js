@@ -1,5 +1,6 @@
 // Static outdoor layout, shared by the renderer and the physical map.
 // No graphics library, DOM or mutable random state is required.
+import {bendAmount} from './scooter-fall.js';
 import {hotelStiles} from './concourse.js';
 import {crossingRails} from './crossing-rails.js';
 import {parkClearing} from './parkways.js';
@@ -404,13 +405,20 @@ export function poseLoose(model,shadow,motion,baseY){
   model.scale.y=model.scale.x*(1-squeeze*(1-(.097+.029*skew)/motion.height)+.14*fold);
   model.scale.z=model.scale.x*(1-.24*squeeze+.10*skew);
   model.position.set(x+.049*skew,baseY+lift*(1-flatten)+squeeze*.042,z);
-  model.rotation.set(tilt*(1-flatten)+.082*skew,yaw+.29*skew,.079*skew,'YXZ');
+  const bars=model.userData?.foldBars;
+  if(bars){
+    bars(tilt);
+    const roll=motion.rest[tilt>0?1:0].roll*bendAmount(abs(tilt));
+    model.rotation.set(tilt,yaw,roll,'YZX');
+  }else model.rotation.set(tilt*(1-flatten)+.082*skew,yaw+.29*skew,.079*skew,'YXZ');
   if(shadow){
     shadow.position.set(x,baseY,z);
     shadow.rotation.y=yaw;
+    if(bars)shadow.scale.z=1+.55*abs(sin(tilt));
     if(hit){
-      shadow.position.x+=sin(yaw)*sin(tilt)*.29;
-      shadow.position.z+=cos(yaw)*sin(tilt)*.29;
+      const offset=sin(tilt)*(bars?.696:.29);
+      shadow.position.x+=sin(yaw)*offset;
+      shadow.position.z+=cos(yaw)*offset;
     }
   }
 }

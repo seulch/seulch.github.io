@@ -2,6 +2,7 @@
 // Coordinates are measured from the centre of the closed hand, in metres.
 import * as T from 'three';
 import {shadeStandard} from '../street-shadows.js';
+import {clearShaft} from './pedestrians.js';
 
 const {sin,cos,PI,exp,max,min,abs}=Math;
 const {clamp,smoothstep}=T.MathUtils;
@@ -229,6 +230,7 @@ function curl(r,side,amount){
   mesh.geometry=pair[side];mesh.morphTargetInfluences[0]=amount;
 }
 
+const gripPoint=new V(),carry=new V(),wanted=new V(),skull=new V(),away=new V();
 const up=new V(0,1,0),pole=new V(),q=new Q(),palm=new Q(),bodyQ=new Q(),correction=new Q();
 const point=new V(),offset=new V(),other=new V(),rot=new T.Euler();
 function release(group,r,u,dt){
@@ -261,6 +263,20 @@ function release(group,r,u,dt){
   curl(r,u.side,max(0,1-9*t));
 }
 
+// Convert a point on the posed upper body to the walker's local space.
+function fromChest(out,r){
+  const {Chest,Spine,Pelvis}=r.bones;
+  out.applyQuaternion(Chest.quaternion).add(Chest.position);
+  out.applyQuaternion(Spine.quaternion).add(Spine.position);
+  out.applyQuaternion(Pelvis.quaternion).add(Pelvis.position);
+  return out.set(out.x*r.width,out.y*r.scale,out.z*r.scale);
+}
+
+function gripPosition(out,r,pivot,palm,d){
+  out.copy(pivot).add(offset.set(-.027*d,-.063,.004).multiplyScalar(r.model==='mina'?.89:1).applyQuaternion(palm));
+  return fromChest(out,r);
+}
+
 export function carryUmbrella(group,r,dt,reachHand,wristPose,grain,probe,wet){
   const data=group.userData;
   const id=clamp(data.umbrella|0,0,dyes.length);
@@ -286,7 +302,7 @@ export function carryUmbrella(group,r,dt,reachHand,wristPose,grain,probe,wet){
       mesh.name='Rain umbrella';
       mesh.receiveShadow=true;
       group.add(mesh);
-      u=r.rainGear={mesh,side:r.style>.73?0:1,open:0,panic:0,from:new V(),turn:new Q(),finish:new Q()};
+      u=r.rainGear={mesh,side:data.rainSide>0?0:1,open:0,panic:0,from:new V(),turn:new Q(),finish:new Q()};
     }else{
       u.mesh.geometry=geometry;
       u.mesh.updateMorphTargets();
@@ -316,11 +332,36 @@ export function carryUmbrella(group,r,dt,reachHand,wristPose,grain,probe,wet){
   const x=d*(.229+.025*r.style+.013*panic+.008*wind)+.009*sway;
   const y=.011+.046*r.style+.016*panic+.007*sin(r.time*2.23)-.52*moving*walk*cos(gait*2-.28);
   const z=.187+.029*r.style+.052*sprint+.036*panic+moving*sway+.109*(1-spread);
+  // The elbow absorbs part of the displacement. Keep the handle forward
+  // of the face when the shaft has to cross to the other shoulder.
+  const path=data.shelter||(!id?u.path:null);
+  const dx=path?path.x-path.restX:0,dz=path?path.z-path.restZ:0;
+  const c=cos(group.rotation.y),s=sin(group.rotation.y);
+  const size=Math.hypot(dx,dz);
+  const active=min(1,size*10);
+  const targetX=path?path.x*c-path.z*s:.16*d;
+  const targetZ=path?path.x*s+path.z*c:.16;
+  // A recycled walker starts with the correct clearance for the new
+  // location. Subsequent poses ease in and trail off more slowly.
+  if(!u.path||u.path!==path){
+    u.adjust=active;u.lift=path?.raise||0;u.x=targetX;u.z=targetZ;
+  }else{
+    const advance=dt?1-exp(-dt*(active>u.adjust?16:9)):1;
+    u.adjust+=(active-u.adjust)*advance;
+    u.lift+=((path?.raise||0)-u.lift)*advance;
+    u.x+=(targetX-u.x)*advance;
+    u.z+=(targetZ-u.z)*advance;
+  }
+  u.path=path;
+  const shiftX=clamp(u.x-.16*d,-.48,.48)*u.adjust;
+  const shiftZ=clamp(u.z-.16,-.4,.4)*u.adjust;
+  const guard=max(smoothstep(-d*shiftX,.04,.34),.71*smoothstep(-shiftZ,.04,.23));
   const {armRest}=arm;
   if(lift<1){
     armRest[0].copy(arm.arm.quaternion);armRest[1].copy(arm.elbow.quaternion);armRest[2].copy(arm.hand.quaternion);
   }
-  reachHand(arm,x,y,z,-1.52-.11*sprint);
+  reachHand(arm,x+.38*shiftX,y+.072*u.adjust+.115*u.lift,
+    z+.34*shiftZ+.116*guard,-1.52-.11*sprint);
   if(lift<1){
     arm.arm.quaternion.slerp(armRest[0],1-lift);
     arm.elbow.quaternion.slerp(armRest[1],1-lift);
@@ -338,6 +379,22 @@ export function carryUmbrella(group,r,dt,reachHand,wristPose,grain,probe,wet){
     mesh.quaternion.slerp(q,1-spread);
   }
   wristPose(arm,point,palm);
+  if(u.adjust>.001&&spread>.25){
+    gripPosition(gripPoint,r,point,palm,d);
+    const radius=(crown-drop)*r.scale;
+    const nx=(u.x-gripPoint.x)/radius,nz=(u.z-gripPoint.z)/radius;
+    const factor=.565/max(.565,Math.hypot(nx,nz));
+    wanted.set(nx*factor,Math.sqrt(max(0,1-(nx*nx+nz*nz)*factor*factor)),nz*factor);
+    const {Head,Neck}=r.bones;
+    skull.set(0,.102,.02).applyQuaternion(Head.quaternion).add(Head.position);
+    skull.applyQuaternion(Neck.quaternion).add(Neck.position);
+    fromChest(skull,r).sub(gripPoint);
+    clearShaft(wanted,skull,r.scale,away);
+    carry.copy(up).applyQuaternion(mesh.quaternion);
+    q.setFromUnitVectors(carry,wanted);
+    correction.identity().slerp(q,u.adjust*spread);
+    mesh.quaternion.premultiply(correction);
+  }
   // The knuckles span local +Z. Align that axis with the real pole before
   // translating to the grip centre, including a turn and a non-uniform rig.
   if(lift>.01){
@@ -351,10 +408,6 @@ export function carryUmbrella(group,r,dt,reachHand,wristPose,grain,probe,wet){
     arm.hand.quaternion.slerp(q.multiply(palm),lift);
     if(lift<1)wristPose(arm,point,palm);
   }
-  point.add(offset.set(-.027*d,-.063,.004).multiplyScalar(r.model==='mina'?.89:1).applyQuaternion(palm));
-  point.applyQuaternion(Chest.quaternion).add(Chest.position);
-  point.applyQuaternion(Spine.quaternion).add(Spine.position);
-  point.applyQuaternion(Pelvis.quaternion).add(Pelvis.position);
-  mesh.position.set(point.x*r.width,point.y*r.scale,point.z*r.scale);
+  gripPosition(mesh.position,r,point,palm,d);
   curl(r,u.side,smoothstep(u.open,.015,.31));
 }

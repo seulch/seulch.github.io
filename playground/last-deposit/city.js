@@ -1,3 +1,4 @@
+import {safetyGlass,shopMirror} from './shop-windows.js';
 import {reflectors} from './window-cast.js';
 import {makeCarriageway} from './carriageway.js';
 import {skyState,cloudWind,skyAtlas,rainSkyGLSL} from './sky-state.js';
@@ -161,7 +162,10 @@ function makeSector(q,mat,leaves,glassMat,ground,lamps){
     g.setAttribute('present',visibility);result.push(mesh);
     for(const point of q.plants)point.visibility=visibility;
   }
-  if(glass.idx.length)result.push(glass.mesh(glassMat));
+  if(glass.idx.length){
+    const mesh=glass.mesh(glassMat);
+    ground.windows.bind(q,glass,mesh);result.push(mesh);
+  }
   return result;
 }
 function citySectors(world,mat,leaves,glassMat,ground){
@@ -197,7 +201,7 @@ function citySectors(world,mat,leaves,glassMat,ground){
       const d=dist(p,q);
       if(d>limit+190){
         lamps.release(q);
-        ground.media.pool.delete(q);
+        ground.media.pool.delete(q);ground.windows.sectors.delete(q);
         if(q.rails)ground.rails.release(q.rails);
         for(const mesh of q.items){world.remove(mesh);mesh.geometry.dispose();}
         q.items=q.plants=null;active.delete(q);
@@ -284,7 +288,9 @@ export async function createCity(renderer,scene){
   const lamps=world.userData.lamps=lampDamage(streetPlan(streetMap),streetMap.inside);
   ground.hitLamp=lamps.hit;
   ground.rails=railDamage();ground.media=media;
-  const update=citySectors(world,mat,leaves,makeShopGlass(u),ground),showWires=utilityLines(world,streetSamples,lamps);
+  ground.windows=safetyGlass(T);ground.hitGlass=ground.windows.hit;
+  const shopView=shopMirror(T,u,ground.windows,type),glassMat=makeShopGlass(u);
+  const update=citySectors(world,mat,leaves,glassMat,ground),showWires=utilityLines(world,streetSamples,lamps);
   const landGroup=new T.Group();world.add(landGroup);
   land(landGroup,surfaces,deck);
   const tallGrass=meadow(landGroup,u);
@@ -492,6 +498,7 @@ export async function createCity(renderer,scene){
       rain.visible=wet>.45;street.visible=landGroup.visible=true;
     }
     renderRearView(renderer,scene,camera,player,quality,time);
+    shopView(renderer,scene,camera,quality,time,rain,glassMat);
     backdrop.visible=true;
     lens(scene,camera,quality,false,daylight,airLights,wet,false,drivingDt?player.car:null,drivingDt);
     backdrop.visible=false;
@@ -511,6 +518,7 @@ export async function createCity(renderer,scene){
     const before=sky.position.clone(),drops=rain.visible;
     sky.position.copy(eye.position);rain.visible=false;
     const target=renderer.getRenderTarget();
+    u.panePlane.value.w=0;
     renderer.setRenderTarget(outside);renderer.render(scene,eye);
     renderer.setRenderTarget(target);
     for(const n of restore)n.visible=true;

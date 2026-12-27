@@ -262,7 +262,7 @@ const blockFS=common+skylineGLSL+`
     vec4 detail=hotel?texture2D(hotelAtlas,coord-vec2(2.,0.)):streetEdge?texture2D(edgeAtlas,coord-vec2(1.,0.)):textureGrad(atlas,rooms,ux,uy);
     vec3 base=detail.rgb*tint;
     bool painted=wp.y<.033;
-    if(mirrorPass>.5&&wp.y<.13)discard;
+    if(mirrorPass==1.&&wp.y<.13)discard;
     if(detail.a<.33)discard;
     vec2 st=vec2(abs(N.x)>.64?wp.z:wp.x,wp.y);
     if(abs(N.y)>.5)st=wp.xz;

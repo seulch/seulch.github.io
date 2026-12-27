@@ -165,6 +165,38 @@ function install(c,r,dir,lane){
   c.signal=signalFor(r,dir);c.committed=false;c.next=null;
 }
 
+// A crash can carry a car one or two lanes sideways. Reacquire a legal
+// lane under the wheels instead of accelerating back across the traffic
+// stream. A driver facing across a divider waits with the hazards on.
+function rejoinLane(c){
+  const snapped=world.snapRoad(c);
+  const candidates=snapped.edge===c.edge?[snapped]:[snapped,world.snapRoad(c,c.edge)];
+  let best,score=Infinity;
+  for(const q of candidates){
+    const r=q.edge,z=dist(r.a,q);
+    const dir=cos(c.yaw-r.yaw)>=0?1:-1;
+    if(dir<0&&r.oneway)continue;
+    const yaw=r.yaw+(dir===1?0:PI);
+    const error=abs(delta(c.yaw,yaw));
+    if(error>.94)continue;
+    const plan=roadLanes(r);
+    for(let k=0;k<plan.count;k++){
+      const gap=dist(c,offset(q,yaw,0,stripe(r,k,z)));
+      const cost=gap+error*2.9+(r===c.edge?0:.38);
+      if(gap>2.48||cost>=score)continue;
+      best={r,dir,k};score=cost;
+    }
+  }
+  c.realign=false;
+  if(!best){
+    c.stranded=c.brake=true;
+    return;
+  }
+  install(c,best.r,best.dir,best.k);
+  c.cool=.26;c.stuck=0;c.fixed=undefined;c.changed=1.8;
+  c.rejoin=2.4;
+}
+
 // Trim car-only dead ends backwards through the directed road graph.
 // A mapped arterial may cross the playable boundary after multiple short
 // segments. Filling its inbound lanes traps the whole queue at that cut.
@@ -280,7 +312,7 @@ export class TrafficFlow{
     const size=budget[quality];
     for(const c of this.pool){
       if(c.task!=='traffic')continue;
-      if(c.serial>=size){c.active=false;c.pending=true;c.model.visible=false;}
+      if(c.serial>=size&&!c.disabled&&!c.stranded){c.active=false;c.pending=true;c.model.visible=false;}
     }
     this.limit=size;
   }
@@ -380,7 +412,15 @@ export class TrafficFlow{
     let tried=0,added=0;
     for(let i=0;i<this.pool.length;i++){
       const slot=(start+i)%this.pool.length,c=this.pool[slot];
-      if(c.serial>=this.limit||c.task!=='traffic')continue;
+      if(c.task!=='traffic')continue;
+      if(c.serial>=this.limit){
+        // A quality change can shrink the pool while the player is
+        // touching a wreck. Keep it solid until it leaves the live area.
+        if(c.active&&(c.disabled||c.stranded)&&dist(c,p)>range){
+          c.active=c.model.visible=false;c.pending=true;
+        }
+        continue;
+      }
       if(!warp&&(c.active?dist(c,p)<range:!c.pending))continue;
       if(waiting||!warp&&tried>=2){
         // Still retire distant cars even when the spawn budget is blocked.
@@ -481,7 +521,21 @@ function crossingGap(c,o,forward,side,aligned,crossing){
   return first?Infinity:space-1.4;
 }
 
+// Couple steering to distance travelled. Even at full lock a stopped car
+// cannot pivot in place. Only a physical impact can spin a stationary car.
+export function steerCar(c,turn,dt,emergency=false){
+  const speed=abs(c.speed);
+  const limit=min(speed/(c.type==='van'?5.75:4.88),emergency?1.83:1.36);
+  const wanted=clamp(turn*4.6,-limit,limit);
+  c.steer=world.blend(c.steer,speed>.16?wanted/max(.01,limit):0,emergency?11:7,dt);
+  return c.steer*limit*(c.speed<0?-1:1);
+}
 export function driveTraffic(c,life,dt,steer){
+  if(c.realign&&!c.disabled)rejoinLane(c);
+  if(c.stranded||c.disabled){
+    if(c.speed||c.slip||c.spin)life.moveCar(c,dt,0);
+    return;
+  }
   const {p,cars,time}=life;
   c.changed=max(0,c.changed-dt);
   c.cool=max(0,c.cool-dt);
@@ -532,11 +586,12 @@ export function driveTraffic(c,life,dt,steer){
     }
     if(forward<.1||forward>34)continue;
     const aligned=cos(o.yaw-c.yaw);
-    const merging=c.edge===o.edge&&c.dir===o.dir&&c.track===o.track;
+    const stopped=o.disabled||o.stranded;
+    const merging=!stopped&&c.edge===o.edge&&c.dir===o.dir&&c.track===o.track;
     // A lane change can turn the nose past a stopped car before the rear
     // axle has cleared it. Keep the original lane in the driver's checks.
     const cross=sin(o.yaw-c.yaw);
-    if(abs(aligned)<.7&&o.task==='traffic'&&!merging){
+    if(abs(aligned)<.7&&o.task==='traffic'&&!merging&&!stopped){
       gap=min(gap,crossingGap(c,o,forward,side,aligned,cross));
       continue;
     }
@@ -549,7 +604,7 @@ export function driveTraffic(c,life,dt,steer){
       const following=front+max(-front,(clearance-front*.72)*.86);
       goal=min(goal,following,sqrt(front*front+max(0,clearance)*9));
       if(front<.5)gap=min(gap,clearance);
-      if(laneRoom&&forward>7&&forward<24&&(o.task==='parked'||o===p.car&&front<1.2))block=true;
+      if(laneRoom&&forward>7&&forward<24&&(stopped||o.task==='parked'||o===p.car&&front<1.2))block=true;
     }else if(abs(aligned)<.78&&abs(o.speed)>1.5){
       const cross=o.speed*sin(o.yaw-c.yaw);
       const t=-side/cross,where=forward+t*o.speed*aligned;
@@ -598,12 +653,15 @@ export function driveTraffic(c,life,dt,steer){
   // Release once there is a real opening, rather than toggling each tick.
   if(goal<(c.speed<.1?.54:.23))goal=0;
   const braking=goal<c.speed-.18;
-  const accel=c.rejoin>0?6.1-c.rejoin*2.4:2.32+(c.serial%7)*.17;
+  // Ease off the brake before adding power. The old recovery ramp could
+  // demand 6 m/s² exactly when the front tyres were at full steering lock.
+  const cruiseAccel=2.32+(c.serial%7)*.17;
+  const accel=c.rejoin>0?cruiseAccel*(1-.63*min(1,c.rejoin/2.15)):cruiseAccel;
   const decel=urgent||gap<4?11.6:gap<11?7.6:5.6;
   c.speed+=clamp(goal-c.speed,-decel*dt,accel*dt);
   c.brakeHold=braking?.23:max(0,(c.brakeHold||0)-dt);
   c.brake=c.brakeHold>0||c.speed<.35&&goal===0;
-  c.rejoin=max(0,c.rejoin-dt);
+  c.rejoin=max(0,(c.rejoin||0)-dt);
   const look=clamp(5.6+c.speed*.42,6.8,13.1);
   const across=(c.end.x-c.x)*f-(c.end.z-c.z)*s+
     stripe(edge,c.track,clamp(c.dir>0?edge.len-remaining+look:remaining-look,0,edge.len));

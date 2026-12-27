@@ -27,7 +27,7 @@ function vehicle(body){
   return {spec,skin:mesh(),panes:mesh(),distant:mesh(),bumper:{},
     headlamps:[new T.Vector3(),new T.Vector3()],
     uniforms:{hits:{value:Array.from({length:zones},()=>new T.Vector4())},
-      abrasion:{value:new T.Vector4()},bulbs:{value:new T.Vector4()},hitCount:{}}};
+      rupture:{value:new T.Vector4()},abrasion:{value:new T.Vector4()},bulbs:{value:new T.Vector4()},hitCount:{}}};
 }
 
 test('the impact warm-up and striking one car never alter shared factory data or another car',()=>{
@@ -57,6 +57,7 @@ test('a repair releases only private GPU streams, even when a matching car is al
   setBodywork(b,[mark]);const neighbour=b.skin.geometry.attributes.position.array.slice();
   for(let i=0;i<5;i++){
     setBodywork(a,[mark]);
+    assert.ok(a.uniforms.rupture.value.z>.5);
     let panels=0,ranges=0;
     for(const {crushed,views} of a.panels){
       crushed.addEventListener('dispose',()=>{
@@ -69,6 +70,7 @@ test('a repair releases only private GPU streams, even when a matching car is al
       });
     }
     setBodywork(a,[]);
+    assert.equal(a.uniforms.rupture.value.z,0);
     assert.equal(panels,3);assert.equal(ranges,9);
     assert.equal(a.skin.geometry,body);assert.equal(a.panels,null);
     assert.ok(!a.bumper.active&&a.headlamps[0].z>2.32);

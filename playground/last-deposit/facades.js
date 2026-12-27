@@ -851,7 +851,13 @@ function glazedShop(a,x,w,H,tile,hero=false,key=0){
   for(const n of [-1,1]){
     const outer=n<0?left:right,inner=n<0?dl:dr;
     const width=Math.abs(inner-outer),u=(inner+outer)*.5;
-    glass(u,-.021,.116,width-.035,transom-.116,warm?'#869fac':'#89adb3');
+    // Wide bays have a full-height mullion. Each side retains its own
+    // laminate after impact, even though the reflection spans both lights.
+    const leaves=width>1.64?2:1;
+    for(let j=0;j<leaves;j++){
+      const mid=u+width*((j+.5)/leaves-.5);
+      glass(mid,-.021,.116,width/leaves-.035,transom-.116,warm?'#869fac':'#89adb3');
+    }
     face(outer-.046*n,.024,.055,.108,H-.046,paint);
     face(inner+.032*n,.023,.064,.082,transom,trim);
     jamb(inner,-recess*.5,.078,recess,transom-.039,paint);
@@ -1515,15 +1521,21 @@ export function makeShopGlass(uniforms){
     uniforms,transparent:true,depthWrite:false,side:T.DoubleSide,forceSinglePass:true,
     vertexShader:`
       attribute vec3 color;
+      attribute vec4 crack;
+      varying vec4 damage;
       varying vec3 at,tint;
       varying vec2 pane;
       void main(){
         at=(modelMatrix*vec4(position,1.)).xyz;
-        tint=color;pane=uv;
+        tint=color;pane=uv;damage=crack;
         gl_Position=projectionMatrix*viewMatrix*vec4(at,1.);
       }`,
     fragmentShader:`
       uniform samplerCube streetProbe;
+      uniform sampler2D paneMirror,stress,lightField;
+      uniform vec4 panePlane;
+      uniform mat4 paneVP;
+      varying vec4 damage;
       uniform vec3 probeOrigin,haze;
       uniform float mirrorPass,day,wet;
       varying vec3 at,tint;
@@ -1567,9 +1579,40 @@ export function makeShopGlass(uniforms){
         vec3 projected=at-probeOrigin+ray*(15./max(.51,abs(dot(ray,N))));
         projected.xz+=dirt*length(projected);
         vec3 reflected=textureLod(streetProbe,projected,.53+mist*2.2).rgb;
+        // The street probe has no road or sidewalks. A downward ray sees
+        // the irradiance at its ground intersection, never the sky below it.
+        if(ray.y<-.012){
+          float ground=(at.y-.055)/(-ray.y);
+          vec2 uv=(at.xz+ground*ray.xz+vec2(2260.,1760.))/vec2(4860.,3330.);
+          vec4 field=textureLod(lightField,vec2(uv.x,1.-uv.y),.6);
+          vec3 paving=vec3(.038,.048,.055)*day*(.42+field.a)+.067*field.rgb*field.rgb;
+          reflected=mix(reflected,paving,1.-smoothstep(6.,21.,ground));
+        }
+        if(panePlane.w>0.&&dot(panePlane.xy,N.xz)>.9998){
+          float depth=abs(dot(at.xz,panePlane.xy)-panePlane.z);
+          if(depth<.3){
+            vec4 pos=paneVP*vec4(at,1.);
+            vec2 uv=pos.xy/max(.01,pos.w)*.5+.5;
+            uv+=dirt*vec2(.34,.68);
+            vec2 border=min(uv,1.-uv);
+            float cover=smoothstep(.002,.077,min(border.x,border.y))*panePlane.w;
+            vec3 street=texture2D(paneMirror,uv).rgb;
+            reflected=mix(reflected,street,cover*(1.-smoothstep(.19,.30,depth)));
+          }
+        }
         reflected/=1.+.93*reflected;
         vec3 light=reflected*(1.48+.32*fresnel)+tintGlass*(.035+.087*day+mist+.21*rim);
         float alpha=(.194+.091*day+.53*fresnel+mist+.13*rim)*(1.-smoothstep(33.,66.,d));
+        if(damage.z>.0&&d<32.){
+          float a=damage.w;
+          vec2 uv=mat2(cos(a),-sin(a),sin(a),cos(a))*damage.xy/damage.z;
+          float r=length(uv);
+          float fracture=texture2D(stress,.5+uv*.5).a*(1.-smoothstep(.81,1.,r));
+          float frost=1.-smoothstep(.0,.17,r);
+          float cuts=min(1.,1.38*fracture+.79*frost)*(1.-smoothstep(17.,32.,d));
+          light=mix(light,vec3(.54,.72,.81)*(.33+.43*day+reflected.g),cuts);
+          alpha=mix(alpha,.83,cuts);
+        }
         gl_FragColor=vec4(mix(light,haze,smoothstep(18.,64.,d)*.36),alpha);
         #include <colorspace_fragment>
       }`

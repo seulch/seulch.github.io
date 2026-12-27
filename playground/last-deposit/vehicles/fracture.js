@@ -56,7 +56,7 @@ void finishImpact(vec3 p,vec4 bend,vec4 part,vec2 halfSize,float flake,
   float crush=abs(bend.z);
   if(crush<.034||abs(p.z)<halfSize.y-1.21)return;
   float kind=floor(bend.w+.5);
-  if(kind==2.)return;
+  if(kind==2.||kind==7.)return;
   float load=smoothstep(.043,.37,crush);
   float forward=sign(p.z);
   vec2 uv=vec2(p.x,p.y);
@@ -66,15 +66,69 @@ void finishImpact(vec3 p,vec4 bend,vec4 part,vec2 halfSize,float flake,
   vec2 wave=ldfKink(uv*vec2(6.,16.)+vec2(forward,1.));
   vec2 dirt=ldfNoise(floor(uv*vec2(94.,157.)));
   float chip=.54*flake+.38*(dirt.x-.5)+.22*wave.y;
-  // Broken slats leave the recessed insert visible. Lens cutouts are
-  // confined to the outer pieces so the body always occludes the road.
-  if(kind==8.&&load>.28){
-    float band=floor(p.y*31.);
-    float slit=abs(p.x-.128*sin(band*17.4)+.021*wave.x+.006*chip);
-    if(slit<load*(.024+.115*abs(sin(band*8.2))))discard;
+  if(kind==10.){
+    // Interleaved aluminium channels and dark returns on the exposed
+    // condenser. Integrate the fine fins to grey as they recede.
+    float spacing=p.y*96.+.39*wave.x;
+    float fin=abs(fract(spacing)-.5);
+    float bars=abs(fract(p.x*78.+.24*wave.y)-.5);
+    float sharp=1.-smoothstep(.3,.9,fwidth(spacing));
+    float level=.23+.65*(1.-smoothstep(.06,.175,fin))+.23*(1.-smoothstep(.1,.43,bars));
+    paint*=mix(.27,level,sharp)*(.41+.47*dirt.x);
+    slope+=.15*sharp*vec2(bars-.25,sign(fract(spacing)-.5));
+    return;
   }
-  if(kind==5.&&load>.42&&part.z< -4.5){
-    vec2 hit=vec2(abs(p.x)-.537,p.y-(forward<0.?.69:(halfSize.x>.977?.75:.63)));
+  if(forward>0.&&rupture.z>.02){
+    float failed=rupture.z*smoothstep(.12,.324,crush);
+    float dx=(p.x-rupture.x)*rupture.y;
+    float jaw=p.y-.39;
+    float notch=dx+.28*jaw+.049*wave.y+.01*chip;
+    if((kind==9.||kind==3.||kind==8.)&&abs(p.x)<.596&&p.y>.197&&p.y<.601){
+      // A torn thermoplastic cover reveals the cooling pack and bar.
+      // Agree across stacked surfaces, then shear each remaining slat
+      // at a different point on its moulded end.
+      float top=.112-.155*abs(notch-.031)+wave.x*.074;
+      float bottom=.136-.135*abs(notch+.096)+wave.y*.037;
+      float width=.308-.61*abs(jaw)+.042*wave.x;
+      float barb=.053*(1.-smoothstep(.01,.067,abs(notch+.13+.62*jaw)));
+      float margin=max(max(jaw-top,-jaw-bottom),abs(notch)-width)+.006*chip+barb;
+      float edge=margin+(1.-failed)*.175;
+      if(kind==8.){
+        float band=floor((p.y+.011)*25.);
+        float split=abs(notch+.063*sin(band*8.4)+.067*jaw+.003*chip);
+        edge=split-(.025+.118*abs(sin(band*8.3)))*failed;
+      }
+      if(edge<0.)discard;
+      float lip=failed*(1.-smoothstep(.001,.012,edge));
+      paint=mix(paint,vec3(.22,.212,.201),lip*(.4+.46*dirt.y));
+      scuff=max(scuff,lip);
+    }
+    if(kind==6.){
+      // The torn edge of the undertray runs at an angle through its
+      // black backing and colour strip, following both during recoil.
+      float gap=abs(dx-.076+.62*(p.y-.149)-.39*under+.019*wave.x+.009*chip);
+      if(gap<.047*failed)discard;
+      paint*=1.-failed*(.38+.57*dirt.x);
+    }
+    if(kind==11.||(kind==5.&&part.z< -4.5)){
+      // Shear only where the housing has bottomed out. Keep the dark
+      // housing intact behind the fractured clear cap and loose cups.
+      float u=abs(p.x)-clamp(.47+.37*abs(rupture.w),.46,.666);
+      float y=p.y-(halfSize.x>.977?.762:.637);
+      float side=p.x>0.?1.:-1.;
+      float jag=u+side*(.57*y+.054*wave.x+.036*wave.y+.009*chip);
+      float cut=abs(jag)+.83*abs(y+.011*wave.y);
+      float threshold=(kind==11.?.096:.136)*failed;
+      if(cut<threshold)discard;
+      if(kind==11.){
+        float oxide=failed*(.23+.74*dirt.y);
+        paint*=1.-oxide;
+        scuff=max(scuff,oxide);
+      }
+    }
+  }
+  if(kind==5.&&forward<0.&&load>.42&&part.z< -4.5){
+    vec2 hit=vec2(abs(p.x)-.537,p.y-.69);
     if(length(hit*vec2(1.,2.6))+.054*wave.x+.012*chip<.13*load)discard;
   }
   if(part.z<-.5||kind==4.)return;
@@ -190,7 +244,19 @@ void applyFracture(vec3 p,vec4 part,vec4 hit,vec2 halfSize,inout vec3 light,inou
   float extent,stress;
   bool tempered=false;
   if(lens||emitter){
-    if(abs(p.z)<halfSize.y-.425||abs(p.x)<.296||p.y<.525||p.y>.868)return;
+    if(abs(p.z)<halfSize.y-.425||p.y<.525||p.y>.868)return;
+    // The bridge above the plate has its own ribbon circuit. An impact
+    // there can interrupt it even if one outboard lamp still works.
+    if(abs(p.x)<.296){
+      if(emitter&&p.z<0.&&part.w>1.5&&part.w<2.5&&hit.y<0.){
+        float u=(p.x-hit.x)/hit.w;
+        float reach=hit.z*(1.-smoothstep(.17,.89,abs(u)));
+        float lane=floor(p.x*31.);
+        float tear=smoothstep(.42,.91,reach+.19*ldfNoise(vec2(lane,8.)).x);
+        light*=1.-.993*tear;
+      }
+      return;
+    }
     float loss=fractureLampLoss(sign(p.x),sign(p.z),hit,halfSize);
     if(loss<.018)return;
     // The impact point of a corner strike sits at the outside of the lens.

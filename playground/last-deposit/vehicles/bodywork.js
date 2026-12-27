@@ -1,4 +1,4 @@
-import {endPress,bumperProfile,parts} from './crumple.js';
+import {endPress,bumperProfile,parts,tornMount} from './crumple.js';
 import {lostPlates} from './scatter.js';
 import {lampPower} from './damage.js';
 
@@ -177,6 +177,7 @@ export function setBodywork(state,marks){
     uniforms.abrasion.value.setComponent(i,d.slide);
   }
   lampPower(marks,spec.W,spec.L,uniforms.bulbs.value);
+  tornMount(marks,spec.L,uniforms.rupture.value);
   if(!marks.length){
     if(state.panels)for(const panel of state.panels)restorePanel(panel);
     state.panels=null;

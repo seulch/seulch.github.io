@@ -1,9 +1,9 @@
 // Local steering for people sharing a sidewalk. The simulation uses metres,
 // with +Z along the current heading and +X to the person's left.
 import {clamp,blend,delta,heading,road,streetSamples,dist,clear} from '../map.js';
-import {dimensions} from '../collision.js';
+import {dimensions,diskHit,carBox} from '../collision.js';
 import {pedestrianLook} from './pedestrians.js';
-import {walk,footHit} from '../street-physics.js';
+import {walk,footHit,near} from '../street-physics.js';
 
 const {abs,max,min,sin,cos,hypot,PI}=Math;
 
@@ -75,6 +75,7 @@ export function prepareWalker(w,i){
   // Separate the wardrobe, gait, umbrella and reaction cycles so two people
   // with the same underlying skeleton don't repeat as a matched pair.
   w.slot=i;
+  w.model.userData.rainSide=(i*.75487767)%1>.73?1:-1;
   w.cover=i%5===4?0:1+(i*7+Math.floor(i/5)*3)%12;
   w.laneBias=(((i+5)*.61803399)%1-.5)*.88;
   w.curb=i%4<2?1:-1;
@@ -89,7 +90,7 @@ export function resetWalker(w){
   }
   w.fall=null;w.model.userData.fallPose=null;
   w.delay=0;w.alarm=0;w.flinch=0;w.sideTime=0;w.pass=0;w.queued=0;
-  w.model.userData.witness=null;w.notice=w.turnRate=0;
+  w.model.userData.shelter=null;w.model.userData.witness=null;w.notice=w.turnRate=0;
   w.look=0;w.brace=0;w.sheltered=false;w.turnAway=w.recoil=false;
   w.model.userData.umbrella=w.model.userData.glance=w.model.userData.rainPanic=w.model.userData.flinch=0;
 }
@@ -238,7 +239,16 @@ export function sidewalkIntent(w,life,dt,wet){
       w.turnAway=true;w.queued=w.sideTime=w.avoid=0;w.pace=1;
     }
   }else w.queued=max(0,w.queued-dt*1.4);
-  const steer=w.sideTime?w.pass*(.32+.8*w.conflict):0;
+  let steer=w.sideTime?w.pass*(.32+.8*w.conflict):0;
+  // While the wrist clears the near edge, make a small sideways step into
+  // open pavement. An urgent dodge, traffic wait or another walker takes
+  // precedence. Never step off the curb just to keep an umbrella level.
+  const edge=control.shelter?.edge;
+  if(edge&&!steer&&!brake&&!w.flee&&w.dodge===null){
+    const across=Math.sign(edge)*.55;
+    const xx=x+s*.54+k*across,zz=z+k*.54-s*across;
+    if(!road({x:xx,z:zz})&&!footHit(xx,zz,.37,cars,props))steer=edge;
+  }
   w.avoid=blend(w.avoid||0,steer,9,dt);
   // Hold a glance over the same shoulder as the person turns to leave.
   // A small yaw change near 180 degrees must not whip the neck across.
@@ -279,6 +289,97 @@ export function separateWalkers({walkers,cars,props,p,crew}){
       if(j>=0)nudge(o,-ux*amount*.5,-uz*amount*.5,cars,props);
       const remaining=minGap-((w.x-o.x)*ux+(w.z-o.z)*uz);
       nudge(w,ux*remaining,uz*remaining,cars,props);
+    }
+  }
+  spaceCanopies(walkers,cars,p,crew);
+}
+
+// The hand and umbrella sit off the centreline. Resolve conflicts at the
+// height of the hem, after feet have separated, without moving the walker
+// or making a bollard as tall as a building. Projected positions are
+// offsets from the walker in world axes, not absolute city coordinates.
+const roof={};
+function clearRim(w,u,q,pass){
+  if(abs(q.x-w.x)>q.dx+1.7||abs(q.z-w.z)>q.dz+1.7)return;
+  if(!pass){
+    const ahead=diskHit(w.x+u.restX+u.s*.61,w.z+u.restZ+u.c*.61,u.r+.13,q);
+    if(ahead){
+      const edge=(ahead.nx*u.c-ahead.nz*u.s)*min(.44,ahead.depth*1.7);
+      if(abs(edge)>abs(u.edge))u.edge=edge;
+    }
+  }
+  const hit=diskHit(w.x+u.x,w.z+u.z,u.r+.085,q);
+  if(!hit)return;
+  u.x+=hit.nx*hit.depth;
+  u.z+=hit.nz*hit.depth;
+  u.raise=max(u.raise,min(1,hit.depth*3.8));
+}
+
+function protectHead(w,u,o){
+  const dx=w.x+u.x-o.x,dz=w.z+u.z-o.z;
+  if(abs(dx)>1.02||abs(dz)>1.02)return;
+  const gap=hypot(dx,dz)||.001,correction=min(.24,u.r+.205-gap);
+  if(correction<=0)return;
+  u.x+=dx*correction/gap;
+  u.z+=dz*correction/gap;
+  u.raise=max(u.raise,min(1,4*correction));
+}
+
+function spaceCanopies(walkers,cars,p,crew){
+  let any=false;
+  for(const w of walkers){
+    const data=w.model.userData;
+    if(!w.sheltered||w.hp<=0||abs(p.x-w.x)>46||abs(p.z-w.z)>46){
+      data.shelter=null;continue;
+    }
+    any=true;
+    const u=data.shelter??={},s=sin(w.yaw),c=cos(w.yaw);
+    const side=.16*data.rainSide;
+    u.r=.584*(data.pedestrian?.height||1);
+    u.x=u.restX=c*side+s*.16;
+    u.z=u.restZ=-s*side+c*.16;
+    u.raise=u.edge=0;u.c=c;u.s=s;
+    if(!p.car){
+      protectHead(w,u,p);
+      for(const o of crew)if(o.active)protectHead(w,u,o);
+    }
+  }
+  if(!any)return;
+  // Neighbours share the adjustment, with the taller carrier raising
+  // first. Repeat once so a shop wall can constrain one side of a pair.
+  for(let pass=0;pass<2;pass++){
+    for(let i=0;i<walkers.length;i++){
+      const w=walkers[i],u=w.model.userData.shelter;
+      if(!u)continue;
+      const limit=pass?i:walkers.length;
+      for(let j=0;j<limit;j++){
+        const b=walkers[j];
+        if(i===j||b.hp<=0||abs(w.x-b.x)>2||abs(w.z-b.z)>2)continue;
+        const v=b.model.userData.shelter;
+        if(!v){if(!pass)protectHead(w,u,b);continue;}
+        if(j>i)continue;
+        const dx=w.x+u.x-b.x-v.x,dz=w.z+u.z-b.z-v.z;
+        const d=hypot(dx,dz)||.001,step=(u.r+v.r+.09-d)*.5;
+        if(step<=0)continue;
+        u.x+=dx*step/d;u.z+=dz*step/d;
+        v.x-=dx*step/d;v.z-=dz*step/d;
+        const upper=u.r>v.r?u:v;
+        upper.raise=max(upper.raise,min(1,step*6));
+      }
+    }
+    // Finish against fixed constraints. A later neighbour cannot push an
+    // already processed umbrella back through a sign or shop window.
+    for(const w of walkers){
+      const u=w.model.userData.shelter;
+      if(!u)continue;
+      for(const q of near(w.x,w.z)){
+        if(q.height<1.54||q.motion?.hit&&!q.motion.hit.pinned)continue;
+        clearRim(w,u,q,pass);
+      }
+      for(const c of cars){
+        if(!c.active||abs(c.x-w.x)>4.1||abs(c.z-w.z)>4.1||dimensions(c.type).roof<1.54)continue;
+        clearRim(w,u,carBox(c,roof),pass);
+      }
     }
   }
 }

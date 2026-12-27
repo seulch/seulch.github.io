@@ -1,3 +1,4 @@
+import {trafficImpact} from './vehicles/handling.js';
 // All distances in metres. Local +Z is the nose, +X the driver's side.
 // Half-extents are shared with the mesh generator. Mass is in tonnes.
 const saloon={W:.913,L:2.315,mass:1.57,roof:1.475},sport={W:.954,L:2.35,mass:1.62,roof:1.399};
@@ -232,15 +233,35 @@ const arm=(car,h)=>(h.z-car.z)*h.nx-(h.x-car.x)*h.nz;
 const tangentArm=(car,h)=>(h.z-car.z)*h.nz+(h.x-car.x)*h.nx;
 const inertia=d=>d.mass*(d.L*d.L+d.W*d.W)/3;
 
+// At speed, the licence plate touching first does not carry the entire
+// impact. Spread the load across the two overlapping bumper faces. Without
+// this, the order of the two cars' substeps could move the lever arm from
+// one plate to the other and reverse the spin of a nearly square impact.
+function bumperPatch(car,other,a,b,h,closing){
+  const {nx,nz}=h,sa=sin(car.yaw),ca=cos(car.yaw),sb=sin(other.yaw),cb=cos(other.yaw);
+  const fa=sa*nx+ca*nz,fb=sb*nx+cb*nz;
+  const square=min(abs(fa),abs(fb));
+  if(square<.98)return;
+  const u=(car.x-h.x)*nz-(car.z-h.z)*nx-Math.sign(fa)*a.L*(sa*nz-ca*nx);
+  const v=(other.x-h.x)*nz-(other.z-h.z)*nx+Math.sign(fb)*b.L*(sb*nz-cb*nx);
+  const left=max(u-a.W*abs(fa),v-b.W*abs(fb)),right=min(u+a.W*abs(fa),v+b.W*abs(fb));
+  if(right<=left)return;
+  const load=min(1,(square-.98)/.018,(closing-3)/8,(right-left)/.24);
+  const d=.5*(left+right)*load;
+  h.x+=nz*d;h.z-=nx*d;
+}
+
 // Resolve only closing velocity. Restitution dies at parking speeds. Static
 // objects absorb momentum, other vehicles receive the opposing impulse.
 export function impact(car,other,h,kind){
   const a=dimensions(car.type),b=other&&dimensions(other.type);
   const va=velocity(car),vb=other?velocity(other):{x:0,z:0};
   const rx=va.x-vb.x,rz=va.z-vb.z;
+  const closing=-(rx*h.nx+rz*h.nz);
+  if(other&&closing>3)bumperPatch(car,other,a,b,h,closing);
   const la=arm(car,h),lb=other?arm(other,h):0;
   const wa=yawVelocity(car),wb=other?yawVelocity(other):0;
-  const approach=-(rx*h.nx+rz*h.nz+la*wa-lb*wb);
+  const approach=closing-la*wa+lb*wb;
   if(approach<=0)return;
   const ta=tangentArm(car,h),tb=other?tangentArm(other,h):0;
   const slide=rx*h.nz-rz*h.nx+ta*wa-tb*wb;
@@ -280,6 +301,8 @@ export function impact(car,other,h,kind){
     other.cool=max(other.cool||0,.22+min(.9,approach*.04));
   }
   const loss=j/a.mass;
+  trafficImpact(car,loss);
+  if(other)trafficImpact(other,j/b.mass);
   return {approach,loss,slide:abs(slide),material:kind,x:h.x,z:h.z,nx:h.nx,nz:h.nz,other};
 }
 export function markImpact(car,event){
