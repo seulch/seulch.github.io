@@ -29,7 +29,13 @@ import {streetPlan,streetSectorSize} from './street-obstacles.js';
 import {drawForecourt} from './forecourts.js';
 import { makeAtlas,facade,makeShopGlass } from './facades.js';
 const white=[3,1028,5,5];
-const load=async name=>{const img=new Image();img.src='./art/'+name+'.webp'+(name==='irradiance'?'?v=6':'');await img.decode();return img;};
+const load=async name=>{
+  const img=new Image();
+  const version=/^(?:irradiance|verges)(?:-mobile)?$/.test(name)?'?v=14':'';
+  img.src='./art/'+name+'.webp'+version;
+  await img.decode();
+  return img;
+};
 // Surfaces in a block share a single draw. Texture coordinates use design pixels.
 class Batch {
   constructor(){this.v=[];this.uv=[];this.colors=[];this.idx=[];}
@@ -292,18 +298,28 @@ export async function createCity(renderer,scene){
       // The clouds stay fixed in azimuth. Landmarks have their own geometry.
       float skylineU=azimuth+.39;
       vec2 uv=vec2(skylineU,.436+asin(a)/3.14159+.053*(1.-exp(-a*12.)));
-      vec3 sky=texture2D(photo,uv).rgb;
+      // atan wraps by a full turn. Without wrapped gradients the sampler
+      // selects the smallest mip along that meridian, leaving a dotted seam.
+      vec2 dx=dFdx(uv),dy=dFdy(uv);
+      dx.x-=floor(dx.x+.5);dy.x-=floor(dy.x+.5);
+      vec3 sky=textureGrad(photo,uv,dx,dy).rgb;
       sky=mix(horizon,sky*vec3(.54,.674,.84),smoothstep(-.016,.092,a));
       vec3 mist=mix(horizon,zenith,smoothstep(.0,.58,a));
       vec3 day=mist;
       if(daylight>.001){
         float u=azimuth-atan(solarAxis.z,solarAxis.x)/6.283185;
         float y=.501+asin(min(a,1.))/3.14159;
-        vec3 gold=texture2D(sunrise,vec2(u+.15,y)).rgb;
-        vec3 blue=texture2D(noon,vec2(u+.132,y)).rgb;
-        vec3 cloud=mix(gold*vec3(1.05,.74,.56),blue*vec3(1.42,1.49,1.69),fullSun);
+        dx.y=dFdx(y);dy.y=dFdy(y);
+        vec3 gold=textureGrad(sunrise,vec2(u+.15,y),dx,dy).rgb;
+        vec3 blue=textureGrad(noon,vec2(u+.132,y),dx,dy).rgb;
+        vec3 cloud=mix(gold*vec3(1.05,.74,.56),blue*vec3(1.45,1.64,2.02),fullSun);
         vec3 overcast=mix(cloud,vec3(dot(cloud,vec3(.17,.73,.10))),.59)*vec3(.69,.766,.842);
         cloud=mix(cloud,overcast,wet*.81);
+        // Forward scatter shares its direction with the specular lobes.
+        float facing=max(0.,dot(solarAxis,v));
+        float spread=pow(facing,9.);
+        float core=pow(facing,420.);
+        cloud+=vec3(1.,.802,.563)*(.32*spread+2.8*core)*(1.-.83*wet);
         day=mix(horizon,cloud,smoothstep(.0,.113,a));
       }
       gl_FragColor=vec4(mix(mix(mist,sky,smoothstep(-.028,.098,a)*.91+.08),day,daylight),1.);
@@ -313,7 +329,7 @@ export async function createCity(renderer,scene){
   world.add(makeJamsil(u));
   const backdrop=makeSkyline(u,ridges,distantLots);world.add(backdrop);
   const rain=makeRain(lighting,u,ground);world.add(rain);
-  const puddle=new T.Color('#172b39'),dawn=new T.Color('#c08772'),day=new T.Color('#89a1ae');
+  const puddle=new T.Color('#172b39'),dawn=new T.Color('#c08772'),day=new T.Color('#9ab6cc');
   const nightAxis=new T.Vector3(-10,22,-7).normalize();
   const high=new T.Color('#366b99'),dark=new T.Color('#061427');
   let ticks=0,lastProbe=-100,lastTier=-1;
@@ -342,9 +358,12 @@ export async function createCity(renderer,scene){
     skyMat.uniforms.daylight.value=morning;
     skyMat.uniforms.fullSun.value=daylight;
     skyMat.uniforms.zenith.value.copy(dark).lerp(high,morning);
-    fog.density=.00455+wet*.00075;u.haze.value.copy(fog.color);
+    fog.density=.00455+wet*.00075-daylight*.00118*(1.-.62*wet);
+    u.haze.value.copy(fog.color);
     u.day.value=daylight+.5*(morning-daylight);u.hour.value=clock;
-    ambient.intensity=.51+morning*1.31;sun.intensity=.71+daylight*(2.86-1.17*wet);rim.intensity=.76+morning*.28;
+    ambient.intensity=.51+morning*1.14;
+    sun.intensity=.71+daylight*(3.55-1.94*wet);
+    rim.intensity=.76+morning*.16;
     scene.environmentIntensity=.38+daylight*.62;
     update(player,quality);showWires(player);lightPlayer(player,daylight,time);
     rain.update(time,wet,daylight,quality,renderer.domElement.height,camera);

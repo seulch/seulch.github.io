@@ -1,7 +1,8 @@
+import {TrafficFlow,driveTraffic} from './traffic.js';
 import {kick,propPose,standProp} from './loose-props.js';
 import * as T from 'three';
 import {carBox,diskHit,dimensions,markImpact} from './collision.js';
-import {fits,settle,travel,walk,footHit,resetDynamics,tickDebris,advanceProp} from './street-physics.js';
+import {fits,settle,travel,walk,footHit,resetDynamics,tickDebris,advanceProp,advanceStrike} from './street-physics.js';
 import {places,limits,streetSamples,rng,snapRoad,offset,road,heading,dist,clamp,route,delta,inside,clear,blend} from './map.js';
 import {approach,advance,passengerRoute,crossesVehicle,walkAround,crewDetour} from './transfer.js';
 import {recordDamage} from './vehicles/damage.js';
@@ -145,7 +146,6 @@ function streetProp(i){
   }
   return obj;
 }
-const lateral=(p,q)=>abs((q.x-p.x)*cos(p.yaw)-(q.z-p.z)*sin(p.yaw));
 const roadSpeed=c=>(c.speed<0?-1:1)*Math.hypot(c.speed,c.slip||0);
 const dot=(p,q)=>(q.x-p.x)*sin(p.yaw)+(q.z-p.z)*cos(p.yaw);
 const copyDamage=marks=>marks.map(({x,z,depth,span,slide})=>({x,z,depth,span,slide}));
@@ -234,11 +234,15 @@ export class StreetLife{
         this.car(pick(['sedan','sedan','hero','van','taxi','tuner'],rand),anchor,'parked',pick(paint,rand));
       }
     }
-    for(let i=0;i<17;i++){
-      const type=pick(['sedan','sedan','sedan','taxi','hero','van','tuner'],rand);
-      const c=this.car(type,p,'traffic',type==='taxi'?undefined:pick(paint,rand));this.recycle(c,false,true);
-      for(let k=0;k<8&&dist(c,p)<38;k++)this.recycle(c,false,true);
+    this.flow=new TrafficFlow();
+    for(let i=0;i<40;i++){
+      const type=pick(['sedan','sedan','sedan','sedan','taxi','taxi','hero','van','tuner'],rand);
+      const c=this.car(type,p,'traffic',type==='taxi'?undefined:pick(paint,rand));
+      c.active=c.model.visible=false;c.serial=i;c.pending=true;
+      this.flow.pool.push(c);
     }
+    this.flow.allocate(this,0);
+    this.flow.refresh(this,true);
     for(let i=0;i<36;i++){
       const w=this.person('civilian',i);
       prepareWalker(w,i);
@@ -299,47 +303,30 @@ export class StreetLife{
     this.muzzle.position.set(from.x,1.4,from.z);this.muzzle.intensity=20;
   }
   recycle(n,walk,initial=false){
+    if(!walk)return this.flow.place(this,n,initial);
     const p=this.p;
     let placed=false;
-    const local=walk&&n.slot<14;
-    const closest=initial&&walk&&n.slot<6;
+    const local=n.slot<14;
+    const closest=initial&&n.slot<6;
     for(let attempt=0;attempt<22;attempt++){
       // Seed both pavements along the approach. Farther walkers arrive
       // beyond the near field and keep their paths as the player passes.
-      const axial=walk&&attempt<5;
+      const axial=attempt<5;
       const angle=axial?p.yaw+(n.slot%5===4?PI:0)+(Math.random()-.5)*.42:
         attempt<1?p.yaw+(Math.random()<.42?PI:0)+(Math.random()-.5)*.38:Math.random()*2*PI;
-      const distance=walk?(closest?7+Math.floor(n.slot/2)*4+Math.random()*3:
-        local?(initial?13:38)+Math.random()*17:(initial?27:62)+Math.random()*(initial?54:31)):
-        initial?9+Math.random()*124:102+Math.random()*39;
+      const distance=closest?7+Math.floor(n.slot/2)*4+Math.random()*3:
+        local?(initial?13:38)+Math.random()*17:(initial?27:62)+Math.random()*(initial?54:31);
       const q=snapRoad(forward(p,angle,distance)),edge=q.edge;
-      const dir=edge.oneway&&!walk?1:axial&&attempt<2?(n.slot%2?1:-1):pick([-1,1]);
-      if(walk&&!footway(edge))continue;
+      const dir=axial&&attempt<2?(n.slot%2?1:-1):pick([-1,1]);
+      if(!footway(edge))continue;
       setLane(n,edge,dir,walk,true);
       const pos=offset(q,n.bearing,0,-n.lane);
-      if(walk&&(road(pos)||dist(p,pos)>98||footHit(pos.x,pos.z,.39,this.cars,this.props)))continue;
-      if(!walk&&!fits({...pos,yaw:n.bearing,type:n.type},this.cars,n))continue;
-      if((walk||attempt<21)&&(dist(p,pos)<(initial?walk?6.4:43:walk?35:75)||inside(pos.x,pos.z,walk?.39:1.3)||
-        (walk?this.walkers:this.cars).some(c=>c!==n&&dist(c,pos)<(walk?2.2:13))))continue;
+      if(road(pos)||dist(p,pos)>98||footHit(pos.x,pos.z,.39,this.cars,this.props))continue;
+      if(dist(p,pos)<(initial?6.4:35)||inside(pos.x,pos.z,.39)||
+        this.walkers.some(c=>c!==n&&dist(c,pos)<2.2))continue;
       n.x=pos.x;n.z=pos.z;n.yaw=n.bearing;placed=true;break;
     }
-    // Dense junctions can exhaust random candidates. Use a checked block
-    // midpoint rather than forcing the last sample into a traffic lane.
-    if(!walk){
-      resetDynamics(n);
-      if(!placed){
-        // A crowded block can reject every random spawn. Use the nearest
-        // free lane well outside the player's immediate field of view.
-        for(const q of streetSamples){
-          const d=dist(p,q);
-          if(d<74||d>138)continue;
-          const pos=offset(q,q.yaw,0,-min(1.6,q.width/4));
-          if(!fits({...pos,yaw:q.yaw,type:n.type},this.cars,n))continue;
-          setLane(n,q.edge,1,false,true);Object.assign(n,pos,{yaw:n.bearing});break;
-        }
-      }
-    }
-    if(walk&&!placed){
+    if(!placed){
       let best=Infinity;
       for(const q of streetSamples){
         if(!footway(q.edge))continue;
@@ -351,10 +338,9 @@ export class StreetLife{
         n.x=pos.x;n.z=pos.z;n.yaw=n.bearing;best=score;
       }
     }
-    if(!walk)this.repair(n);
-    else resetWalker(n);
+    resetWalker(n);
     n.hp=100;n.fall=null;n.flee=0;n.dead=0;n.blocked=0;n.avoid=0;n.passSide=null;
-    n.cruise=walk?1.1+Math.random()*.56:6+Math.random()*6;n.speed=n.cruise;n.stuck=0;
+    n.cruise=1.1+Math.random()*.56;n.speed=n.cruise;n.stuck=0;
   }
   spawnStep(){
     const step=mission(this.s);
@@ -496,7 +482,13 @@ export class StreetLife{
   moveCar(c,dt,rate){
     const before=c.folded||0;
     if(c!==this.p.car&&(c.recover||c.spin||c.slip||c.task==='parked'))c.roadWet=wetness(this.s);
-    const result=travel(c,dt,rate,this.cars,this.props,this.onProp,this.onCrash);
+    const person=!this.p.car&&!this.boarding?this.p:null,prior=person?.struck;
+    const result=travel(c,dt,rate,this.cars,this.props,this.onProp,this.onCrash,person);
+    if(person?.struck&&person.struck!==prior){
+      const hit=person.struck;
+      if(hit.injury>0)this.hurt(hit.injury);
+      this.audio.fx('punch');this.impact=.23+hit.strength*.21;
+    }
     if(c===this.p.car&&c.folded!==undefined&&before!==c.folded)this.audio.fx('crash',.16,'metal',abs(c.speed));
     return result;
   }
@@ -534,31 +526,11 @@ export class StreetLife{
     if(other)apply(other,{...event,loss:event.loss*dimensions(c.type).mass/dimensions(other.type).mass});
   }
   traffic(dt){
-    const p=this.p;
-    for(const c of this.cars){
-      if(!c.active||c.task!=='traffic')continue;
-      c.cool=max(0,c.cool-dt);
-      if(c.recover>0)continue;
-      const junction=dist(c,c.goal);
-      let stop=(c.end.links.length>2&&junction>4.2&&junction<10&&
-        (Math.floor(this.time/8)+c.end.id)%2===Number(abs(cos(c.yaw))>.65))||c.cool>0;
-      if(dist(p,c)<(p.car?15:9)&&lateral(c,p)<(p.car?2.3:1.45)&&dot(c,p)>0)stop=true;
-      if(!stop&&!p.car&&!this.boarding)stop=this.crew.some(w=>w.active&&
-        abs(w.x-c.x)<8&&abs(w.z-c.z)<8&&lateral(c,w)<1.41&&dot(c,w)>0);
-      if(!this.s.free&&!this.s.chapter&&!this.s.step&&dist(p,places.garage)<48&&
-        dist(c,places.garage)<48&&dot(c,places.garage)>0)stop=true;
-      if(!stop)stop=this.cars.some(o=>o!==c&&o.active&&abs(o.x-c.x)<8&&abs(o.z-c.z)<8&&
-        lateral(c,o)<1.72&&dot(c,o)>0&&dot(c,o)<6.6);
-      c.brake=stop;
-      const pace=blend(c.speed,stop?0:c.cruise,stop?6:1.3,dt);
-      if(c.rejoin>0){
-        // Reapply the throttle progressively after the driver recovers.
-        c.speed+=clamp(pace-c.speed,-9*dt,(6.1-c.rejoin*2.4)*dt);
-        c.rejoin=max(0,c.rejoin-dt);
-      }else c.speed=pace;
-      c.stuck=stop?c.stuck+dt:0;
-      steerLane(c,false,dt,0,0,this);
-      if(dist(c,p)>165||c.stuck>10&&dist(c,p)>28)this.recycle(c,false);
+    this.flow.frame++;
+    this.flow.refresh(this);
+    for(const c of this.flow.pool){
+      if(!c.active||c.task!=='traffic'||c.recover>0)continue;
+      driveTraffic(c,this,dt,steerCar);
     }
   }
   followSpot(p,i){
@@ -887,15 +859,23 @@ export class StreetLife{
     for(const w of this.guards)if(w.active&&w.hp<=0)advanceFall(w,dt,this);
     for(const c of this.cops)if(c.active&&c.foot&&c.officer.hp<=0)advanceFall(c.officer,dt,this);
     if(p.car)p.speed=roadSpeed(p.car);
-    else if(!this.boarding&&this.blockingCar(p))this.walkPlayer(0,0);
+    else if(!this.boarding){
+      if(p.struck)advanceStrike(p,dt,this.cars,this.props);
+      else if(this.blockingCar(p))this.walkPlayer(0,0);
+    }
   }
   show(dt,indoors,quality){
     const {p,s}=this;
+    if(quality!==this.flow.quality){
+      const first=this.flow.frame===0;
+      this.flow.allocate(this,quality);
+      if(first)this.flow.refresh(this,true);
+    }
     this.group.visible=!indoors;
     p.model.visible=!p.car;place(p.model,p);p.model.position.y=p.y+(indoors||road(p)?.01:.067);
     const pose=p.car?'sit':s.gun===0||s.gun===6?(this.fireDelay?'punch':'walk'):p.aim||this.fireDelay?'aim':'walk';
     p.model.userData.weapon=weapons[s.gun].id;p.model.userData.crouching=p.hide;
-    Object.assign(p.model.userData,{jumpHeight:p.y,jumpVelocity:p.vy,aimPitch:p.aimPitch||0,shot:p.shots||0});
+    Object.assign(p.model.userData,{struck:p.struck,jumpHeight:p.y,jumpVelocity:p.vy,aimPitch:p.aimPitch||0,shot:p.shots||0});
     const transfer=this.boarding;
     if(!p.car&&!transfer)animateActor(p.model,dt,p.speed,pose);
     this.footShadow.visible=!p.car;

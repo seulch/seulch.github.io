@@ -159,9 +159,10 @@ function construct(surface) {
     const y=h-front*(.024+.032*turn)-.008*shoulder+.0016*sin(4*a+.7)
       +.009*(1-front)*turn;
     const neck=.18+.48*turn;
-    return [{x:rx*sin(a),y,z:rz*cos(a)-.036-.013*front*(1-turn)+.009*(1-front)*(1-turn),skin:[[2,1-neck],[3,neck]]},shade];
+    const grain=turn*(.0014*sin(12*a+.27*j)+.00076*sin(18*a-.09*j));
+    return [{x:(rx+grain)*sin(a),y,z:(rz+grain)*cos(a)-.036-.013*front*(1-turn)+.009*(1-front)*(1-turn),skin:[[2,1-neck],[3,neck]]},shade];
   }
-  grid(46,bands.length-1,HIDE,.537,(u,v,j)=>collar(u,j));
+  grid(64,bands.length-1,HIDE,.537,(u,v,j)=>collar(u,j));
   for (const end of [0,1]) grid(6,1,HIDE,.08,(u,v,j)=>{
     const [p]=collar(end,Math.round(6*u)),[q]=collar(end,10-Math.round(3*u));
     return [j?q:p,.53+.38*u];
@@ -298,7 +299,14 @@ function finish(index,grain,style){
       float filterThread=1.-smoothstep(.25,1.12,fwidth(cycle));
       float rib=sin(cycle*6.283)*filterThread;
       float stitch=smoothstep(.06,.32,abs(vCut.y-.5))*(1.-smoothstep(.33,.49,abs(vCut.y-.5)));
-      float edgeThread=(1.-smoothstep(.013,.034,abs(vCut.y-.54)))*step(1.469,vHide.y);
+      // Topstitched leather at the base of the neck. Keep both stitch
+      // rows measured in millimetres along the high band, not stretched
+      // vertically from the sleeve photograph.
+      float collar=step(1.454,vHide.y)*(1.-smoothstep(.112,.126,abs(vHide.x)))*(1.-seam);
+      float mm=vCut.y*444.;
+      float channel=min(abs(mm-211.),abs(mm-183.));
+      float binding=collar*(1.-smoothstep(.76,2.29,channel));
+      float edgeThread=binding*(.39+.61*smoothstep(.06,.21,abs(fract(cycle)-.46)))*filterThread;
       float thread=(stitch*seam+edgeThread)*(.66+.32*rib);
       float edge=1.-smoothstep(.05,.38,abs(vCut.y-.5));
       float metal=max(brass,track);
@@ -316,21 +324,30 @@ function finish(index,grain,style){
       vec3 photo=mix(texture2D(hideMap,fb).rgb,texture2D(hideMap,side).rgb,profile);
       float wear=clamp(dot(photo,vec3(7.4,23.6,3.)),.52,1.85);
       vec3 leather=mix(dye*mix(.99,wear,.82),dye*.69,knit)*dry*(1.+.21*rib*knit);
+      leather=mix(leather,dye*(.77+.71*(grain.r-.54)+.24*(grain.g-.5)+.31*grain.b),collar);
+      leather+=vec3(.071,.046,.031)*edgeThread;
       leather+=vec3(.035,.023,.016)*(thread+max(0.,vCut.w-.92)*(.47+grain.g));
       vec3 hardware=patina*(.79+.22*grain.g+track*(.24*rib+.17*edge));
       diffuseColor.rgb=mix(leather,hardware,metal)*vCut.w*(1.-.25*wet);
     `).replace('#include <roughnessmap_fragment>',`
       float roughnessFactor=mix(mix(.53,.8,knit),.35,metal)-.16*wet+.092*(grain.r-.5);
+      roughnessFactor+=collar*(.18-.16*grain.b);
     `).replace('#include <metalnessmap_fragment>',`
       float metalnessFactor=metal*.75;
+    `).replace('#include <normal_fragment_maps>',`
+      #include <normal_fragment_maps>
+      if(collar>.01){
+        vec2 ripples=(grain.rg-.5)*.126+vec2(.08,-.12)*grain.b;
+        normal=normalize(normal+vec3(ripples,0.)*collar);
+      }
     `).replace('#include <opaque_fragment>',`
       vec3 eyeDir=normalize(vViewPosition);
       float edgeLight=pow(1.-clamp(dot(normal,eyeDir),0.,1.),3.);
       if(rainFilm>.001){
         vec3 ray=inverseTransformDirection(reflect(-eyeDir,normal),viewMatrix);
-        vec3 sky=textureLod(streetReflection,ray,3.-1.5*wet-1.3*grain.b).rgb;
+        vec3 sky=textureLod(streetReflection,ray,3.+1.92*collar-1.5*wet-1.3*grain.b).rgb;
         sky/=1.+max(0.,max(sky.r,max(sky.g,sky.b))-.27)*.81;
-        outgoingLight+=sky*wet*(.073+.125*wet+.31*edgeLight+.125*grain.b);
+        outgoingLight+=sky*wet*(1.-.67*collar)*(.073+.125*wet+.31*edgeLight+.125*grain.b);
       }
       outgoingLight*=mix(.61,1.,smoothstep(.27,.90,vCut.w));
       #include <opaque_fragment>

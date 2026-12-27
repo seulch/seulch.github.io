@@ -2,6 +2,7 @@
 // and the articulated grip share a single skinned mesh and one morph channel.
 // Traffic and distant pedestrians retain the original low-detail hands.
 import * as T from 'three';
+import {refineHead} from './portrait.js';
 import {groom,shadeLocks} from './hair.js';
 import {shadeStandard} from '../street-shadows.js';
 
@@ -23,7 +24,14 @@ detailMaterial.onBeforeCompile=shader=>{
       if(bindPoint.y<1.2){
         vec2 st=vec2(bindPoint.z+.38*bindPoint.x,bindPoint.y);
         vec2 pores=texture2D(skinGrain,st*5.42).rg-.5;
-        diffuseColor.rgb*=vec3(.94,.84,.82)*(1.+.107*pores.x+.078*pores.y);
+        float u=vFiber.x,h=vFiber.y;
+        float crease=min(abs(u-.394+.013*pores.x),abs(u-.726+.011*pores.y));
+        float wrinkle=1.-smoothstep(.002,.021,crease);
+        float cuticle=length(vec2((u-.86)/.099,(1.-h)/.135));
+        float nail=1.-smoothstep(.89,1.035,cuticle);
+        diffuseColor.rgb*=vec3(.91,.832,.801)*(1.+.128*pores.x+.119*pores.y);
+        diffuseColor.rgb*=1.-(.154-.073*h)*wrinkle-.04*(1.-smoothstep(.02,.18,abs(cuticle-1.)));
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.673,.386,.305)*(.84+.3*smoothstep(.91,.966,u)),.79*nail);
       }
     `);
   shadeLocks(shader,moisture);
@@ -34,9 +42,9 @@ const {sin,cos,PI,max,abs}=Math;
 const V=T.Vector3;
 
 function closeGeometry(body,model) {
-  const source=body.geometry;
+  const far=body.geometry,source=refineHead(far,model,T);
   const {position,_cloth}=source.attributes;
-  const positions=[],colors=[],normals=[],joints=[],weights=[],indices=[],grip=[],flexNormal=[];
+  const positions=[],colors=[],normals=[],joints=[],weights=[],indices=[],grip=[],flexNormal=[],nails=[];
   const wrist=body.skeleton.bones.map(b=>b.name);
   const origin=j=>new V().setFromMatrixPosition(body.skeleton.boneInverses[j].clone().invert());
   let seed=1317+model.charCodeAt(0);
@@ -108,8 +116,10 @@ function closeGeometry(body,model) {
           const q=point(bx+w*cos(b)*rx,by-w*sin(b)*rx,z);
           const n=new V(d*cos(a)*rx,-sin(a)*rx,rz);
           const m=new V(d*cos(b)*rx,-sin(b)*rx,rz);
-          const nail=u>.76&&u<.98&&rx>.7;
-          emit(p,n,bone,pig,tint*(nail?1.14:.86+.086*rx-.058*abs(rz)),q,m);
+          // Use the same compact 2-channel field that carries phase on the
+          // hair. The finger parameter stays fixed while a grip curls.
+          nails.push(positions.length/3,u,.5+.5*rx);
+          emit(p,n,bone,pig,tint*(.84+.086*rx-.066*abs(rz)),q,m);
         }
       }
       bridge(start,rows.length,10);
@@ -132,6 +142,11 @@ function closeGeometry(body,model) {
   }
 
   const hair=groom(source,model,wrist.indexOf('Head'),emit,indices,positions.length/3,random);
+  for(let i=0;i<nails.length;i+=3){
+    const offset=nails[i]*2;
+    hair.fiber[offset]=Math.round(nails[i+1]*65535);
+    hair.fiber[offset+1]=Math.round(nails[i+2]*65535);
+  }
   // Ring winding reverses across the mirrored hand. Align triangle normals
   // to the authored surface normals before Three applies its backface flip.
   const u=new V(),v=new V(),w=new V(),nn=new V();
@@ -178,7 +193,7 @@ function closeGeometry(body,model) {
     if(!remove(index[i])&&!remove(index[i+1])&&!remove(index[i+2]))filtered.push(index[i],index[i+1],index[i+2]);
   }
   close.setIndex(filtered);
-  return {geometry,close,far:source};
+  return {geometry,close,far};
 }
 
 export function characterDetail(rig,low,surfaceGrain,rainFilm) {

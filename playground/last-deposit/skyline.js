@@ -10,7 +10,7 @@ export const skylineGLSL=`
     a+=dot(a,a.yzx+33.33);
     return fract((a.x+a.y)*a.z);
   }
-  vec3 highRise(vec3 p,vec3 n,float d){
+  vec3 highRise(vec3 p,vec3 n,float d,sampler2D facadeAtlas){
     vec2 side=normalize(n.xz+vec2(.00001));
     float facing=dot(n,solarAxis);
     float seed=roomNoise(floor(vec2(dot(p.xz,side)*.23+.1,side.x*21.)));
@@ -32,18 +32,48 @@ export const skylineGLSL=`
     float pane=glass*(1.-smoothstep(.2,.84,abs(n.y)))*(1.-returnWall);
     pane*=1.-.69*step(.59,seed)*step(9.,band);
     float sky=.2+.8*smoothstep(0.,52.,p.y);
-    float lit=step(.68,lamp*.62+level*.21+bay*.17)*(.17+.83*level)*(.5+.5*lamp);
-    vec3 lamps=mix(vec3(1.,.654,.36),vec3(.69,.837,1.),smoothstep(.58,.86,level));
-    lamps*=mix(lit,.073,distant)*(.145+.38*seed);
-    lamps*=mix(.42,1.19,roomNoise(cell+seed*97.));
+    // Preserve occupied wings and broken floor bands out to the horizon.
+    float lit=smoothstep(.511,.707,lamp*.33+level*.52+bay*.15)*(.32+.68*lamp);
+    float tint=roomNoise(vec2(seed*66.,floor(cell.y*.52)));
+    vec3 lamps=mix(vec3(1.,.679,.39),vec3(.658,.84,1.),smoothstep(.26,.79,tint));
+    lamps*=mix(lit,.132,distant)*(.187+.247*seed);
+    lamps*=mix(.53,1.27,roomNoise(cell+seed*97.));
     vec3 stone=mix(vec3(.082,.119,.162),vec3(.394,.366,.312),seed*seed);
     vec3 diffuse=stone*(.35+.94*max(facing,0.)*(1.-wet*.76))*(.39+.61*sky);
-    vec3 refl=mix(vec3(.034,.064,.083),haze*(.65+.46*seed),sky*.83);
+    vec3 coat=mix(vec3(.64,.904,1.06),vec3(.98,.93,.848),smoothstep(.37,.82,seed));
+    vec3 refl=mix(vec3(.034,.064,.083),haze*(.65+.46*seed)*coat,sky*.83);
     diffuse*=.81+.28*bay;
     float shade=.47+.37*lamp+.19*step(.64,level)+.11*bay;
     vec3 walls=mix(diffuse,refl*shade,pane);
     vec3 dark=vec3(.0027,.0064,.012)*(.56+seed)+lamps*pane;
     vec3 color=mix(dark,walls,day);
+    // Beyond the streamed blocks, a tower at the far side of an open
+    // square may still be 300 pixels tall. Use the same rectified cladding
+    // and offices up to the point where a room becomes a few pixels wide.
+    if(d<465.&&abs(n.y)<.35){
+      bool bronze=seed<.45;
+      vec2 panel=vec2(412./3.,51.);
+      vec2 index=vec2(mod(cell.x+floor(level*3.),3.),mod(-cell.y,4.));
+      float activeWing=smoothstep(.485,.713,lamp*.35+level*.51+bay*.14);
+      if(activeWing>.35){
+        float desk=roomNoise(cell+seed);
+        index=bronze?vec2(desk>.61?0.:1.,desk>.61?2.:floor(desk*6.)):
+          vec2(desk>.5?1.:0.,desk>.5?1.:2.);
+      }
+      vec2 photo=(vec2(bronze?2.:418.,418.)+(index+vec2(unit.x,1.-unit.y))*panel)/2048.;
+      float mip=log2(max(1.,d*float(textureSize(facadeAtlas,0).x)*.000019));
+      vec3 shot=textureLod(facadeAtlas,vec2(photo.x,1.-photo.y),min(mip,5.5)).rgb;
+      float transom=smoothstep(.088,.117,unit.y)*(1.-smoothstep(.8,.848,unit.y));
+      float inside=transom*smoothstep(.036,.071,min(unit.x,1.-unit.x));
+      float fin=step(.91,fract(uv.x*.32));
+      float head=1.-smoothstep(.013,.046,unit.y);
+      vec3 fabric=shot*mix(vec3(.24,.31,.43),vec3(.78,.92,1.09)*(1.+max(0.,facing)),day);
+      vec3 room=shot*(.034+1.78*activeWing)*mix(vec3(1.05,.94,.84),vec3(.71,.91,1.22),tint);
+      vec3 silver=mix(vec3(.017,.024,.038),stone*.94,day);
+      vec3 offices=mix(fabric,mix(room,room*.31+refl*shade,.87*day),inside);
+      offices=mix(offices,silver,max(head,fin*.5));
+      color=mix(color,offices,(1.-smoothstep(241.,465.,d))*.93);
+    }
     // Small shop lights and greater light pollution down in the street canyons.
     color+=vec3(.087,.056,.034)*(1.-day)*exp(-.114*max(0.,p.y))*(.2+lamp);
     float air=.46*(1.-exp(-d*.0021))+.51*(1.-exp(-d*.00031));
@@ -160,7 +190,7 @@ export function makeSkyline(u,terrain,beyond){
   backdrop.visible=false;
   function layer(geometry,vertex,fragment){
     const material=new T.ShaderMaterial({
-      uniforms:{solarAxis:u.solarAxis,haze:u.haze,day:u.day,wet:u.wet,clock:u.clock},
+      uniforms:{solarAxis:u.solarAxis,haze:u.haze,day:u.day,wet:u.wet,clock:u.clock,atlas:u.atlas},
       vertexShader:common+depth+vertex,fragmentShader:common+fragment+finish
     });
     const mesh=new T.Mesh(geometry,material);
@@ -188,9 +218,10 @@ export function makeSkyline(u,terrain,beyond){
       }
     }`,skylineGLSL+`
     varying float equipment;
+    uniform sampler2D atlas;
     void main(){
       float d=distance(wp,cameraPosition);
-      vec3 wall=highRise(wp,normalize(face),d);
+      vec3 wall=highRise(wp,normalize(face),d,atlas);
       if(equipment>.5){
         float light=.29+.53*max(0.,dot(face,solarAxis));
         wall=mix(vec3(.01,.016,.02)+day*light*vec3(.19,.223,.252),haze,1.-exp(-d*.001));

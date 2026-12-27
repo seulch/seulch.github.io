@@ -56,6 +56,8 @@ Cars and pedestrians share [street object positions](street-obstacles.js) with t
 
 A side impact can send a parked car sliding across several lanes. Its weight, the point of contact and the available tire grip determine how far it moves and how quickly it spins. The hood and trunk fold separately from their supports. The plate twists on its bracket and the lamp mounts can give way.
 
+Traffic uses marked lanes and follows the same signal phases that light the junctions. Drivers brake when someone steps into their path. A late crossing can still lead to contact. The bumper can knock the player sideways, interrupt movement and cause injury. The driver brakes as the player regains their footing. The game checks for walls and other obstacles during that movement.
+
 Hard hits leave [localized damage](vehicles/damage.js) on both vehicles in a player collision. Contact direction and speed determine which panels crumple, where paint scrapes, and how the occupants move against their belts. Damaged glass can crack, individual lamps can go out, and a crushed radiator can vent steam. Choose **Workshop → Repair** at the garage to restore the car. Checkpoints and exports remember up to four damage areas on the current car and any required mission vehicle. Older saves keep their original vehicle health.
 
 A severe hit can knock out a streetlamp. Steel poles can bend above the base. On wired utility poles the arm can give way while the mast stays in place. Broken lamps and scattered parts remain local to the current play session. The road lighting accounts for the four nearest failed lamps. A torn-off plate stays missing on the saved car until repair, even after the loose pieces have cleared.
@@ -92,7 +94,7 @@ Serve the **repository root** with `python3 -m http.server 8000 --bind 127.0.0.1
 
 Run `npm test` in this directory with Node 22.12 or newer. The tests cover acceleration and stopping at several frame rates, passenger and driver approaches, camera recentering, oblique and reverse impacts, wheel contact on curbs, vehicle clearance, damage persistence, lamp failure, pedestrian passing and traffic reactions, street furniture, the district scale, roads, all directed journeys between story stops, collisions, chapter structure, time limits, checkpoint validation, prop decoding, atlas integrity and release URLs. For a browser check, drive from the garage to the apartment, try an interior, use both map views, escape a pursuit, switch cars, and export and restore a checkpoint.
 
-The story, vehicles, businesses and characters are fictional. The street network follows real geography. Buildings use simplified footprints, estimated heights where needed and original modular facades. The city has flat terrain, and bridges and tunnels are simplified. The Tancheon footbridge is scenery. The Seoul overview provides context outside the playable district. See [map data and regeneration](MAP.md).
+The story, vehicles, businesses and characters are fictional. The street network follows real geography. Buildings use simplified footprints, estimated heights and original modular facades. In blocks with incomplete outlines, [some buildings](MAP.md) use the positions of mapped shops and offices to estimate their footprints. The city has flat terrain, and bridges and tunnels are simplified. The Tancheon footbridge is scenery. The Seoul overview provides context outside the playable district. See [map data and regeneration](MAP.md).
 
 ## Credits and licenses
 

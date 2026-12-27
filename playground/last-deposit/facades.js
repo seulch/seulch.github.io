@@ -2,6 +2,7 @@ import * as T from 'three';
 import {places,rng} from './map.js';
 import * as streetMap from './map.js';
 import {streetSide,openingBlock} from './street-obstacles.js';
+import {roofSigns,roofPlant,addressPane,highFinish} from './highrise.js';
 import {drawForecourtSigns} from './forecourts.js';
 
 // One atlas for the city's opaque geometry. Batch uses 2048² design pixels.
@@ -55,7 +56,7 @@ const BAY = i => [834+(i%4)*304, 2+Math.floor(i/4)*170, 300,166];
 const MASONRY = brick => [brick?2:418,834,412,188];
 const BLADE = i => [2+(i%12)*74,1058+Math.floor(i/12)*224,70,220];
 const PLAQUE = i => [2+(i%4)*256,1642+Math.floor(i/4)*80,252,76];
-const DETAIL = i => [2+i*128,1506,124,130];
+const DETAIL = i => i<4?[2+i*64,1506,60,130]:[2+i*128,1506,124,130];
 const crop = ([x,y,w,h],u,v,s,t) => [x+w*u,y+h*v,w*s,h*t];
 const DARK='#17212a', EDGE='#3d4a55', WARM='#ffd18b', COOL='#8fdef0';
 const SHOPS=['고기','치맥','카페','호프','약국','노래방','식당','미용실','태권도','고시텔','세탁','수선','갈비','의원','안경','주차','서점','포차','김밥','치과','만화','피자','호텔','야식'];
@@ -215,8 +216,8 @@ function drawDetails(c) {
     fill(x,y,w,h,g);c.restore();
   }
   for(let i=0;i<8;i++){
-    const [x,y,w,h]=DETAIL(i);
-    fill(x-2,y-2,w+4,h+4,'#192029');c.save();c.translate(x,y);
+    const [x,y,texWidth,h]=DETAIL(i),w=124;
+    fill(x-2,y-2,texWidth+4,h+4,'#192029');c.save();c.translate(x,y);c.scale(texWidth/w,1);
     c.beginPath();c.rect(0,0,w,h);c.clip();
     if(i===0){ // apartment utility door with wired glass
       fill(5,5,114,125,'#5d666e');fill(9,9,106,121,'#343b44');fill(17,14,90,39,'#151f27');
@@ -301,7 +302,7 @@ export function makeAtlas(windows,shops,paving){
     const sheet=sheets[i];
     paint(sheet.complete&&sheet.naturalWidth?sheet:shops,8*(i+1));
   }
-  drawSigns(c);drawForecourtSigns(c,streetMap);drawDetails(c);
+  drawSigns(c);drawForecourtSigns(c,streetMap);drawDetails(c);roofSigns(c,signageFont);
   const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;texture.anisotropy=4;
   surfaceSheets.forEach((sheet,i)=>{
     const apply=()=>{detailSurfaces(c,sheet,i);texture.needsUpdate=true;};
@@ -1128,7 +1129,8 @@ function roofLevel(b,w,l,h,design,tint){
     for(let j=0;j<count;j++){
       const u=width*((j+.5)/count-.5);
       const cut=family===2?.5:1;
-      a.face(u,0,base+.086,width/count,drop-.061,tint,
+      const pane=addressPane(new T.Color(tint),design,design.levels+floors,j,false);
+      a.face(u,0,base+.086,width/count,drop-.061,pane,
         crop(WINDOW(family),cut===1?0:.5,.001,cut,(floors-.002)/rows));
     }
     a.face(0,.041,base+.093,width,.147,'#222c36');
@@ -1270,6 +1272,7 @@ function upper(a,width,base,h,style,tint,rand,brick,front,tower,design) {
       const band=count===rows?0:Math.floor(rand()*(rows-count+1));
       const t=crop(tex,flip?1:0,band/rows,flip?-1:1,count/rows);
       const shade=new T.Color(tint).multiplyScalar((.84+.18*rand())*(.92+.08*j/floors));
+      addressPane(shade,design,j+count+band,i,flip);
       a.face(u,0,base+j*height,W,count*height,shade,t);
       if(j===0&&front&&design.near&&style!==2&&style!==7)
         windowReveal(a,u,base,W,height,style,shade,tex,band,count,flip);
@@ -1286,6 +1289,7 @@ function upper(a,width,base,h,style,tint,rand,brick,front,tower,design) {
     }
   }
   articulation(a,width,base,H,design,floors,cols,front,tower,brick);
+  highFinish(a,base,H,design,floors,cols,(ELEVATIONS[style][0].length-1)*(simpleBrick?.5:1),front,tower,a.side);
 }
 
 const TINTS=['#becbd8','#a7bac8','#b1c1d3','#b4b3bc','#acc1c4','#ccc4bb'];
@@ -1363,29 +1367,6 @@ function retail(a,u,length,H,rand,tower,last,street=true){
   return last;
 }
 
-function crown(b,x,z,w,l,h,rand,tower,style) {
-  const fascia=tower?'#263947':'#26313c';
-  b.box(x,h,z,w+.16,tower?.77:.32,l+.16,fascia,'#39434d');
-  const y=h+(tower?.77:.32);
-  if(tower){
-    const ww=w*(.52+rand()*.28),ll=l*(.47+rand()*.34),H=1.7+rand()*4.2;
-    b.box(x,y,z,ww,H,ll,style===3?'#334656':'#263443','#53616e');
-    b.box(x-ww*.14,y+H,z+ll*.07,ww*.52,.7+rand()*1.3,ll*.66,'#192a37','#475664');
-    if(rand()>.3){
-      const pole=3+rand()*5;
-      b.box(x,y+H+.8,z,.19,pole,.19,'#43505e');
-      b.box(x,y+H+.8+pole,z,.26,.23,.26,'#f14333','#ff965f');
-    }
-  } else if(rand()<.73) {
-    // Rooftop stair housing or equipment enclosure, kept within the lot.
-    const wx=Math.min(w*.34,4.25),lz=Math.min(l*.38,4.8);
-    const X=x+w*(rand()-.5)*.4,Z=z+l*(rand()-.5)*.39;
-    b.box(X,y,Z,wx,2.16,lz,'#414852','#555d65');
-    b.face(X,Z+lz/2+.018,y+.23,wx*.76,1.52,1,0,'#9aabb4',DETAIL(1));
-    if(rand()>.49)b.box(X,y+2.16,Z,wx+.19,.15,lz+.19,'#242e38','#727779');
-  }
-}
-
 // A second, thin layer over the shop fit-out. A local cubemap supplies the
 // street opposite the windows. No read from the probe while it is rendered.
 export function makeShopGlass(uniforms){
@@ -1459,6 +1440,7 @@ export function facade(batch,lot,glassBatch){
   const brick=style===6||style===2&&(home||rand()<.79);
   const tint=home?'#dfd1c7':pick(TINTS);
   const base=Math.min(h-.35,id==='garage'?4.22:home?3.16:housing?3.24:tower?4.63:3.7+.32*rand());
+  Object.assign(design,{key:(seed>>>0)%4093+1,id,home:housing,levels:Math.round((h-design.drop-base)/(tower?3.8:3.25))});
   const accent=poi?SITES[id][3]:pick([COOL,'#e9cd97','#48668f','#8fa8af']);
   let last=-1;
   for(let side=0;side<4;side++){
@@ -1466,7 +1448,7 @@ export function facade(batch,lot,glassBatch){
     const a=wall(batch,x+nx*w/2,z+nz*l/2,nx,nz,glassBatch,nx?l:w,nx?w:l);
     const width=nx?l:w, front=side===(s?0:2), corner=side===(e?1:3);
     const fit=block?.[3][side];
-    a.merchants=fit;
+    a.merchants=fit;a.side=side;
     const exposed=!!fit||streetSide(batch,lot,nx,nz,width,streetMap);
     const retailSide=front||!!fit||(!housing&&exposed);
     const plaza=tower&&!retailSide&&!housing&&!poi&&width>11.1&&a.depth>4.25&&acrossPlaza(batch,lot,side);
@@ -1521,5 +1503,5 @@ export function facade(batch,lot,glassBatch){
     }
   }
   roofLevel(batch,w,l,h,design,tint);
-  crown(batch,x,z,w-2*design.setback,l-2*design.setback*(.58+.44*design.pattern),h,rand,tower,style);
+  roofPlant(batch,x,z,w-2*design.setback,l-2*design.setback*(.58+.44*design.pattern),h,design,tower,rand,DETAIL(1));
 }

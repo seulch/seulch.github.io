@@ -2,7 +2,7 @@ import * as T from 'three';
 import {blend,clamp,delta,dist,inside,mix} from './map.js';
 import {smooth} from './transfer.js';
 import {near} from './street-physics.js';
-import {ChaseClearance} from './sightline.js';
+import {ChaseClearance,carClearance} from './sightline.js';
 import {heightAfterLanding} from './movement.js';
 import {clearCockpit,placeDriver} from './vehicles/cockpit.js';
 
@@ -90,6 +90,7 @@ export class FollowCamera{
       if(!indoor){
         space=this.boom.resolve(px,pz,s,c,len,lift+pitch*len,shoulder,ride,dt,snap,speed,reduced);
         x=this.boom.x;z=this.boom.z;
+        if(!vehicle&&!boarding)space=carClearance(life.cars,px,pz,base,x,z,lift-1.6+pitch*len,space);
         const steps=Math.ceil(len/.14);
         for(let i=1;i<=steps;i++){
           if(inside(px+x*i/steps,pz+z*i/steps,.154)){

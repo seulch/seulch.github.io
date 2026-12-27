@@ -14,6 +14,17 @@ export function near(x,z){
   if(!query)query=streetIndex(map.solids.concat(streetObstacles(map)));
   return query(x,z);
 }
+function carFootHit(x,z,r,c){
+  const a=carBox(c);
+  const h=diskHit(x,z,r,a)||diskHit(x,z,r,bumperBox(a,1))||diskHit(x,z,r,bumperBox(a,-1));
+  if(h)return h;
+  for(const side of [-1,1]){
+    if(c.folded&(side>0?1:2))continue;
+    const wing=diskHit(x,z,r,mirrorBox(a,side));
+    if(wing)return wing;
+  }
+}
+
 export function footHit(x,z,r,cars=none,props=none,except=null){
   for(const q of near(x,z)){
     if(q.motion?.hit&&!q.motion.hit.pinned)continue;
@@ -27,14 +38,8 @@ export function footHit(x,z,r,cars=none,props=none,except=null){
   }
   for(const c of cars){
     if(!c.active||c===except||abs(c.x-x)>3.5||abs(c.z-z)>3.5)continue;
-    const a=carBox(c);
-    const h=diskHit(x,z,r,a)||diskHit(x,z,r,bumperBox(a,1))||diskHit(x,z,r,bumperBox(a,-1));
-    if(h)return h;
-    for(const side of [-1,1]){
-      if(c.folded&(side>0?1:2))continue;
-      const wing=diskHit(x,z,r,mirrorBox(a,side));
-      if(wing)return wing;
-    }
+    const hit=carFootHit(x,z,r,c);
+    if(hit)return hit;
   }
   for(const o of props)if(!o.absent&&!o.crushed&&abs(o.x-x)<1.5&&abs(o.z-z)<1.5){
     const h=diskHit(x,z,r,propBody(o));
@@ -312,7 +317,7 @@ export function advanceProp(o,dt,cars,props){
 // Tire contact limits braking, lateral slip and yaw together. Exponential
 // drag alone can stop a broadside skid in a fraction of a second. Use the
 // speed at the axle to share grip between sliding and rotating instead.
-function tireGrip(c,dt){
+function tireGrip(c,dt,emergency){
   // The center moves sideways during a clean turn about the rear axle.
   // Scrub only the excess over that motion, so a parking turn does not
   // drag the rear tires sideways across the ground.
@@ -324,7 +329,10 @@ function tireGrip(c,dt){
   const axle=c.type==='van'?1.55:1.38;
   const demand=hypot(roll,sideways,yaw*axle);
   if(!demand)return;
-  const grip=c.task==='driver'&&c.lateralGrip?c.lateralGrip:7.6-1.18*(c.roadWet||0);
+  // Continue emergency braking after contact. Returning to a passive
+  // parking brake here used to carry a person along the hood for metres.
+  const grip=emergency?11.6-2.1*(c.roadWet||0):
+    c.task==='driver'&&c.lateralGrip?c.lateralGrip:7.6-1.18*(c.roadWet||0);
   const brake=max(0,1-grip*dt/demand);
   if(locked)c.speed*=brake;
   c.slip=path+sideways*brake;
@@ -366,11 +374,68 @@ function compress(c,a,other,b,h,budget,cars,props){
     }
   }
 }
+// Resolve people during the same bounded sweep as walls and vehicles.
+// A car may push someone into free space. If the next step would pin them,
+// roll back that slice instead of projecting them through the other object.
+function pedestrianContact(p,c,cars,props,dx,dz,turn,dt){
+  const hit=carFootHit(p.x,p.z,.32,c);
+  if(!hit)return true;
+  const {nx,nz}=hit;
+  // Include the sweep of a corner on a turning car, but never generate
+  // an injury from a parked vehicle, a save correction or tangential slip.
+  const vx=dx+turn*(hit.z-c.z),vz=dz-turn*(hit.x-c.x);
+  const closing=min((vx*nx+vz*nz)/dt,hypot(c.speed,c.slip||0)+abs(turn/dt)*2.8);
+  if(closing>.04){
+    c.brake=true;c.recover=max(c.recover||0,min(1.8,.42+closing*.09));
+  }
+  if(closing>1.65&&(!p.struck||p.struck.car!==c&&p.struck.age>.53)){
+    const strength=clamp((closing-1.4)/12,.09,1);
+    // Carry the runner's cross-lane momentum. On a direct bumper strike
+    // the first unblocked shoulder is the direction of the recovery step.
+    const cross=p.speed>.1?(p.walkX||0)*nz-(p.walkZ||0)*nx:0;
+    const off=clamp((p.x-c.x)*nz-(p.z-c.z)*nx,-1,1);
+    const front=abs(nx*sin(c.yaw)+nz*cos(c.yaw));
+    let dir=Math.sign(off+.2*cross)||Math.sign(cos(p.yaw-c.yaw))||1;
+    const free=side=>{
+      for(let i=1;i<=4;i++){
+        const x=p.x+i*(nx*.51+nz*.39*side),z=p.z+i*(nz*.51-nx*.39*side);
+        if(inWater(x,z)||footHit(x,z,.41,cars,props,c))return i;
+      }
+      return 5;
+    };
+    const room=free(dir);
+    if(room<5&&free(-dir)>room)dir=-dir;
+    const push=min(11.6,closing*.78);
+    const sweep=dir*min(5.98,closing*.748)*front*front*(1.-.55*abs(off))+.36*cross;
+    const vx=nx*push+nz*sweep,vz=nz*push-nx*sweep;
+    const length=hypot(vx,vz);
+    const side=(vx*cos(p.yaw)-vz*sin(p.yaw))/length,forward=(vx*sin(p.yaw)+vz*cos(p.yaw))/length;
+    p.struck={age:0,car:c,strength,side,forward,vx,vz,
+      injury:min(90,max(0,closing-2.4)**2*.32)};
+    p.speed=0;p.aim=p.hide=false;
+    const transfer=1/(1+.076/dimensions(c.type).mass);
+    c.speed*=transfer;c.slip=(c.slip||0)*transfer;
+  }
+  walk(p,0,0,.32,cars,props);
+  return !carFootHit(p.x,p.z,.32,c);
+}
+
+export function advanceStrike(p,dt,cars,props){
+  const h=p.struck;
+  if(!h)return;
+  // Integrate drag over the actual time step. Routing the short recoil
+  // through walk also stops it at bollards, curbsides and other traffic.
+  const decay=exp(-3.65*dt),interval=(1-decay)/3.65;
+  walk(p,h.vx*interval,h.vz*interval,.32,cars,props);
+  h.vx*=decay;h.vz*=decay;h.age+=dt;
+  if(h.age>=1.35)p.struck=null;
+}
+
 // Integrate the whole rotating body in bounded increments. At 170 km/h
 // this still tests each 16 cm of travel, including the outer bumper arc.
 // Positional projection removes overlap separately from the velocity
 // impulse, so holding the throttle into a wall cannot repeatedly bounce.
-export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash){
+export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestrian){
   const driving=c.task==='driver'&&c.lateralGrip>0;
   const angular=yawRate+(c.spin||0);
   const steps=max(1,ceil((hypot(c.speed,c.slip||0)+abs(angular)*2.72)*dt/.16));
@@ -429,8 +494,13 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash){
       c.spin=0;break;
     }
     c.x=a.x-a.s*a.shift;c.z=a.z-a.c*a.shift;
+    if(pedestrian&&slice>0&&abs(c.x-pedestrian.x)<3.5&&abs(c.z-pedestrian.z)<3.5&&
+       !pedestrianContact(pedestrian,c,cars,props,c.x-ox,c.z-oz,c.yaw-oldYaw,slice)){
+      c.x=ox;c.z=oz;c.yaw=oldYaw;c.speed=c.slip=c.spin=0;c.brake=true;
+      blocked=pedestrian;break;
+    }
     c.folded|=wings(a,c,cars,c,true);
-    tireGrip(c,slice);
+    tireGrip(c,slice,pedestrian?.struck?.car===c);
   }
   return {event:strongest,blocked};
 }

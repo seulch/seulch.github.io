@@ -2,34 +2,10 @@
 // Road coordinates run forward along +Z. In Korea the curb lane is on the -X side.
 import {roads,offset,dist,clamp,road} from './map.js';
 import {dressRoad,granite} from './roadside.js';
+import {roadLanes,signalFor} from './traffic.js';
 
 const {abs,min,max,round,ceil,cos,sin,PI}=Math;
 const white='#a8b3b6',stripe='#95a3aa',yellow='#cca13e',blue='#308bc6';
-const corridors=new Map();
-for(const r of roads){
-  if(!r.oneway||r.width<9||!r.name)continue;
-  if(!corridors.has(r.name))corridors.set(r.name,[]);
-  corridors.get(r.name).push(r);
-}
-
-// Measure the opposite centerline along the local road normal. OSM ways are
-// split at different points on each side so the two ends can differ in width.
-function separation(r,z){
-  const p=offset(r.a,r.yaw,z),s=sin(r.yaw),c=cos(r.yaw);
-  let nearest=Infinity,score=Infinity;
-  for(const q of corridors.get(r.name)||[]){
-    const dot=cos(q.yaw-r.yaw);
-    if(dot>-.935)continue;
-    const dx=q.a.x-p.x,dz=q.a.z-p.z;
-    const t=-(dx*s+dz*c)/dot;
-    const overrun=max(-t,t-q.len,0);
-    if(overrun>13)continue;
-    const x=dx*c-dz*s+t*sin(q.yaw-r.yaw);
-    if(x<3||x>32||x+overrun*2>score)continue;
-    score=x+overrun*2;nearest=x;
-  }
-  return nearest;
-}
 
 // A white head with shoulders and a bent shaft on turn lanes. Lateral
 // coordinates are relative to the driver, including for oncoming traffic.
@@ -92,7 +68,7 @@ function signal(b,r,z,side){
   // Facing the inbound half only. A shared road-axis phase keeps facing
   // signals consistent across the two carriageways at large intersections.
   const x=side*(r.width*.5+.54),arm=min(6.34,r.width*.41+1.88);
-  const lamp=x-side*(arm-1.28),green=abs(sin(r.yaw))>.69;
+  const lamp=x-side*(arm-1.28),phase=signalFor(r,-side).phase;
   const steel='#596769',dark='#172326';
   const post=(y,lo,hi,h)=>{
     const point=(a,y,r)=>[x+sin(a)*r,y,z+cos(a)*r];
@@ -112,8 +88,7 @@ function signal(b,r,z,side){
   b.face(lamp,z+side*.145,5.074,1.806,.564,1,0,'#0e1417');
   for(let k=0;k<4;k++){
     const u=lamp+side*(k-1.5)*.438;
-    const on=k===(green?3:0);
-    const color=on?(green?'#3bffd4':'#ff4735'):'#23302f';
+    const color={isColor:true,r:-1,g:k,b:phase};
     const lens=a=>[u+cos(a)*.164,5.36+sin(a)*.164,z+side*.152];
     for(let j=0;j<10;j+=2)b.quad(lens(j*PI/5),lens((j+1)*PI/5),lens((j+2)*PI/5),[u,5.36,z+side*.152],color);
     // Shallow sun hood, leaving the lit lens legible close to the stop line.
@@ -151,16 +126,10 @@ export function roadPaint(b,{piece:r,begin,finish,startCross,endCross,startSigna
   if(slip)return rim(1,'#a7aca7');
   const lo=begin+(startCross?5.26:0),hi=len-finish-(endCross?5.26:0);
   const leftLimit=w/2-.26,outer=-leftLimit;
-  const paired=oneway&&w>=9&&corridors.has(r.name);
-  const sep0=paired?separation(r,0):Infinity,sep1=paired?separation(r,len):Infinity;
+  const {paired,sep0,sep1,left,bus,busWidth,count:lanes,lane}=roadLanes(r);
   if(paired&&Number.isFinite(sep0+sep1)&&min(sep0,sep1)>w+3.8){
     refuge(b,r,begin+(begin?.32:0),len-finish-(finish?.32:0),startCross,endCross);
   }
-  const bus=paired&&r.name==='강남대로'&&w>=13;
-  const setback=bus?1.23:.54;
-  const inner=d=>min(leftLimit,max(.75,d*.5-setback));
-  const u=inner(sep0),v=inner(sep1);
-  const left=z=>u+(v-u)*z/len;
   const mid=left(len*.5);
   const line=(a,c,z,t,width,color,y=.026)=>{
     if(t<=z)return;
@@ -183,12 +152,8 @@ export function roadPaint(b,{piece:r,begin,finish,startCross,endCross,startSigna
     for(const side of [-1,1])line(side*.122,side*.122,lo,hi,.106,yellow);
   }
 
-  const busWidth=bus?3.53:0;
   // Keep lane count and paint phase across streaming-sector cuts.
   const source=roads[id],phase=dist(a,source.a);
-  const laneEdge=paired&&source!==r?inner(separation(source,source.len*.5)):mid;
-  const lanes=oneway?max(1,round((laneEdge-outer-busWidth)/3.48)):max(1,round(leftLimit/3.43));
-  const lane=(n,z)=>outer+(oneway?left(z)-outer-busWidth:-outer)*n/lanes;
   const directions=oneway?[1]:[1,-1];
   const limit=hi-lo;
   for(const d of directions){

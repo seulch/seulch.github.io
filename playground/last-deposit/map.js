@@ -11,6 +11,7 @@ export function rng(seed) {
 
 // Metric coordinates. East is +X and south is +Z. Data © OpenStreetMap contributors, ODbL.
 import data from './district.json' with {type:'json'};
+import frontages from './frontages.json' with {type:'json'};
 export const {parks,water}=data;
 const [x1,z1,x2,z2]=data.bounds;
 export const limits={x1,z1,x2,z2};
@@ -55,7 +56,9 @@ export function road(p,except){
     if(r!==except&&dist(project(p,r),p)<r.width*.5)return true;
   return false;
 }
-export const solids=data.buildings.map(([x,z,w,l,yaw,h,style,use],k)=>{
+// Preserve the base lot indices saved in sites. Supplemental walls enter
+// the same spatial index, sector meshes, atlas and light bake as those lots.
+export const solids=data.buildings.concat(frontages).map(([x,z,w,l,yaw,h,style,use],k)=>{
   const c=cos(yaw),s=sin(yaw),dx=abs(c)*w/2+abs(s)*l/2+6,dz=abs(s)*w/2+abs(c)*l/2+6;
   const q={x,z,w,l,yaw,h,style,use:use?'residential':'commercial',c,sn:s,s:1,e:k%2};
   index(spatial,q,x-dx,z-dz,x+dx,z+dz);

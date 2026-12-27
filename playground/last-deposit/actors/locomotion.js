@@ -3,6 +3,7 @@
 // Fit hip height to both chains before solving either knee, through all three stages
 // of the stride (heel strike, full support and toe-off).
 import { Vector3, Quaternion, Euler, MathUtils } from 'three';
+import {braceBody} from './impact-pose.js';
 
 const {max,min,sin,cos,abs,exp,hypot,sqrt,atan2,PI}=Math;
 const {clamp,lerp,smoothstep}=MathUtils;
@@ -50,9 +51,13 @@ function grounded(leg,r,roll,angle,height) {
   leg.rotation.setFromEuler(euler.set(angle,yaw,0,'YXZ'));
   deltaQ.setFromEuler(euler.set(0,-leg.sign*leg.profile[2]*leg.straighten,0,'XYZ'));
   leg.rotation.multiply(deltaQ);
-  offset.copy(leg.thigh.position).applyQuaternion(r.bones.Pelvis.quaternion);
-  const ox=floor.x-offset.x-r.bones.Pelvis.position.x;
-  const oz=floor.z-offset.z-r.bones.Pelvis.position.z;
+  return hipLimit(leg,r.bones.Pelvis);
+}
+function hipLimit(leg,hips){
+  const {floor}=leg;
+  offset.copy(leg.thigh.position).applyQuaternion(hips.quaternion);
+  const ox=floor.x-offset.x-hips.position.x;
+  const oz=floor.z-offset.z-hips.position.z;
   const length=leg.upper+leg.lower-.0022;
   return floor.y-offset.y+sqrt(max(.06,length*length-ox*ox-oz*oz));
 }
@@ -220,11 +225,14 @@ function facing(group,r,step,target,amount) {
   r.turn=lerp(r.turn||0,r.resetFeet?0:turnRate,step?1-exp(-step*13):1);
 }
 
-export function moveBody(group,r,step,target,pose) {
+export function moveBody(group,r,step,target,pose,impact) {
   const {Pelvis:hips,Spine:spine,Chest:chest,Neck:neck,Head:head}=r.bones;
   const controls=group.userData;
   const seated=pose==='sit';
-  const ready=pose==='aim'||pose==='punch';
+  const ready=!impact&&(pose==='aim'||pose==='punch');
+  if(impact){
+    r.resetFeet=true;r.intent=r.aim=r.bend=r.speed=0;
+  }
   const chasing=target>r.speed,oldSpeed=r.speed;
   const age=r.model==='elder'?1:0;
   const time=r.time;
@@ -246,7 +254,7 @@ export function moveBody(group,r,step,target,pose) {
   r.intent=step?clamp((r.intent||0)+step*aimRate,0,1):Number(ready);
   r.aim=ease(r.intent);
   r.pitch=lerp(r.pitch||0,clamp(controls.aimPitch||0,-.56,.6)*r.aim,damp(18));
-  const lowering=!!controls.crouching&&!seated;
+  const lowering=!!controls.crouching&&!seated&&!impact;
   r.bend=step?clamp((r.bend||0)+step*(lowering?4.53:-4.08),0,1):Number(lowering);
   r.crouch=ease(r.bend);
   const airborne=r.airborne=(controls.jumpHeight||0)>.005;
@@ -379,9 +387,15 @@ export function moveBody(group,r,step,target,pose) {
       calf.rotation.set(1.32,0,0);foot.rotation.set(.202,0,0);
       arm.rotation.set(-.855,-d*.13,d*.033,'YXZ');
       elbow.rotation.set(-.806,0,-d*.094);hand.rotation.x=.23;
-    } else {
+    } else if(!impact) {
       bendKnee(leg,hips);
     }
+  }
+  if(impact){
+    braceBody(r,impact);
+    hips.position.y=min(hips.position.y,hipLimit(r.sides[0],hips),hipLimit(r.sides[1],hips));
+    inverse.copy(hips.quaternion).invert();
+    for(const leg of r.sides)bendKnee(leg,hips);
   }
 }
 

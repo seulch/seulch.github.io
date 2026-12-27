@@ -142,7 +142,7 @@ export function groom(source,model,head,emit,indices,start,random){
   // The part meanders towards the crown. At the temples the locks curl
   // back over the ear. Keep the front fringe above the authored hairline.
   if(!cap)for(const side of [-1,1]){
-    const many=hero?46:long?40:34;
+    const many=hero?63:long?44:46;
     const part=hero?.012:long?.003:model==='tae'?.028:model==='student'?-.019:0;
     for(let i=0;i<many;i++){
       const station=(i+random()*.72)/many;
@@ -158,8 +158,13 @@ export function groom(source,model,head,emit,indices,start,random){
       };
       const lift=(silver?.0027:long?.0047:.0053)*(.64+.87*random())*(1.-.32*front);
       const tint=.76+.40*random();
-      lock(8,path,(.00139+.00149*random())*(silver?.40:1)*(1.-.45*front),lift,tint);
-      if(random()<.62)lock(7,path,.00021+.00026*random(),lift+.0013+.0035*random(),tint*1.07,true);
+      // Along the forehead a wide ribbon reads as a dark hard-edged
+      // strip against the bright part. Use tapered wisps across the part
+      // and keep the heavier clumps underneath the swept-back hair.
+      const fine=hero||model==='tae';
+      const scale=fine?lerp(.59,.13,smoothstep(station,.19,.78)):silver?.40:.77;
+      lock(10,path,(.00139+.00149*random())*scale*(1.-.45*front),lift*(fine?.92:1),tint);
+      if(random()<.62)lock(9,path,.00014+.00019*random(),lift+.0013+.0035*random(),tint*1.07,true);
     }
   }
   return {flow,fiber};
@@ -195,7 +200,7 @@ export function shadeLocks(shader,wet){
         bendStrand=.19*glintStrand+.061*cos(phase+vFiber.x*5.);
         float split=.13+.41*abs(vLock.w)+.19*smoothstep(.54,1.,vFiber.x);
         float openFiber=strandNoise+.24*(fine-.5);
-        if(openFiber<split*attenuation)discard;
+        if(openFiber<split*min(1.,.41+.66*attenuation))discard;
         diffuseColor.rgb*=max(.21,1.+.48*glintStrand-.12*abs(vLock.w))*(1.-.12*hairMoisture);
       }
     `).replace('#include <roughnessmap_fragment>',`
@@ -211,7 +216,7 @@ export function shadeLocks(shader,wet){
         // collection of unrelated round specular spots across the crown.
         float angle=dot(strand,eye);
         float streak=exp(-8.*angle*angle);
-        outgoingLight*=.735+.105*streak+.105*glintStrand;
+        outgoingLight*=.785+.105*streak+.105*glintStrand;
         outgoingLight+=reflectedLight.directSpecular*(.18+.095*hairMoisture)*streak;
       }
       #include <opaque_fragment>

@@ -189,6 +189,7 @@ export class Game{
       if(document.pointerLockElement)document.exitPointerLock();
       else $('scene').requestPointerLock?.()?.catch(()=>this.say('Use right drag to look around'));
     }
+    if(p.struck)return;
     if(life.boarding){
       // Accept an interaction in the last few frames of closing a door.
       if(life.boarding.progress>.76&&['KeyE','KeyB','KeyF'].includes(e.code))life.boarding.next=e.code;
@@ -357,7 +358,7 @@ export class Game{
     const prev=chapters[s.chapter].steps[s.step-1];
     const site=step?.seconds&&prev?places[prev.at]:places.garage,spot=site.parking;
     if(p.car)p.car.task='parked';
-    p.car=null;Object.assign(p,{...offset(spot,spot.yaw,-3.68),yaw:spot.yaw,speed:0,y:0,vy:0});
+    p.car=null;p.struck=null;Object.assign(p,{...offset(spot,spot.yaw,-3.68),yaw:spot.yaw,speed:0,y:0,vy:0});
     if(step?.keep&&life.required)life.ride=life.required;
     life.repair(life.ride);
     Object.assign(life.ride,spot,{speed:0,slip:0,spin:0,task:'parked',active:true});
@@ -384,6 +385,12 @@ export class Game{
   updateHUD(){this.hud.update();this.lastHud=this.time;}
   onFoot(dt){
     const {keys,life,touch}=this,p=life.p;
+    if(p.struck){
+      this.foot.reset();this.tapFire=false;p.speed=0;
+      p.vy-=15*dt;p.y=max(0,p.y+p.vy*dt);
+      if(!p.y)p.vy=0;
+      return;
+    }
     p.aim=!this.freeLook&&!this.indoor&&(touch.aim||touch.fire||keys.has('Aim')||keys.has('Fire')||keys.has('KeyJ'));
     const strafe=Number(keys.has('KeyA'))-Number(keys.has('KeyD'));
     const forward=clamp(Number(keys.has('KeyW'))-Number(keys.has('KeyS'))+touch.y,-1,1);
@@ -408,6 +415,7 @@ export class Game{
     p.vy-=15*dt;p.y=max(0,p.y+p.vy*dt);
     if(!p.y){p.vy=0;if(air)this.foot.landing=0;}
     p.speed=this.foot.resolved(dt,p.x-x,p.z-z,!p.y);
+    p.walkX=(p.x-x)/dt;p.walkZ=(p.z-z)/dt;
     if(!this.indoor&&!this.freeLook&&(this.tapFire||touch.fire||keys.has('Fire')||keys.has('KeyJ')))life.shoot(this.view);
     this.tapFire=false;
   }

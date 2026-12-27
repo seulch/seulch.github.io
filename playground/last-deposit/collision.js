@@ -1,11 +1,11 @@
 // All distances in metres. Local +Z is the nose, +X the driver's side.
 // Half-extents are shared with the mesh generator. Mass is in tonnes.
-const saloon={W:.913,L:2.315,mass:1.57},sport={W:.954,L:2.35,mass:1.62};
+const saloon={W:.913,L:2.315,mass:1.57,roof:1.475},sport={W:.954,L:2.35,mass:1.62,roof:1.399};
 export function dimensions(type){
   if(type==='van')return van;
   return type==='hero'||type==='tuner'?sport:saloon;
 }
-const van={W:.985,L:2.52,mass:2.32};
+const van={W:.985,L:2.52,mass:2.32,roof:1.942};
 const {sin,cos,abs,min,max,hypot,floor}=Math;
 const spinLimit=3.2;
 const clamp=(x,l,h)=>max(l,min(x,h));

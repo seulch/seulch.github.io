@@ -777,10 +777,9 @@ function profile(keys,z) {
 
 function blueprint(type) {
   const van = type === 'van', sport = type==='hero' || type==='tuner';
-  const {L,W}=dimensions(type);
+  const {L,W,roof}=dimensions(type);
   const axle = van ? 1.535 : sport ? 1.406 : 1.38;
   const radius = van ? .36 : sport ? .344 : .335;
-  const roof = van ? 1.942 : sport ? 1.399 : 1.475;
   const width = z => W - .108 * max(0,1-(L-abs(z))/(van?.273:.43))**2 +
     (sport?.029:.015) * Math.exp(-((abs(z)-axle)**2)/.235);
   const sill = van ? .216 : sport ? .135 : .169;

@@ -127,6 +127,12 @@ const grade=`
     vec2 d=tex*2.-1.;
     color*=1.-.215*smoothstep(.2,1.85,dot(d,d));
     color=film(color);
+    // Keep the shoulder for chrome and sunlit clouds while restoring local
+    // contrast in open shade. No extra texture reads on mobile.
+    float mid=dot(color,vec3(.2126,.7152,.0722));
+    float outdoor=sun*(1.-indoor);
+    color*=1.+outdoor*(.115*smoothstep(.046,.32,mid)-.064)*(1.-smoothstep(.52,.94,mid));
+    color=mix(vec3(dot(color,vec3(.2126,.7152,.0722))),color,1.+outdoor*.084);
     float y=dot(color,vec3(.22,.70,.08));
     color+=vec3(-.002,.002,.004)*(1.-smoothstep(.02,.24,y))*(1.-indoor);
     gl_FragColor=vec4(max(color,vec3(0.)),1.);
@@ -184,7 +190,7 @@ export function makeLens(renderer){
     u.workshop.value=workshop&&quality>0?1:0;
     u.atmosphere.value=indoor||quality===0?0:(1-sun)*(.004+wet*.018);
     u.ao.value=quality===0?0:.98;u.indoor.value=indoor?1:0;u.sun.value=sun;
-    u.exposure.value=indoor?1.05:1.13-sun*.15;u.pixel.value.set(1/w,1/h);
+    u.exposure.value=indoor?1.05:1.13-sun*.051;u.pixel.value.set(1/w,1/h);
     draw(finish,null);
   };
 }

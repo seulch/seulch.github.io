@@ -1,3 +1,5 @@
+import {carBox,dimensions} from './collision.js';
+
 // Intersect a shoulder-to-lens segment with the same finite street volumes
 // used by drivers. Slab parameters are fractions of the entire boom.
 const {abs,min,max,sqrt,exp}=Math;
@@ -21,6 +23,41 @@ function obstruction(q,x,z,dx,dz){
     if(end<start)return 1;
   }
   return start;
+}
+
+// Clip a foot camera's boom against the lower body, cabin and roof lights.
+// Include the height interval in the slab test. A descending view can enter
+// through the roof even when it crosses the side glass well above the car.
+function clipCar(u,v,du,dv,y,dy,w,back,front,top,limit){
+  let start=0,end=limit;
+  for(let i=0;i<3;i++){
+    const at=i===0?u:i===1?v:y,step=i===0?du:i===1?dv:dy;
+    const low=(i===0?-w:i===1?back:0)-.15,high=(i===0?w:i===1?front:top)+.15;
+    if(abs(step)<.00001){
+      if(at<low||at>high)return limit;
+    }else{
+      const a=(low-at)/step,b=(high-at)/step;
+      start=max(start,min(a,b));end=min(end,max(a,b));
+      if(start>end)return limit;
+    }
+  }
+  return min(limit,max(.012,start-.015));
+}
+export function carClearance(cars,x,z,y,dx,dz,dy,limit=1){
+  const bounds={};
+  for(const car of cars){
+    if(!car.active||abs(x-car.x)>abs(dx)+3.3||abs(z-car.z)>abs(dz)+3.3)continue;
+    const b=carBox(car,bounds),van=car.type==='van';
+    const base=y-(car.model?.position?.y||0);
+    const u=(x-car.x)*b.c-(z-car.z)*b.s,v=(x-car.x)*b.s+(z-car.z)*b.c;
+    const du=dx*b.c-dz*b.s,dv=dx*b.s+dz*b.c;
+    limit=clipCar(u,v,du,dv,base,dy,b.W,b.shift-b.L-b.tail,b.shift+b.L+b.nose,van?1.08:1,limit);
+    const roof=dimensions(car.type).roof;
+    limit=clipCar(u,v,du,dv,base,dy,b.W*.96,van?-2.52:-1.85,van?2.07:1.25,roof+.06,limit);
+    if(car.type==='taxi'||car.type==='police')
+      limit=clipCar(u,v,du,dv,base,dy,.59,-.4,-.035,roof+.2,limit);
+  }
+  return limit;
 }
 
 export class ChaseClearance{

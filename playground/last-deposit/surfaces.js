@@ -1,3 +1,4 @@
+import {signalVertex} from './traffic.js';
 import {skylineGLSL} from './skyline.js';
 import {visibilityGLSL} from './street-shadows.js';
 import * as T from 'three';
@@ -44,8 +45,13 @@ const common=`
   }
   ${visibilityGLSL}
   vec3 atmosphere(vec3 c,float d){
-    float mist=1.-exp(-((.000018+.000009*wet)*d+.00112)*d*(1.-.49*day));
-    return mix(c,haze,mist);
+    // Soft blue skylight in the distance, warmer aerosol glare into the sun.
+    // Rain increases extinction and recovers the longer veil on wet roads.
+    float mist=1.-exp(-((.000018+.000009*wet)*d+.00112)*d*(1.-(.714-.21*wet)*day));
+    float forward=max(0.,dot(wp-cameraPosition,solarAxis)/max(.01,d));
+    float scatter=forward*forward;
+    scatter*=scatter;
+    return mix(c,haze+vec3(.54,.372,.209)*scatter*day*(1.-.74*wet),mist);
   }
   vec2 hash2(vec2 p){
     vec3 a=fract(vec3(p.xyx)*vec3(.1031,.11369,.13787));
@@ -99,25 +105,28 @@ const vertex=`
     gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);
   }`;
 const blockVS=`
+  uniform float clock;
   attribute float bearing;
   attribute vec3 color;
   varying vec3 tint;
   flat varying vec2 lotAxis;
-  flat varying vec2 suiteSeed;
+  flat varying vec3 suiteSeed;
   const vec4 apertures[8]=vec4[8](${elevationBays});
   flat varying vec4 bay;
 `+vertex.replace('coord=uv;',`
   coord=uv;tint=color;
+  ${signalVertex}
   lotAxis=vec2(cos(bearing*3.14159265),-sin(bearing*3.14159265));
   vec2 plate=floor(vec2(uv.x,1.-uv.y)*vec2(2048./416.,2048./208.));
   bay=apertures[int(clamp(plate.x+2.*plate.y,0.,7.))];
-  suiteSeed=floor(color.rb*vec2(3931.,1777.)+.5);
+  suiteSeed=floor(color);
+  if(plate.x<2.&&plate.y<4.&&suiteSeed.r>0.)tint=fract(color);
 `);
 const blockFS=common+skylineGLSL+`
   uniform float lodDistance;
   varying vec3 tint;
   flat varying vec2 lotAxis;
-  flat varying vec2 suiteSeed;
+  flat varying vec3 suiteSeed;
   flat varying vec4 bay;
   uniform sampler2D atlas,sunrise,noon,edgeAtlas,hotelAtlas;
   uniform samplerCube streetProbe;
@@ -143,9 +152,14 @@ const blockFS=common+skylineGLSL+`
     // stable at the boundaries of two unrelated rooms and on long approaches.
     bool upper=px.y<832.&&px.x<832.;
     vec2 rooms=coord,cell=vec2(0.),suite=vec2(.5);
-    float glassMask=0.,valance=0.;
+    float glassMask=0.,valance=0.,occupied=0.,warm=0.,coating=0.;
     vec2 ux=dFdx(coord),uy=dFdy(coord);
     if(upper){
+      // Nearby pixels can be millimetres apart over kilometre-scale world
+      // coordinates. Use the exact facade axis before projecting reflections.
+      vec2 axis=lotAxis;
+      if(abs(dot(N.xz,axis))<.707)axis=vec2(-axis.y,axis.x);
+      N=vec3(axis.x,0.,axis.y)*sign(dot(N.xz,axis));
       vec2 page=floor(px/vec2(416.,208.));
       vec2 grid=vec2(bay.x,4.);
       vec2 pattern=(px-page*vec2(416.,208.)-2.)*grid/vec2(412.,204.);
@@ -155,27 +169,53 @@ const blockFS=common+skylineGLSL+`
       vec2 mask=min(cell,1.-cell);
       float margin=min(mask.x,mask.y);
       glassMask=smoothstep(-.008,.034,margin);
-      suite=hash2(suiteSeed+address);
+      // Keep a continuous address across mirrored pieces of a wall. A
+      // single tenant can occupy several bays, even across an atlas seam.
+      float paneX=mix(address.x,grid.x-1.-address.x,mod(suiteSeed.z,2.));
+      float lane=paneX+floor(suiteSeed.z*.5)*grid.x;
+      float floorId=suiteSeed.y-address.y;
+      float building=suiteSeed.x;
+      vec2 level=hash2(vec2(building*.031,floorId+20.47));
+      float style=page.x+page.y*2.;
+      float privateRoom=step(5.5,style)+float(style==2.);
+      float size=mix(2.+floor(3.*level.x),1.,privateRoom);
+      vec2 lease=hash2(vec2(floor((lane+level.y*size)/size)+building*.087,floorId));
+      suite=hash2(vec2(lane+building*.731,floorId+building*.0123));
+      float late=smoothstep(21.,27.,hour<8.?hour+24.:hour);
+      // An occupied floor has a recognizable colour temperature and
+      // opening hours. Cleaning shifts leave a small minority on overnight.
+      float staff=mix(level.x*.59+lease.x*.41,lease.x,privateRoom);
+      float threshold=mix(.514+.18*late,.47+.27*late,privateRoom);
+      occupied=smoothstep(threshold-.071,threshold+.029,staff+suite.y*.09);
+      warm=mix(lease.y*.31+level.y*.69,.72+.28*lease.y,privateRoom);
+      coating=fract(building*.438632);
       if(margin>0.){
-        // The four room photographs with fixed city reflections in the
-        // steel sheet face exactly the same way. Prefer furnished offices
-        // and let the actual sky and the street probe supply reflections.
-        // Cycle through a row before reusing a room. Adjacent offices
-        // never inherit the same pendant lamp, printer or hanging coat.
-        vec2 unit=floor(vec2(fract(address.x/grid.x+hash2(suiteSeed+address.y).x),suite.y)*grid);
-        if(page.y==2.&&page.x==0.){
-          float pick=unit.x+unit.y*3.;
-          if(pick==0.||pick==5.||pick==9.||pick==11.)unit.y=2.;
+        vec2 unit=floor(vec2(fract(address.x/grid.x+level.x),suite.y)*grid);
+        // In the office plates select the actually furnished photos,
+        // keeping the exterior mullions, ledges and returns continuous.
+        if(privateRoom<.5&&staff+suite.y*.09>.43){
+          int choice=int(min(3.,floor(fract(suite.y+lane*.364)*4.)));
+          vec4 offices=style==0.?vec4(3.,10.,19.,22.):
+            style==1.?vec4(2.,4.,11.,18.):style==3.?vec4(1.,4.,6.,16.):
+            style==4.?vec4(1.,4.,6.,10.):vec4(1.,4.,6.,7.);
+          float index=offices[choice];
+          unit=vec2(mod(index,grid.x),floor(index/grid.x));
+        }else if(style==4.){
+          // Unlit offices avoid baked-in neon from the source sheet.
+          float index=suite.y<.36?7.:suite.y<.72?4.:8.;
+          unit=vec2(mod(index,3.),floor(index/3.));
         }
-        if(page.y==1.&&page.x==0.)unit.x=mod(unit.x,2.)+floor(address.x*.5)*2.;
+        if(style==2.)unit.x=mod(unit.x,2.)+floor(address.x*.5)*2.;
         vec2 shift=(unit-address)*vec2(412.,204.)/grid;
-        // A short recess gives the contents parallax without moving trim.
         float slant=dot(V.xz,vec2(N.z,-N.x))*sign(ux.x);
-        vec2 offset=vec2(-slant,V.y)*vec2(.027,.03)*(1.-smoothstep(15.,39.,d));
-        if(page.y==3.&&page.x==1.)offset=vec2(0.);
+        vec2 offset=vec2(-slant,V.y)*vec2(.046,.054)*(1.-smoothstep(22.,64.,d));
+        if(style==7.)offset=vec2(0.);
         shift+=offset*min(1.,margin*9.)*vec2(412.,204.)/grid;
         rooms+=shift*vec2(1.,-1.)/2048.;
-        if(page.y<3.)valance=step(.779,suite.x)*smoothstep(-.013,.008,.112+(.61*suite.y)-cell.y);
+        if(privateRoom<.5){
+          float drop=step(.64,lease.y*.47+.53*suite.x)*(.21+.66*lease.x);
+          valance=1.-smoothstep(drop-.019,drop+.006,cell.y);
+        }
       }
     }
     vec4 detail=hotel?texture2D(hotelAtlas,coord-vec2(2.,0.)):streetEdge?texture2D(edgeAtlas,coord-vec2(1.,0.)):textureGrad(atlas,rooms,ux,uy);
@@ -261,42 +301,59 @@ const blockFS=common+skylineGLSL+`
       c*=1.-.57*day;
       c+=glazing(N,V,d,1.4)*day*(.18+.36*glass);
     }else if(upper){
-      // Occupancy follows the exact opening even on diagonal roads, so a
-      // warm office never casts a rectangular patch across its neighbours.
-      float shade=fract(suite.x*7.19+suite.y*3.745);
       float porch=step(624.,px.y)*step(416.,px.x);
       float spec=pow(clamp(1.-abs(dot(N,V)),0.,1.),3.);
+      float curtain=smoothstep(.82,.968,bay.y);
       vec3 masonry=base*(.14+.87*lighting)*variation*mix(1.,shadowing,.79);
-      float lit=smoothstep(.183,.475,shade);
-      float close=1.-smoothstep(17.,59.,d);
+      float close=1.-smoothstep(25.,86.,d);
       float rim=min(min(cell.x,1.-cell.x),cell.y*.76);
-      float inset=.46+.54*smoothstep(.006,.095,rim);
-      float thread=.83+.17*cos(151.*cell.y)*(1.-smoothstep(.001,.018,fwidth(cell.y)));
-      vec3 blind=vec3(.12,.128,.133)*(.041+.71*day+lit*.167)*thread;
-      vec3 room=mix(base,blind,valance*.63);
-      room*=mix(vec3(.79,.89,1.),vec3(1.14,1.,.81),suite.y);
-      float lamps=smoothstep(.037,.31,high);
-      room*=.27+.84*lit+lamps*(.54+1.28*shade)*lit;
-      room*=mix(1.03,.61,day)*mix(1.,inset,close);
-      vec3 view=mix(room,base*(.65+.51*lit+.45*day),porch);
+      float inset=.43+.57*smoothstep(.009,.107,rim);
+      float thread=.8+.2*cos(151.*cell.y)*(1.-smoothstep(.001,.018,fwidth(cell.y)));
+      vec3 lightColour=mix(vec3(.71,.874,1.13),vec3(1.23,.92,.621),smoothstep(.21,.8,warm));
+      vec3 room=mix(base,vec3(dot(base,vec3(.39,.43,.18))),.47)*lightColour;
+      float lamps=smoothstep(.026,.225,high);
+      // Ceiling panels, blind fabric and the deeper desks have distinct
+      // luminance. The mullions remain dark when the office is occupied.
+      vec3 blind=mix(vec3(.051,.065,.083),vec3(.17,.153,.13),warm)*thread;
+      room*=.095+.37*day+occupied*(.83+lamps*2.33+.86*suite.x);
+      room=mix(room,blind*(.11+day*.72+1.12*occupied),valance*.84);
+      room*=mix(1.22,.45,day)*mix(1.,inset,close);
+      vec3 view=mix(room,base*(.21+1.64*occupied+.52*day),porch);
+      // Some facades have silver low-E glass, others bronze or sea green.
+      // Small changes to each pane normal break up continuous reflections.
+      vec3 coat=coating<.24?vec3(.51,1.01,.94):coating<.46?vec3(1.02,.852,.721):
+        coating<.76?vec3(.62,.827,1.17):vec3(.93,.988,1.05);
+      vec3 ray=reflect(-V,N);
       if(day>.005){
-        vec3 ray=reflect(-V,N);
+        vec2 jitter=(suite-.5)*.0023+vec2(.00021,-.00055)*sin(3.14159*cell);
         float angle=(atan(ray.z,ray.x)-atan(solarAxis.z,solarAxis.x))/6.283185;
-        vec2 uv=vec2(angle+.638,.501+asin(clamp(ray.y,0.,1.))/3.14159);
-        vec3 outside=mix(textureLod(sunrise,uv,2.6).rgb,textureLod(noon,uv,2.3).rgb,smoothstep(.32,.92,day));
-        float viewSky=smoothstep(-.072,.348,ray.y)*(.41+.59*sky);
-        // Laminate tint and specularity differ by construction. Much less
-        // of the sky is visible in a recessed apartment sash than on an
-        // exposed curtain wall, and the top edge lies under the slab.
-        float curtain=smoothstep(.82,.968,bay.y);
-        float shadow=mix(.56,1.,smoothstep(.0,.195,cell.y));
-        vec3 coating=normalize(tint+.045)*vec3(1.34,1.55,1.65);
-        vec3 fill=mix(haze*.235,outside*coating,viewSky);
-        view+=day*fill*(.245+.249*curtain+.5*spec)*(.61+.48*shade)*mix(shadow,1.,.55*curtain)*(.64+.36*inset)*(1.-.84*porch);
+        vec2 uv=vec2(angle+.638,.501+asin(clamp(ray.y,0.,1.))/3.14159)+jitter;
+        vec3 outside=textureLod(noon,uv,1.94).rgb;
+        if(day<.92)outside=mix(textureLod(sunrise,uv,2.2).rgb,outside,smoothstep(.33,.92,day));
+        float viewSky=smoothstep(-.04,.464,ray.y)*(.22+.78*sky);
+        float shadow=mix(.55,1.,smoothstep(.0,.15,cell.y));
+        vec3 fill=mix(haze*vec3(.113,.165,.184),outside*coat,viewSky);
+        // Opposite rooflines project onto the same virtual facade plane
+        // across adjacent panes. They slide naturally with the viewing ray.
+        vec3 plane=wp+ray*(34./max(.41,abs(dot(N,ray))));
+        float u=dot(plane.xz,vec2(N.z,-N.x))/27.+coating;
+        float face=floor(u);
+        vec2 other=hash2(vec2(face,coating*247.));
+        float rise=15.+other.x*other.x*71.;
+        float silhouette=(1.-smoothstep(rise-1.2,rise+1.2,plane.y))*smoothstep(.0,.025,min(fract(u),1.-fract(u)));
+        float row=smoothstep(.08,.22,fract(plane.y/3.94));
+        float column=smoothstep(.061,.127,fract(9.*u));
+        float band=1.-.42*row*column;
+        vec3 reflected=mix(vec3(.029,.046,.067),vec3(.151,.167,.191),other.y)*band*coat;
+        fill=mix(fill,reflected,.79*silhouette*(1.-smoothstep(83.,161.,d)));
+        float variation=.82+.17*suite.x+.046*staining;
+        view+=day*fill*(.38+.35*curtain+.45*spec)*variation*mix(shadow,1.,.47*curtain)*(.64+.36*inset)*(1.-.83*porch);
       }
-      view+=spec*vec3(.012,.032,.051)*(sky+.26);
-      view+=glazing(N,V,d,.9+micro*2.)*(.16+.25*spec+.265*day)*(1.-.49*lamps*lit)*(1.-.82*porch);
+      view+=spec*vec3(.017,.039,.056)*(sky+.26);
+      view+=glazing(N,V,d,.58+micro*1.2)*(.24+.29*spec+.36*day)*(1.-.57*lamps*occupied)*(1.-.82*porch);
       c=mix(masonry,view,glassMask);
+    }else if(px.y>1505.&&px.y<1636.&&px.x>256.&&px.x<512.){
+      c=base*(.26+.46*day+smoothstep(.04,.66,high)*(1.62-.51*day));
     }else if((px.y>1050.&&px.x<1024.&&(px.y<1504.||px.y>1635.))){
       c=base*(1.23+smoothstep(.17,.76,high)*1.68+.085*lighting)*(1.-day*.51);
     }else if(px.x<12.&&px.y>1026.&&px.y<1042.){
@@ -313,7 +370,7 @@ const blockFS=common+skylineGLSL+`
       if(abs(dot(N.xz,axis))<.707)axis=vec2(-axis.y,axis.x);
       axis*=dot(axis,N.xz)<0.?-1.:1.;
       vec3 normal=abs(N.y)>.7?vec3(0.,1.,0.):vec3(axis.x,0.,axis.y);
-      result=mix(result,highRise(wp,normal,d),smoothstep(lodDistance-79.,lodDistance,d)*smoothstep(.14,3.,wp.y));
+      result=mix(result,highRise(wp,normal,d,atlas),smoothstep(lodDistance-79.,lodDistance,d)*smoothstep(.14,3.,wp.y));
     }
     gl_FragColor=vec4(result,1.);
     #include <colorspace_fragment>
