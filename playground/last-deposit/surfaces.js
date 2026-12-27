@@ -1,3 +1,4 @@
+import {displayGLSL,spillGLSL} from './shopfront-light.js';
 import {roadWear} from './carriageway.js';
 import {signalVertex} from './traffic.js';
 import {skylineGLSL} from './skyline.js';
@@ -19,6 +20,7 @@ const common=`
   uniform vec3 haze,solarAxis,solarColor;
   varying vec3 wp;
   varying vec2 coord;
+  ${spillGLSL}
   vec4 irradiance(vec2 p){
     vec2 uv=(p+vec2(2260.,1760.))/vec2(4860.,3330.);
     vec4 data=texture2D(lightField,vec2(uv.x,1.-uv.y));
@@ -38,6 +40,7 @@ const common=`
       }
       rgb=max(.072*rgb,rgb-direct);
     }
+    if(displayCount>0&&wp.y<14.)rgb+=reflectedSigns(p);
     return vec4(rgb,clamp((data.a-.125)/.875,0.,1.));
   }
   ${beams}
@@ -141,6 +144,7 @@ const blockFS=common+skylineGLSL+`
   flat varying vec4 bay;
   uniform sampler2D atlas,sunrise,noon,edgeAtlas,hotelAtlas;
   uniform samplerCube streetProbe;
+  ${displayGLSL}
   uniform vec3 probeOrigin;
   vec3 glazing(vec3 N,vec3 V,float distanceToEye,float mip){
     if(distanceToEye>55.||mirrorPass>.5)return vec3(0.);
@@ -156,6 +160,13 @@ const blockFS=common+skylineGLSL+`
     vec3 V=cameraPosition-wp;
     float d=length(V);V/=d;
     vec3 N=normalize(cross(dFdx(wp),dFdy(wp)));
+    if(coord.x>3.){
+      vec3 light=citySign(coord,V,N);
+      float fade=smoothstep(lodDistance-93.,lodDistance-10.,d);
+      gl_FragColor=vec4(atmosphere(mix(light,vec3(.032,.044,.059),fade),d),1.);
+      #include <colorspace_fragment>
+      return;
+    }
     vec2 px=vec2(coord.x,1.-coord.y)*2048.;
     bool hotel=coord.x>2.,streetEdge=coord.x>1.;
     // Keep projecting concrete, sill edges and condensers continuous. Only

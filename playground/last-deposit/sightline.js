@@ -52,7 +52,7 @@ export function carClearance(cars,x,z,y,dx,dz,dy,limit=1){
     const u=(x-car.x)*b.c-(z-car.z)*b.s,v=(x-car.x)*b.s+(z-car.z)*b.c;
     const du=dx*b.c-dz*b.s,dv=dx*b.s+dz*b.c;
     limit=clipCar(u,v,du,dv,base,dy,b.W,b.shift-b.L-b.tail,b.shift+b.L+b.nose,van?1.08:1,limit);
-    const roof=dimensions(car.type).roof;
+    const roof=car.model?.userData?.roof??dimensions(car.type).roof;
     limit=clipCar(u,v,du,dv,base,dy,b.W*.96,van?-2.52:-1.85,van?2.07:1.25,roof+.06,limit);
     if(car.type==='taxi'||car.type==='police')
       limit=clipCar(u,v,du,dv,base,dy,.59,-.4,-.035,roof+.2,limit);

@@ -3,6 +3,7 @@ import {dippedLight} from './beam-field.js';
 import {shadeStandard,visibilityGLSL} from './street-shadows.js';
 import {places,rng} from './map.js';
 import * as streetMap from './map.js';
+import {binDeformer} from './bin-damage.js';
 import {streetPlan,poseLoose,coexDoorFrames,freightPiers} from './street-obstacles.js';
 
 // All the printed surfaces, from street blades to the wraparound media wall,
@@ -1071,10 +1072,11 @@ function recycling(b,cartons,variant){
       const a=.032;
       return [[x-w+a,y,-d],[x+w-a,y,-d],[x+w,y,-d+a],[x+w,y,d-a],[x+w-a,y,d],[x-w+a,y,d],[x-w,y,d-a],[x-w,y,-d+a]];
     };
-    const bands=[ring(.121,.204,.178),ring(.243,.224,.205),ring(.793,.247,.225),ring(.843,.268,.241),ring(.887,.268,.241),ring(.924,.221,.195)];
+    const bands=[ring(.121,.204,.178),ring(.243,.224,.205),ring(.358,.229,.209),ring(.479,.234,.214),
+      ring(.602,.239,.218),ring(.703,.243,.222),ring(.793,.247,.225),ring(.843,.268,.241),ring(.887,.268,.241),ring(.924,.221,.195)];
     for(let k=1;k<bands.length;k++)for(let j=0;j<8;j++){
       const i=(j+1)%8;
-      b.quad(bands[k-1][j],bands[k-1][i],bands[k][i],bands[k][j],k===4?rim:k===5?'#5f757d':tint);
+      b.quad(bands[k-1][j],bands[k-1][i],bands[k][i],bands[k][j],k===bands.length-2?rim:k===bands.length-1?'#5f757d':tint);
     }
     b.flat(x,0,.455,.391,.925,'#647976');
     b.box(x,0,.24,.08,.922,.053,rim,metal,steel);
@@ -1205,6 +1207,7 @@ export async function dressStreets(world,environment){
     group.layers.enable(2);polish(group.geometry);
     item.contact=item.shadow.build(ambientOcclusion);
     group.name=item.motion.kind;
+    if(group.name==='recycling bin')group.userData.foldBin=binDeformer(group.geometry,item.motion);
     // A scooter settles where two different points support its weight.
     // Find the tilt where the lower frame and upper hardware both touch
     // the pavement. The kickstand makes the two sides asymmetric.

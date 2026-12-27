@@ -1,10 +1,15 @@
 // Ambient coachwork packages. The ordinal belongs to a pooled traffic slot,
 // never to a saved car type. A missing ordinal always gives the story model.
-export const coachwork=Object.freeze({sedan:'estate',tuner:'hatch',van:'delivery',taxi:'cab'});
+// A type can have several bodies. The archive stores the style name, so the
+// proportions in the traffic pool may change without altering an acquired car.
+export const coachwork=Object.freeze({
+  sedan:['estate','crossover','liftback'],tuner:['hatch'],van:['delivery'],taxi:['cab']
+});
+const commuters=['estate','crossover','','liftback','crossover','estate','','crossover','liftback',''];
 export function fleetStyle(type,index){
   if(!Number.isInteger(index)||index<0||!Object.hasOwn(coachwork,type))return '';
-  const use=type==='sedan'?index%5===0||index%5===2:type==='taxi'?index%3===1:index%3!==1;
-  return use?coachwork[type]:'';
+  if(type==='sedan')return commuters[index%commuters.length];
+  return (type==='taxi'?index%3===1:index%3!==1)?coachwork[type][0]:'';
 }
 
 // Save a stable, type-specific style and the final paint (including resprays),
@@ -12,7 +17,7 @@ export function fleetStyle(type,index){
 export function validFleet(type,trim){
   return trim===undefined||!!trim&&typeof trim==='object'&&!Array.isArray(trim)&&
     Object.hasOwn(coachwork,type)&&Object.keys(trim).length===2&&
-    Object.hasOwn(trim,'style')&&trim.style===coachwork[type]&&
+    Object.hasOwn(trim,'style')&&coachwork[type].includes(trim.style)&&
     Object.hasOwn(trim,'color')&&Number.isInteger(trim.color)&&trim.color>=0&&trim.color<=0xffffff;
 }
 
@@ -23,7 +28,8 @@ export function fleetPaint(style,index){
 
 const plates={
   estate:['52도 3917',0],hatch:['237마 9125',1],
-  delivery:['86누 5208',2],cab:['서울33바 2308',3]
+  delivery:['86누 5208',2],cab:['서울33바 2308',3],
+  crossover:['362수 7219',4],liftback:['118하 4502',-1]
 };
 export function fleetPlate(style){
   return [5,82+plates[style][1]*38,113,25];
@@ -37,6 +43,8 @@ export function fleetLabels(ctx,label){
     label(rect,number,'#0d151b',style==='cab'?'#ffbf24':'#f7f9fc',21,style==='cab'?0:5);
     if(style!=='cab'){ctx.fillStyle='#0d529a';ctx.fillRect(rect[0],rect[1],6,rect[3]);}
   }
+  label([505,482,240,26],'H A N A   X 4','#e1e6e8','#11151c',22);
+  label([762,482,240,26],'A E R O   E','#e7e5e1','#14171b',22);
   label(roofSign,'택시','#25261e','#ffecb7',36);
   label(cab,'모범택시','#f8d387','#151822',26);
   const [x,y,w,h]=delivery;
@@ -56,15 +64,23 @@ export function fleetLabels(ctx,label){
   ctx.restore();
 }
 
-// The windscreen and cabin hard points do not move. Only the D-pillar,
-// overhang and tail gate change within the original collision envelope.
+// The roof arc, rear shoulder and tailgate change above a common floorpan.
+// Model dimensions remain the source of the plan view and mirror extents.
 export function fleetBody(spec,style){
   const estate=style==='estate',hatch=style==='hatch';
-  Object.assign(spec,{style,estate,hatch,longRoof:estate||hatch,
+  const crossover=style==='crossover',liftback=style==='liftback';
+  Object.assign(spec,{style,estate,hatch,crossover,liftback,longRoof:estate||hatch||crossover,
+    crown:spec.roof+(crossover?.17:0),
     delivery:style==='delivery',cab:style==='cab'});
-  if(spec.longRoof){
-    spec.rearBase=estate?-2.214:-2.206;
-    spec.rearCrown=estate?-1.813:-1.492;
+  if(spec.longRoof||liftback){
+    spec.rearBase=crossover?-2.248:liftback?-2.17:estate?-2.214:-2.206;
+    spec.rearCrown=crossover?-1.704:liftback?-.708:estate?-1.813:-1.492;
+    if(crossover||liftback){
+      // A rising rear shoulder meets the new tailgate. Keep the front
+      // jamb, mirrors, dash, and both seating rows on the donor platform.
+      const top=spec.top;
+      if(top)spec.top=z=>top(z)+(crossover?.128:.075)*Math.max(0,Math.min(1,(-z+.08)/1.74));
+    }
     spec.deck=spec.rearBase+.081;
   }
   return spec;
@@ -73,7 +89,7 @@ export function fleetBody(spec,style){
 // Reuse the body builder, so both the trim and vinyl stay attached to a
 // hinged or crushed panel. All details share the original opaque draw.
 export function fleetTrim(b,spec,materials){
-  const {delivery:freight,cab:premium,estate,hatch,roof:h,L,W,width,top,door}=spec;
+  const {delivery:freight,cab:premium,estate,hatch,crossover,liftback,crown:h,L,W,width,top,door}=spec;
   const {black,satin,brushed,paint,plate,lamp,stop,darkRed,graphite,finishes}=materials;
   const marine=freight&&finishes(0x123652,.36,.28),jade=freight&&finishes(0x1bc9bb,.29,.19);
   const gold=premium&&finishes(0xd5b16d,.241,.7);
@@ -118,15 +134,16 @@ export function fleetTrim(b,spec,materials){
       if(s===-1)b.grid([.342,.447,.552].map(t=>[.089,.218,.348,.478,.607].map(x=>point(s*x,t,.015))),plate,true,delivery);
     }
   }
-  if(estate||hatch){
+  if(crossover||liftback)commuterTrim(b,spec,materials);
+  if(estate||hatch||crossover){
     const z=spec.rearCrown;
-    const extension=hatch?.13:0;
+    const extension=hatch?.13:crossover?.046:0;
     // A wrapped spoiler with an integrated upper stop lamp above the screen.
     const arch=(dy,d,w)=>Array.from({length:11},(_,i)=>{
       const u=i/5-1;return [u*w,h+dy-.048*u*u,z+d+.071*u*u];
     });
     b.grid([arch(-.109,-.095,.674),arch(-.085,-.175-extension,.679),arch(-.056,-.178-extension,.685),
-      arch(-.039,-.154-extension,.685),arch(-.022,.115,.686),arch(-.055,.155,.681)],hatch?graphite:paint);
+      arch(-.039,-.154-extension,.685),arch(-.022,.115,.686),arch(-.055,.155,.681)],hatch||crossover?graphite:paint);
     b.line([[-.229,h-.075,z-.184-extension],[0,h-.069,z-.184-extension],[.229,h-.075,z-.184-extension]],.009,stop);
     // Pivot and short wiper on the lower part of the rear screen.
     const d=spec.rearCrown-spec.rearBase,baseY=top(spec.rearBase)-.028;
@@ -134,13 +151,14 @@ export function fleetTrim(b,spec,materials){
     b.line([blade(-.104,.109),blade(.124,.181),blade(.259,.203)],.012,black);
     b.line([blade(-.006,.176),blade(.288,.202),blade(.554,.231)],.009,black);
     for(const s of [-1,1]){
-      if(estate){
+      if(estate||crossover){
         const rail=(y,d)=>[s*.579,h+y,d];
         b.line([rail(-.079,z+.155),rail(-.026,z+.301),rail(-.014,-.36),rail(-.04,.152),rail(-.083,.265)],.013,brushed);
         for(const d of [z+.296,-.48,.128])b.box(s*.579,h-.052,d,.05,.054,.133,black);
       }
       // Vertical light signature on the rear quarter. It ends in the
       // horizontal lamp so its brake and running-light response stay linked.
+      if(crossover)continue;
       const post=[[s*.755,.756,-L-.024],[s*.768,.824,-L+.002],[s*.735,.89,-L+.055],[s*.681,.928,-L+.112]];
       b.line(post,.027,darkRed);b.line(post.map(([x,y,z])=>[x,y,z-.024]),.009,lamp);
       if(estate)b.box(s*(W-.03),.227,0,.059,.104,1.927,graphite);
@@ -167,5 +185,52 @@ export function cabLight(b,roof,mat){
   for(const s of [-1,1]){
     b.grid([0,1].map(t=>[[-s*.157,roof+.055+t*.091,-.219+s*(.119-.014*t)],
       [s*.157,roof+.055+t*.091,-.219+s*(.119-.014*t)]]),mat,true,roofSign);
+  }
+}
+
+// Compact crossover rocker cladding and under-run guards. All are baked
+// with their host door or fascia and follow the same damage field.
+function commuterTrim(b,spec,{black,satin,brushed,graphite,stop}){
+  const {crossover,L,W,axle,width,radius,door,top,sill}=spec;
+  if(!crossover){
+    // A turned-up lip at the foot of the liftback, with a central stop lamp.
+    const row=(d,y)=>Array.from({length:17},(_,i)=>{
+      const u=i/8-1,z=-L+.067+d+.142*u*u;
+      return [.78*u,top(z)+y-.035*u*u,z];
+    });
+    b.grid([row(-.035,-.018),row(-.063,.03),row(-.061,.054),row(-.024,.061),row(.068,.013),row(.092,-.021)],graphite);
+    b.line(row(-.066,.042).slice(5,12),.008,stop);
+    return;
+  }
+  for(const s of [-1,1]){
+    for(const end of [-1,1]){
+      const band=(offset,d)=>Array.from({length:25},(_,i)=>{
+        const a=Math.PI*i/24,r=radius+offset,z=axle*end+r*Math.cos(a);
+        return [s*(width(z)+d),radius+r*Math.sin(a),z];
+      });
+      const rows=[band(.041,-.01),band(.043,.032),band(.084,.029),band(.088,-.01)];
+      b.grid(rows,black,s>0);
+      for(const i of [0,24]){
+        const edge=rows.map(r=>r[i]);
+        b.grid([edge,edge.map(([x,,z])=>[x,sill,z])],black,(i===0)===(s>0));
+      }
+    }
+    for(const [lo,hi,n] of [[door.back,door.rear,2],[door.rear,door.front,1]]){
+      b.hinged(s*n,()=>{
+        const half=(lo+hi)/2,w=hi-lo-.009;
+        b.box(s*(W-.014),.27,half,.059,.168,w,black);
+        b.box(s*(W+.018),.252,half,.009,.028,w-.012,brushed);
+        b.box(s*(W+.016),.351,half,.009,.008,w-.013,graphite);
+      });
+    }
+    for(const end of [-1,1]){
+      const guard=(y,d,w)=>Array.from({length:11},(_,i)=>{
+        const u=i/10;
+        return [s*u*w,sill+y+.033*u*u,end*(L+d)];
+      });
+      b.grid([guard(.009,.011,.649),guard(.042,.027,.633),guard(.105,.039,.566),
+        guard(.114,.024,.568)],satin,s===end);
+      for(let i=0;i<3;i++)b.box(s*(.086+.157*i),sill+.068,end*(L+.035),.038,.067,.014,graphite);
+    }
   }
 }

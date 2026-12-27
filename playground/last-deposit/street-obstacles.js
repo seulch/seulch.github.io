@@ -258,9 +258,9 @@ const groups={
   korean_public_payphone_01:[['station',-3.28,-.89,.22],['coex',-11.3,-3.47,.46],['park',-6.46,-1.39,.82]],
   utility_box_01:[['garage',-8.87,-1.192,.03],['garage',8.30,-1.161,-.01],['home',5.72,-1.06,.0],
     ['station',-3.08,-1.85,.096],['hotel',-6.77,-1.112,0],['news',-5.48,-1.16,0],['loading',-12.438,-6.34,.17]],
-  trashbag:[['garage',-7.985,-1.079,-.21],['garage',-7.567,-1.194,.76,.84],['garage',-7.81,-.68,.346,.73],
-    ['home',-5.77,-1.175,.65],['shop',6.766,-1.023,.43],['print',5.28,-1.258,-.4],['print',5.6,-.877,.57,.87],
-    ['club',3.87,-1.216,.24,1.03],['loading',-11.86,-6.256,-.29],['loading',-11.47,-6.075,-.4,.76]],
+  trashbag:[['garage',-8.105,-1.139,-.21],['garage',-7.487,-1.154,.76,.84],['garage',-7.79,-.66,.346,.73],
+    ['home',-5.77,-1.095,.65],['shop',6.766,-1.023,.43],['print',5.26,-1.298,-.4],['print',5.62,-.817,.57,.87],
+    ['club',3.87,-1.216,.24,1.03],['loading',-11.82,-6.256,-.29],['loading',-11.33,-6.055,-.4,.76]],
   standing_chalkboard_01:[['cafe',-2.294,-.367,.64,.794],['club',-2.565,-.255,.55,.839],['shop',3.765,-.14,-.35,.722]]
 };
 // Mesh dimensions in metres after the same pivot centring as mount().
@@ -378,7 +378,10 @@ export function loosePose(motion){
   const rock=pressure?Math.exp(-6.3*hit.age)*sin(22*hit.age):0;
   const lean=pressure?hit.pressed*pressure*(.31*rock-.126*(1-Math.exp(-9*hit.age))):0;
   const tilt=hit?lean+hit.sign*(rest*tip*tip-.16*abs(sin(elapsed*28))*Math.exp(-6*elapsed)):0;
-  const bounce=hit?max(0,hit.lift*t-4.905*t*t):0;
+  // A bumper can hold up a falling object. Its brief hop still ends
+  // under gravity while rotation is constrained by the contact.
+  const airTime=hit?.age??t;
+  const bounce=hit?max(0,hit.lift*airTime-4.905*airTime*airTime):0;
   const x=motion.x+(hit?hit.dx*travel+hit.slideX:0),z=motion.z+(hit?hit.dz*travel+hit.slideZ:0);
   const yaw=motion.yaw+(hit?hit.twist*travel+.063*rock*pressure:0);
   let lift=motion.depth*abs(sin(tilt));
@@ -392,13 +395,16 @@ export function loosePose(motion){
 export function poseLoose(model,shadow,motion,baseY){
   const {hit}=motion;
   const {x,z,yaw,tilt,lift}=loosePose(motion);
-  const squeeze=hit?.flatten||0;
+  const flatten=hit?.flatten||0;
+  const bend=model.userData?.foldBin;
+  if(bend)bend(flatten);
+  const squeeze=bend?0:flatten;
   const skew=squeeze*sin(motion.x*31+motion.z*7);
   const fold=squeeze?abs(sin(24*hit.age))*Math.exp(-hit.age*4)*squeeze:0;
   model.scale.y=model.scale.x*(1-squeeze*(1-(.097+.029*skew)/motion.height)+.14*fold);
   model.scale.z=model.scale.x*(1-.24*squeeze+.10*skew);
-  model.position.set(x+.049*skew,baseY+lift*(1-squeeze)+squeeze*.042,z);
-  model.rotation.set(tilt*(1-squeeze)+.082*skew,yaw+.29*skew,.079*skew,'YXZ');
+  model.position.set(x+.049*skew,baseY+lift*(1-flatten)+squeeze*.042,z);
+  model.rotation.set(tilt*(1-flatten)+.082*skew,yaw+.29*skew,.079*skew,'YXZ');
   if(shadow){
     shadow.position.set(x,baseY,z);
     shadow.rotation.y=yaw;

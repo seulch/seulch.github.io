@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {businessFace} from './shopfront-light.js';
 import {places,rng} from './map.js';
 import * as streetMap from './map.js';
 import {streetSide,openingBlock,villaPlinth,bayHardware} from './street-obstacles.js';
@@ -338,7 +339,17 @@ function wall(batch,x,z,nx,nz,glassBatch,width,depth) {
     const dx=X(u2,v2)-X(u1,v1),dz=Z(u2,v2)-Z(u1,v1),len=Math.hypot(dx,dz);
     batch.face(X((u1+u2)/2,(v1+v2)/2),Z((u1+u2)/2,(v1+v2)/2),y,len,h,dx/len,dz/len,col,tex);
   };
-  return {face,jamb,ledge,box,glass,diagonal,width,depth};
+  function worldPoint(u,v){
+    const px=X(u,v),pz=Z(u,v),c=batch.c??1,s=batch.s??0;
+    return {x:batch.x+px*c+pz*s,z:batch.z+pz*c-px*s,nx:nx*c+nz*s,nz:nz*c-nx*s};
+  }
+  function emitter(u,v,y,w,id){
+    const site={...worldPoint(u,v),y,w,id};
+    const display=batch.assign?.(site)??site;
+    batch.emitters?.push(display);
+    return display.id;
+  }
+  return {face,jamb,ledge,box,glass,diagonal,width,depth,emitter,worldPoint};
 }
 
 // The split is measured in the source image, so photographed trim stays
@@ -1643,7 +1654,14 @@ export function facade(batch,lot,glassBatch){
       a.ledge(0,.119,base+.1,width,.25,'#373e4a');
       a.face(0,.24,base+.035,width,.095,tower?accent:'#48525b');
     }
-    if(exposed&&h-design.drop-base>2.91&&!poi&&upperWall.width>7.58){
+    let business;
+    if(exposed&&!poi&&(!housing||fit)&&upperWall.width>=6.8&&h-design.drop-base>3.12){
+      const point=upperWall.worldPoint(0,9);
+      const r=streetMap.snapRoad(point);
+      const alignment=Math.abs(Math.cos(r.yaw)*point.nx-Math.sin(r.yaw)*point.nz);
+      business=businessFace(upperWall,base,h-design.drop,lot,side,design,fit,{name:r.name,width:r.width,alignment});
+    }
+    if(!business&&exposed&&h-design.drop-base>2.91&&!poi&&upperWall.width>7.58){
       const business=block?block[4]:(front&&!housing&&design.pattern>.771?Math.floor(design.skin*6):-1);
       if(!fit&&!housing&&upperWall.width>10.55&&(design.key+side)%5===0){
         tenantRail(upperWall,base,design.key+side);
@@ -1652,8 +1670,12 @@ export function facade(batch,lot,glassBatch){
     if(exposed&&(!housing||fit)&&h>=7.7&&(!tower||poi)&&(fit||rand()<(poi?1:.72))){
       const len=Math.min(h-base-.48,2.4+rand()*1.32);
       const sign=KEY_SIGN[id]??SIGN_BY_STORE[fit?.[0]??last]??Math.floor(rand()*SHOPS.length);
-      if(!poi||id in KEY_SIGN)blade(upperWall,(e?1:-1)*(upperWall.width/2-.52),base+.26,len,sign);
-      if(!poi&&width>=22&&rand()<.62)blade(upperWall,(e?-1:1)*(upperWall.width/2-.85),base+.51,len*.93,Math.floor(rand()*SHOPS.length));
+      const clear=business!=='display'&&business!=='pylon';
+      if(clear&&(!poi||id in KEY_SIGN))blade(upperWall,(e?1:-1)*(upperWall.width/2-.52),base+.26,len,sign);
+      if(!poi&&width>=22&&rand()<.62){
+        const extra=Math.floor(rand()*SHOPS.length);
+        if(clear)blade(upperWall,(e?-1:1)*(upperWall.width/2-.85),base+.51,len*.93,extra);
+      }
     }
     if(tower&&(front||corner)&&!design.drop){
       upperWall.face(0,.11,h-.34,upperWall.width,.17,accent);

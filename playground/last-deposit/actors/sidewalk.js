@@ -1,6 +1,6 @@
 // Local steering for people sharing a sidewalk. The simulation uses metres,
 // with +Z along the current heading and +X to the person's left.
-import {clamp,blend,delta,heading,road,streetSamples,dist} from '../map.js';
+import {clamp,blend,delta,heading,road,streetSamples,dist,clear} from '../map.js';
 import {dimensions} from '../collision.js';
 import {pedestrianLook} from './pedestrians.js';
 import {walk,footHit} from '../street-physics.js';
@@ -89,6 +89,7 @@ export function resetWalker(w){
   }
   w.fall=null;w.model.userData.fallPose=null;
   w.delay=0;w.alarm=0;w.flinch=0;w.sideTime=0;w.pass=0;w.queued=0;
+  w.model.userData.witness=null;w.notice=w.turnRate=0;
   w.look=0;w.brace=0;w.sheltered=false;w.turnAway=w.recoil=false;
   w.model.userData.umbrella=w.model.userData.glance=w.model.userData.rainPanic=w.model.userData.flinch=0;
 }
@@ -142,14 +143,47 @@ export function sidewalkIntent(w,life,dt,wet){
   w.flee=max(0,w.flee-dt);w.delay=max(0,w.delay-dt);
   w.conflict=0;w.pace=1;w.dodge=null;
   let face=0,attention=0,brake=false,urgency=Infinity;
-  const alarm=d<18&&(life.impact>.33||life.fireDelay>.04);
-  const honk=life.horn>0&&d<14;
-  if((alarm||honk)&&!w.alarm){
-    w.alarm=honk&&!alarm?1.34:2.25;
-    w.brace=alarm?1:.57;
-    w.delay=.075+.24*w.temper;
-    w.recoil=alarm||d<6;
-    w.sourceX=p.x;w.sourceZ=p.z;
+  const control=w.model.userData;
+  if(control.witness&&(control.witness.age+=dt)>1.72)control.witness=null;
+  // A loud impact need not involve Joon's car. Look towards the actual
+  // contact point, even when the player is standing behind the witness.
+  const gun=life.s?.gun,armed=gun>0&&gun<6;
+  let source=null,kind='',level=0;
+  if(!w.alarm){
+    for(const car of cars){
+      const hit=car.collision;
+      if(!car.active||!hit||hit.age>.12||hit.severity<.16)continue;
+      const away=dist(w,hit);
+      if(away>7+hit.severity*15)continue;
+      const weight=min(1,.6+hit.severity)-away*.021;
+      if(weight>level){source=hit;level=weight;kind='crash';}
+    }
+    if(!source&&d<18&&life.impact>.33){source=p;level=.95;kind='crash';}
+    if(!p.car&&life.fireDelay>.04&&d<(armed?18:4.7)){
+      source=p;level=armed?1:.75;kind=armed?'shot':'fight';
+    }
+    // Require a sustained, visible threat. Do not react to turning the
+    // camera with empty hands, someone looking away, or a wall between us.
+    const seen=!source&&p.aim&&armed&&!p.car&&d<9&&!w.flee&&
+      dx*s+dz*k>d*.21&&-(dx*sin(p.yaw)+dz*cos(p.yaw))>d*.92&&clear(w,p);
+    w.notice=seen?(w.notice||0)+dt:0;
+    if(w.notice>.095+.136*w.temper){
+      source=p;
+      // A witness further along the pavement ducks and runs rather than
+      // mirroring the hands-up gesture of the person directly in front.
+      kind=d<4.9&&abs(dx*cos(p.yaw)-dz*sin(p.yaw))<.81?'aim':'sight';
+      level=kind==='aim'?.8:.55;
+    }
+    if(!source&&life.horn>0&&d<14){source=p;level=.57;kind='horn';}
+  }
+  if(source){
+    const horn=kind==='horn';
+    w.alarm=horn?1.34:2.25;
+    w.brace=level;
+    w.delay=kind==='aim'?.53+.33*w.temper:.075+.24*w.temper;
+    w.recoil=!horn||d<6;
+    w.sourceX=source.x;w.sourceZ=source.z;
+    control.witness={kind,age:0,level,side:sin(heading(w,source)-w.yaw)<0?-1:1,temper:w.temper};
   }
   if(w.alarm){
     face=heading(w,{x:w.sourceX,z:w.sourceZ});attention=w.alarm>.98?1:.48;
@@ -170,6 +204,8 @@ export function sidewalkIntent(w,life,dt,wet){
       face=heading(w,c);attention=.87;
       if(risk.distance<.47||risk.closing&&risk.distance<.85&&road(w)){
         w.dodge=risk.away;brake=false;
+        if(!control.witness)control.witness={kind:'dodge',age:0,level:.81,temper:w.temper,
+          side:sin(heading(w,c)-w.yaw)<0?-1:1};
         w.brace=max(w.brace,.64);w.flee=max(w.flee,1.17);
       }else if(risk.closing||road({x:x+1.55*s,z:z+1.55*k}))brake=true;
     }
@@ -204,7 +240,11 @@ export function sidewalkIntent(w,life,dt,wet){
   }else w.queued=max(0,w.queued-dt*1.4);
   const steer=w.sideTime?w.pass*(.32+.8*w.conflict):0;
   w.avoid=blend(w.avoid||0,steer,9,dt);
-  const glance=attention?clamp(delta(w.yaw,face),-1.08,1.08)*attention:0;
+  // Hold a glance over the same shoulder as the person turns to leave.
+  // A small yaw change near 180 degrees must not whip the neck across.
+  const angle=delta(w.yaw,face);
+  const behind=abs(angle)>2.43&&abs(w.look)>.31;
+  const glance=attention?clamp(behind?Math.sign(w.look)*abs(angle):angle,-1.08,1.08)*attention:0;
   w.look=blend(w.look,glance,8,dt);
   w.flinch=blend(w.flinch,w.brace,w.brace>w.flinch?21:8,dt);
   w.brace=max(0,w.brace-dt*2.7);

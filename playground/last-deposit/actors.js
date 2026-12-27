@@ -8,7 +8,7 @@ import {followHair} from './actors/portrait.js';
 import {captureFall,animateFall} from './actors/fall-pose.js';
 import {impactMotion} from './actors/impact-pose.js';
 import {updatePresence,doorReach,doorLook} from './actors/presence.js';
-import {streetShape,streetPigment,streetPortrait} from './actors/pedestrians.js';
+import {streetShape,streetPigment,streetPortrait,witnessPose} from './actors/pedestrians.js';
 import {wearStreet,streetActivity} from './actors/streetwear.js';
 import {carryUmbrella} from './actors/umbrella.js';
 import { moveBody, measureLeg, boardBody } from './actors/locomotion.js';
@@ -631,6 +631,8 @@ export function animateActor(group, dt, speed, pose = 'walk') {
     r.hitTime=hit.age;
   }else if(r.hitTime!=null)r.beforeImpact=r.hitTime=null;
   r.time+=step;
+  const event=look&&pose==='walk'&&group.userData.witness;
+  r.witness=event?witnessPose(event,r.witnessCache??={}):null;
   updatePresence(r,group.userData,step,target,group.rotation.y,impact);
   updateExpression(r,group.userData,r.time,step,0,impact?.blink);
   if(r.model==='mina')followHair(r.face.hairTravel,r,step,group.userData.lowDetail);
@@ -677,6 +679,7 @@ export function animateActor(group, dt, speed, pose = 'walk') {
   }
   if(r.role==='player')dressActor(r,group.userData.lowDetail,surfaceGrain,garmentStyle);
   if(look)streetActivity(r,group.userData,step,reachHand);
+  if(r.witness)protectFace(r,group.userData);
   if(r.role==='civilian'&&(group.userData.umbrella||r.rainGear))
     carryUmbrella(group,r,step,reachHand,wristPose,surfaceGrain,streetReflection,rainFilm);
 }
@@ -834,6 +837,39 @@ function reachHand(side,x,y,z,pitch=-1.36,rotation=null,pole=.48) {
   if(rotation)palmQ.premultiply(rotation);
   hand.quaternion.copy(lowerQ).invert().multiply(palmQ);
   hand.scale.y = .94;
+}
+
+// Lift one forearm between the eyes and the impact. The other hand
+// counterbalances the turn, or retains its grip on the rain umbrella.
+const guardTurn=new THREE.Quaternion();
+function protectFace(r,data){
+  const {shield,high,palms,variation,duck,recoil,flare,gasp}=r.witness;
+  const {Neck,Head,Chest,Spine}=r.bones;
+  Spine.rotation.x+=duck*.45;
+  Chest.rotation.y-=.129*recoil;
+  Chest.rotation.z+=.11*recoil;
+  Neck.rotation.x+=duck*.55;
+  Head.rotation.z-=.089*recoil;
+  r.face.jaw.x=Math.max(r.face.jaw.x,.34*gasp);
+  r.face.jaw.y+=.39*gasp;
+  r.face.jaw.w+=.29*flare;
+  r.face.response.x=.79*flare;
+  if(shield<.001)return;
+  const rain=data.umbrella,grip=rain?(r.rainGear?.side??(r.style>.73?0:1)):-1;
+  for(const [i,s] of r.sides.entries()){
+    if(i===grip)continue;
+    const {sign:d,arm,elbow,hand,armRest}=s;
+    const leading=rain||d===high;
+    const w=shield*(leading?1:palms?.96:.49+.28*variation);
+    armRest[0].copy(arm.quaternion);armRest[1].copy(elbow.quaternion);armRest[2].copy(hand.quaternion);
+    const spread=palms?.221+.034*variation:leading?.111+.064*variation:.19;
+    const y=(palms?.166+.024*d:leading?.148:.067)+.082*variation;
+    guardTurn.setFromEuler(order.set(0,d*(palms?1.39:-.83),d*(palms?-.14:.18),'YXZ'));
+    reachHand(s,d*spread,y,leading?.209:.239,palms?-2.995:-2.57,guardTurn,.28);
+    arm.quaternion.slerp(armRest[0],1-w);elbow.quaternion.slerp(armRest[1],1-w);
+    hand.quaternion.slerp(armRest[2],1-w);
+  }
+  if(r.details&&!rain&&!r.phone?.visible)r.details.mesh.morphTargetInfluences[0]=palms?.028:.21;
 }
 
 const cuffTurn=new THREE.Quaternion();

@@ -10,6 +10,7 @@ import {makeEdgeAtlas} from './street-edges.js';
 import {setActorEnvironment} from './actors.js';
 import {tireSpray} from './splash.js';
 import {streetProps} from './street-props.js';
+import {lightboxSheet,mediaLight} from './shopfront-light.js';
 import {drawRail,railDamage} from './crossing-rails.js';
 import {roadPaint} from './boulevard.js';
 import {streetlamp,treeWell,utilityLines} from './roadside.js';
@@ -86,6 +87,7 @@ function plant(batch,point,h,id){
 function makeSector(q,mat,leaves,glassMat,ground,lamps){
   const batch=new Batch(),trees=new Batch(),glass=new Batch();
   trees.plants=q.plants=[];
+  batch.emitters=[];batch.assign=ground.media.assign;
   if(!q.profiled)batch.curb=ground.curb;
   for(const r of q.roads)roadPaint(batch,r);
   const frames=[];
@@ -123,6 +125,7 @@ function makeSector(q,mat,leaves,glassMat,ground,lamps){
   }
   for(const p of q.trees)plant(trees,p,p.h,p.variant);
   const result=[];
+  if(batch.emitters.length)ground.media.pool.set(q,batch.emitters);
   if(batch.idx.length){
     const block=batch.mesh(mat);
     for(const frame of frames)ground.rails.bind(frame,block.geometry.attributes);
@@ -180,6 +183,7 @@ function citySectors(world,mat,leaves,glassMat,ground){
       const d=dist(p,q);
       if(d>limit+190){
         lamps.release(q);
+        ground.media.pool.delete(q);
         if(q.rails)ground.rails.release(q.rails);
         for(const mesh of q.items){world.remove(mesh);mesh.geometry.dispose();}
         q.items=q.plants=null;active.delete(q);
@@ -214,8 +218,8 @@ function land(world,surfaces,deck){
   }
 }
 export async function createCity(renderer,scene){
-  const [walls,shops,paving,asphalt,normal,asphaltARD,paverNormal,tree,skyline,sunrise,noon,field,verges,parkMask,turf,trail,turfNormal,hotel,surfaces,ridges,distantLots]=await Promise.all([
-    ...['windows','shops','concrete_pavement_diff','asphalt_02_diff','asphalt_02_nor_gl','asphalt_02_ard','paver-normal','trees','sky','sky-dawn','sky-day',...districtMaps(renderer.capabilities.maxTextureSize),'parkland','leafy_grass','grass_path_2','leaf-normal','coex-hotel'].map(load),
+  const [walls,shops,paving,asphalt,normal,asphaltARD,paverNormal,tree,skyline,sunrise,noon,field,verges,parkMask,turf,trail,turfNormal,hotel,electronic,surfaces,ridges,distantLots]=await Promise.all([
+    ...['windows','shops','concrete_pavement_diff','asphalt_02_diff','asphalt_02_nor_gl','asphalt_02_ard','paver-normal','trees','sky','sky-dawn','sky-day',...districtMaps(renderer.capabilities.maxTextureSize),'parkland','leafy_grass','grass_path_2','leaf-normal','coex-hotel','electronic'].map(load),
     ...['terrain','ridges','skyline'].map(name=>fetch(new URL('./'+name+'.json',import.meta.url)).then(r=>r.json()))]);
   const atlas=makeAtlas(walls,shops,paving);
   const pmrem=new T.PMREMGenerator(renderer),studio=new RoomEnvironment();
@@ -247,8 +251,12 @@ export async function createCity(renderer,scene){
   const vergeField=toTex(verges,false);
   vergeField.wrapS=vergeField.wrapT=T.ClampToEdgeWrapping;
   const entry=stationStairs;
-  const paths=makeCarriageway(renderer,streetMap.roads);
+  const paths=makeCarriageway(renderer,streetMap.roads),media=mediaLight(T);
+  shadows.uniforms.displaySite.value=media.displaySite;
+  shadows.uniforms.displayFlux.value=media.displayFlux;
+  shadows.uniforms.displayCount.value=0;
   const {facade:mat,ground:deck,uniforms:u}=makeSurfaces({
+    signs:toTex(lightboxSheet(electronic),true),
     wheelField:paths.wheelField,pathOrigin:paths.pathOrigin,
     ...meadowMaps(parkMask,toTex(turf,true),toTex(trail,true),toTex(turfNormal,false)),
     solarColor:new T.Vector3(1,1,1),atlas,hotelAtlas:toTex(hotel,true),vergeField,edgeAtlas:makeEdgeAtlas(),solarAxis:new T.Vector3(),sunrise:toTex(sunrise,true),noon:toTex(noon,true),stairwell:new T.Vector4(entry.x,entry.z,Math.cos(entry.yaw),-Math.sin(entry.yaw)),lightField:lighting,asphalt:toTex(asphalt,true),normalField:toTex(normal,false),asphaltARD:toTex(asphaltARD,false),paverNormal:toTex(paverNormal,false),paving:toTex(paving,true)
@@ -259,7 +267,7 @@ export async function createCity(renderer,scene){
   const ground=wheelGround(surfaces);
   const lamps=world.userData.lamps=lampDamage(streetPlan(streetMap),streetMap.inside);
   ground.hitLamp=lamps.hit;
-  ground.rails=railDamage();
+  ground.rails=railDamage();ground.media=media;
   const update=citySectors(world,mat,leaves,makeShopGlass(u),ground),showWires=utilityLines(world,streetSamples,lamps);
   const landGroup=new T.Group();world.add(landGroup);
   land(landGroup,surfaces,deck);
@@ -309,6 +317,7 @@ export async function createCity(renderer,scene){
     if(inside){
       sun.color.set(0xffdfbf);ambient.color.set(0xf3f8ff);rim.color.set(0x62c6ff);
       sun.position.set(-30,55,-22);scene.fog=null;ambient.intensity=.51;sun.intensity=.42;rim.intensity=.23;scene.environmentIntensity=.28;
+      u.displayCount.value=0;
       setVehicleEnvironment(null,0);setActorEnvironment(null,0);shadows.disable();
     }
   }
@@ -362,7 +371,7 @@ export async function createCity(renderer,scene){
   const puddle=new T.Color('#172b39'),dawn=new T.Color('#c08772'),day=new T.Color('#9ab6cc');
   const sunPath={},white=new T.Color(0xffdfbf),cool=new T.Color(0xc8deff),warmSun=new T.Color(0xffc57c);
   const high=new T.Color('#366b99'),dark=new T.Color('#061427');
-  let ticks=0,lastProbe=-100,lastTier=-1,probeDay=-1,probeWet=-1;
+  let ticks=0,screenRevision=-1,lastProbe=-100,lastTier=-1,probeDay=-1,probeWet=-1;
   const probeCenter=new T.Vector3(1e4,0,1e4);
   function render(camera,player,clock,wet,quality,time,police,indoor,cars=[],drivingDt=0){
     setInterior(!!indoor);
@@ -395,6 +404,7 @@ export async function createCity(renderer,scene){
     scene.environmentIntensity=.36+daylight*.62;
     paths.update(player,quality);
     update(player,quality);showWires(player);tallGrass(player,quality);lightPlayer(player,daylight,time);
+    u.displayCount.value=media.update(player,time,u.day.value);
     rain.update(time,wet,daylight,quality,renderer.domElement.height,camera);
     movingLights(player,cars,quality);props(player,quality);spray(player,cars,wet,time,quality);
     u.clock.value=time;u.wet.value=wet;u.lodDistance.value=[201,266,334][quality];
@@ -408,10 +418,10 @@ export async function createCity(renderer,scene){
     ticks++;
     const far=(probeCenter.x-player.x)**2+(probeCenter.z-player.z)**2;
     const weatherChanged=Math.abs(probeDay-u.day.value)>.035||Math.abs(probeWet-wet)>.07;
-    const probeDue=far>49||weatherChanged||time-lastProbe>(quality===0?.6:.15)&&far>1.2;
+    const probeDue=far>49||weatherChanged||time-lastProbe>(quality===0?.6:.15)&&(far>1.2||media.revision!==screenRevision);
     // Capture only the city. The player's car never samples a texture while it is being written.
     if(probeDue){
-      probeDay=u.day.value;probeWet=wet;
+      probeDay=u.day.value;probeWet=wet;screenRevision=media.revision;
       probeCenter.set(player.x,1.5,player.z);probe.position.copy(probeCenter);lastProbe=time;
       const hide=[];
       for(const o of scene.children)if(o!==world&&o.visible&&!o.isLight){hide.push(o);o.visible=false;}

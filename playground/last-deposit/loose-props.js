@@ -1,7 +1,7 @@
 // A prop's position is the centre of its footprint, even when it is lying
 // on its side. The mesh has a bottom pivot. Project the same tilt into the
 // collision plane and the render transform, including the height of the lid.
-import {bodyHit,carBox,collider,bumperHit,dimensions} from './collision.js';
+import {bodyHit,carBox,collider,bumperHit,dimensions,contactVelocity} from './collision.js';
 const {abs,sin,cos,min,max,exp,hypot,ceil,PI}=Math;
 const bin={w:.59,d:.48,h:.95,kg:26},cone={w:.47,d:.47,h:.68,kg:3.5};
 const size=o=>o.kind==='bin'?bin:cone;
@@ -66,7 +66,7 @@ export function pushProp(a,c,o,cars,props,solid,onProp){
   if(o.absent||o.crushed||abs(o.x-a.x)>3.4||abs(o.z-a.z)>3.4)return;
   const body=propBody(o),h=contact(a,body);
   if(!h)return;
-  const vx=c.speed*a.s+(c.slip||0)*a.c,vz=c.speed*a.c-(c.slip||0)*a.s;
+  const {x:vx,z:vz}=contactVelocity(c,h);
   const closing=-(vx*h.nx+vz*h.nz),force=closing+o.vx*h.nx+o.vz*h.nz;
   if(force>(o.kind==='bin'?2.1:.62)&&closing>0){
     const speed=hypot(vx,vz)||1;

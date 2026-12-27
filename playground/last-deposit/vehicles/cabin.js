@@ -98,7 +98,7 @@ function squab(b,x,z,y,back,van,sport) {
 }
 
 export function trimCabin(b,spec) {
-  const {van,sport,W,roof}=spec;
+  const {van,sport,W,roof,crown}=spec;
   const {front,rear,rise,track,wheelY,wheelZ}=cabinLayout(spec);
   const deck=spec.deck??(van?-2.343:-1.527), foot=van?1.856:1.072;
   const y=.81+(van?.144:0),dash=front+.563;
@@ -263,7 +263,7 @@ export function trimCabin(b,spec) {
   for(const s of [-1,1])b.line([[track,wheelY,wheelZ+.039],[track+s*.159,wheelY+.024,wheelZ+.054]],.008,trim);
   const z=van?1.135:sport?.286:.354;
   const mz=van?1.315:sport?.460:.517,my=van?1.623:roof-.154;
-  b.line([[0,roof-.073,z],[.083,my+.018,mz+.034]],.011,black);
+  b.line([[0,crown-.073,z],[.083,my+.018,mz+.034]],.011,black);
   const mirror=(scale,d)=>points(24,a=>{
     const round=t=>Math.sign(t)*abs(t)**.29;
     const x=.121*round(cos(a))*scale,v=.035*round(sin(a))*scale;
@@ -272,9 +272,9 @@ export function trimCabin(b,spec) {
   b.grid([mirror(.01,.049),mirror(.75,.043),mirror(.97,.028),mirror(1,.012),
     mirror(.996,.002),mirror(.93,0)],black);
   b.grid([mirror(.93,.001),mirror(.005,.001)],glass);
-  b.box(0,roof-.047,z-.175,.137,.032,.207,charcoal);
-  b.box(0,roof-.089,z+.007,.087,.077,.043,black,-.36);
-  for(const s of [-1,1])b.box(s*.346,roof-.066,z-.181,.337,.027,.176,leather,.149);
+  b.box(0,crown-.047,z-.175,.137,.032,.207,charcoal);
+  b.box(0,crown-.089,z+.007,.087,.077,.043,black,-.36);
+  for(const s of [-1,1])b.box(s*.346,crown-.066,z-.181,.337,.027,.176,leather,.149);
 }
 
 export function steeringMesh(b) {

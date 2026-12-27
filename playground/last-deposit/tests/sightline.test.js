@@ -53,6 +53,11 @@ test('a tilted on-foot camera stays out of van seats and clears low cars above t
     van.type='sedan';
     assert.equal(query(1.6,.31),1);
     assert.ok(query(1.5,-.18)<.74);
+    // The same 21 cm clearance includes padding around each roof.
+    assert.equal(query(1.71,0),1);
+    van.model={userData:{roof:1.645}};
+    assert.ok(query(1.71,0)<.75);
+    assert.equal(query(1.89,0),1);
     van.active=false;
     assert.equal(query(1.5,-.18),1);
   }

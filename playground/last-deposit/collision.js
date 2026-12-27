@@ -214,6 +214,13 @@ function velocity(car){
 // Otherwise a rotating front corner can strike a post with no closing
 // velocity, or the old commanded turn can continue after a hard stop.
 const yawVelocity=car=>(car.spin||0)+(car.turnRate||0);
+// A reversing rear corner can sweep sideways even when the axle is not
+// sliding. Evaluate the bumper velocity at the actual point of contact.
+export function contactVelocity(car,h){
+  const v=velocity(car),w=yawVelocity(car);
+  v.x+=(h.z-car.z)*w;v.z-=(h.x-car.x)*w;
+  return v;
+}
 function applyImpulse(car,x,z,spin){
   const s=sin(car.yaw),c=cos(car.yaw);
   car.speed+=x*s+z*c;

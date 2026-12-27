@@ -2,7 +2,7 @@ import {propBody,pushProp,stepProp} from './loose-props.js';
 import * as map from './map.js';
 import {resetHandling,rollingSide} from './vehicles/handling.js';
 import {streetObstacles,loosePose} from './street-obstacles.js';
-import {streetIndex,carBox,bodyHit,diskHit,collider,impact,dimensions,overlaps,vehicleHit,mirrorBox,bumperHit,bumperBox} from './collision.js';
+import {streetIndex,carBox,bodyHit,diskHit,collider,impact,dimensions,overlaps,vehicleHit,mirrorBox,bumperHit,bumperBox,contactVelocity} from './collision.js';
 
 const {abs,sin,cos,min,max,hypot,ceil,exp}=Math;
 const {limits,clamp,inWater}=map;
@@ -78,25 +78,65 @@ function wet(a){
 // more inertia than a folded carton. The hit belongs to the underlying
 // object, not one of its individual wheel, body or handlebar colliders.
 const fallen=new Set();
+// Keep both the main shell and its central plate solid to loose scenery.
+// Return the separating normal on the object being displaced, not the car.
+function vehicleContact(body,cars,skip){
+  for(const c of cars){
+    if(c===skip||c.active===false||abs(c.x-body.x)>body.dx+2.8||abs(c.z-body.z)>body.dz+2.8)continue;
+    const a=carBox(c),h=bodyHit(a,body)||bumperHit(a,body);
+    if(h){h.nx*=-1;h.nz*=-1;return h;}
+  }
+}
+
+// A shove during the fall changes the pivot and the future landing site.
+// Keep the visual transform and both footprints in the same frame.
+function shiftDebris(hit,x,z){
+  hit.slideX+=x;hit.slideZ+=z;
+  // The bumper can move the base several times in the same physics
+  // tick. Subtract that travel from the planned throw before it begins.
+  if(!hit.t){hit.dx-=x;hit.dz-=z;}
+  else{hit.body.x+=x;hit.body.z+=z;}
+}
+function fall(m,dt,cars){
+  const hit=m.hit;
+  // Keep the individual wheel, frame and handlebar contacts until both
+  // the initial tipping envelope and the landing site are clear.
+  if(hit.pinned&&(vehicleContact(hit.body,cars)||vehicleContact(hit.current,cars)))return;
+  // The final pose alone cannot tell whether a board sweeps through a
+  // corner or a neighbouring bin on the way down. Sample the rapid part
+  // of the tip at short intervals, including on low frame-rate devices.
+  const duration=min(dt,1.8-hit.t);
+  const steps=hit.t<1/hit.rate?max(1,ceil(duration*90)):1;
+  for(let i=0;i<steps;i++){
+    const t=hit.t;
+    hit.t=min(1.8,t+duration/steps);
+    const next=movingBody(m),x=next.x,z=next.z;
+    let clear=false;
+    for(let j=0;j<6;j++){
+      const h=obstruction(next,m,cars);
+      if(!h){clear=true;break;}
+      next.x+=h.nx*(h.depth+.001);next.z+=h.nz*(h.depth+.001);
+      if(hypot(next.x-x,next.z-z)>.32)break;
+    }
+    if(!clear){
+      // Two bins can lean against one another after the bumper retreats.
+      // Allow an already dislodged neighbour to slide under the falling rim.
+      next.x=x;next.z=z;
+      if(m.kg<=60&&!cars.some(c=>c.active!==false&&hypot(c.x-x,c.z-z)<4.5)&&
+        shoveRow(m,null,null,cars,null,next))continue;
+    }
+    if(!clear||inWater(next.x,next.z)){hit.t=t;break;}
+    hit.pinned=false;
+    shiftDebris(hit,next.x-x,next.z-z);
+    hit.current=next;
+  }
+}
 export function tickDebris(p,dt,cars){
   for(const q of fallen){
     const hit=q.hit;
     hit.age+=dt;
-    // A scooter trapped against a facade cannot topple back through the
-    // hood. Keep its original colliders until the car backs out of the way.
-    if(hit.pinned)hit.pinned=cars.some(c=>c.active!==false&&
-      abs(c.x-q.x)<7&&abs(c.z-q.z)<7&&bodyHit(carBox(c),hit.body));
     if(hit.crushed)hit.flatten=min(1,hit.flatten+dt*16);
-    else if(!hit.pinned&&hit.t<1.8){
-      const t=hit.t;
-      hit.t+=dt;
-      const shape=movingBody(q);
-      // If a vehicle follows the tipping object, hold the fall at contact
-      // until the body can move again. Never swing the top through a hood.
-      if(cars.some(c=>c.active!==false&&abs(c.x-shape.x)<4.5&&abs(c.z-shape.z)<4.5&&bodyHit(carBox(c),shape))){
-        hit.t=t;
-      }else hit.current=shape;
-    }
+    else if(hit.t<1.8)fall(q,dt,cars);
     if(hit.age>12&&hypot(p.x-q.x,p.z-q.z)>110&&
       !cars.some(c=>c.active&&abs(c.x-q.x)<4&&abs(c.z-q.z)<4)){
       q.hit=null;fallen.delete(q);
@@ -118,8 +158,8 @@ function movingBody(m){
   const w=m.halfWidth*2+.028,l=m.depth*2*abs(cos(tilt))+m.height*abs(sin(tilt));
   return collider({...center,yaw,w,l:max(l,abs(sin(tilt))*(m.height+.04)),kind:m.kind});
 }
-function obstruction(body,m){
-  let deepest;
+function obstruction(body,m,cars,skip){
+  let deepest=border(body);
   const check=q=>{
     const h=bodyHit(body,q);
     if(h&&(!deepest||h.depth>deepest.depth))deepest=h;
@@ -127,14 +167,19 @@ function obstruction(body,m){
   for(const q of near(body.x,body.z)){
     if(q.motion!==m&&(!q.motion?.hit||q.motion.hit.pinned))check(q);
   }
-  for(const o of fallen)if(o!==m&&!o.hit.crushed)check(o.hit.current);
-  return deepest;
+  for(const o of fallen)if(o!==m){
+    // Before the first shove, reserve a distinct resting place for every
+    // item in a pile. During motion only the actual pose blocks a path.
+    if(!cars)check(o.hit.body);
+    else if(!o.hit.crushed&&!o.hit.pinned)check(o.hit.current);
+  }
+  return deepest||(cars&&vehicleContact(body,cars,skip));
 }
-function displace(c,q,h,onProp){
-  const m=q.motion,s=sin(c.yaw),f=cos(c.yaw);
-  const vx=c.speed*s+(c.slip||0)*f,vz=c.speed*f-(c.slip||0)*s;
-  const speed=-(vx*h.nx+vz*h.nz);
-  if(speed<.32+m.kg*.027)return false;
+const tipSpeed=m=>.32+m.kg*.027;
+function displace(c,m,h,onProp,impulse){
+  const {x:vx,z:vz}=contactVelocity(c,h);
+  const speed=impulse??-(vx*h.nx+vz*h.nz);
+  if(speed<tipSpeed(m))return false;
   const side=cos(m.yaw)*h.nx-sin(m.yaw)*h.nz;
   const dir=h.nx*sin(m.yaw)+h.nz*cos(m.yaw);
   const preferred=dir>0?-1:1;
@@ -193,31 +238,94 @@ function displace(c,q,h,onProp){
   if(onProp)onProp(m,c,h,speed);
   return !pinned;
 }
+// When the first shove runs into another light object, move the contact
+// through the row. Work on temporary footprints so a trapped last bin
+// cannot leave the earlier ones inside either a wall or the bumper.
+function shoveRow(first,car,a,cars,onProp,falling){
+  const row=[],members=new Set();
+  function add(m,source=m.hit?.current||movingBody(m)){
+    members.add(m);
+    row.push({m,source,q:{...source}});
+  }
+  add(first,falling);
+  const impulse=car?hypot(car.speed,car.slip||0)*.54:0;
+  // Each substep of vehicle travel is at most 16 cm. Limit both the size
+  // of the row and the movement of any one item in that substep.
+  for(let pass=0;pass<12;pass++){
+    let clear=true;
+    for(let i=0;i<row.length;i++){
+      const {q,source}=row[i];
+      const move=(h,sign=1)=>{
+        if(!h)return;
+        q.x+=h.nx*(h.depth+.001)*sign;q.z+=h.nz*(h.depth+.001)*sign;
+        clear=false;
+      };
+      if(a)move(bodyHit(a,q)||bumperHit(a,q),-1);
+      for(let j=0;j<i;j++)move(bodyHit(q,row[j].q));
+      const check=(b,other)=>{
+        if(other&&members.has(other))return;
+        const h=bodyHit(q,b);
+        if(!h)return;
+        if(other&&other.kg<=60&&!other.hit?.pinned&&row.length<7&&
+          (other.hit||impulse>=tipSpeed(other))){
+          add(other);clear=false;
+        }else move(h);
+      };
+      for(const b of near(q.x,q.z))if(!b.motion?.hit||b.motion.hit.pinned)check(b,b.motion);
+      for(const other of fallen)if(!other.hit.crushed&&!other.hit.pinned)check(other.hit.current,other);
+      move(vehicleContact(q,cars,car));
+      move(border(q));
+      if(hypot(q.x-source.x,q.z-source.z)>.32||inWater(q.x,q.z))return false;
+    }
+    if(!clear)continue;
+    if(row.length<2)return false;
+    let load=0;
+    for(const {m,q,source} of row){
+      const x=q.x-source.x,z=q.z-source.z,d=hypot(x,z);
+      if(!m.hit){
+        if(d<.00001)continue;
+        const contact={x:q.x,z:q.z,nx:-x/d,nz:-z/d};
+        displace(car,m,contact,onProp,impulse);
+      }
+      m.hit.current=q;
+      shiftDebris(m.hit,x,z);
+      load+=m.kg*d;
+    }
+    if(car){
+      const drag=exp(-.00096*load);
+      car.speed*=drag;car.slip=(car.slip||0)*drag;
+    }
+    return true;
+  }
+  return false;
+}
+
 // A displaced object stays solid. Move both its current footprint and the
 // reserved landing point by the same distance on subsequent bumper nudges.
-function pushDebris(m,h,car,a){
-  const hit=m.hit,{body,current}=hit;
+function pushDebris(m,h,car,a,cars,onProp){
+  const hit=m.hit,{current}=hit;
   const ox=current.x,oz=current.z;
   // Clear the bumper, then slide along a wall or adjacent fixture. Check the
   // actual tipping body here. A reserved landing area isn't a solid object.
   for(let i=0;i<5;i++){
     current.x-=h.nx*(h.depth+.001);current.z-=h.nz*(h.depth+.001);
-    const block=obstruction(current,m);
+    const block=obstruction(current,m,cars,car);
     if(block){
       current.x+=block.nx*(block.depth+.001);current.z+=block.nz*(block.depth+.001);
     }
-    h=bodyHit(a,current);
+    h=bodyHit(a,current)||bumperHit(a,current);
     const x=current.x-ox,z=current.z-oz,d=hypot(x,z);
     if(d>.32||inWater(current.x,current.z))break;
     if(!h){
-      if(block&&obstruction(current,m))break;
-      body.x+=x;body.z+=z;hit.slideX+=x;hit.slideZ+=z;
+      if(block&&obstruction(current,m,cars,car))break;
+      shiftDebris(hit,x,z);
       const drag=exp(-.00096*m.kg*d);
       car.speed*=drag;car.slip=(car.slip||0)*drag;
       return true;
     }
   }
   current.x=ox;current.z=oz;
+  if(m.kg<=60&&shoveRow(m,car,a,cars,onProp))return true;
   // Light items caught between metal and masonry buckle under the wheels.
   // A delivery scooter, on the other hand, can physically pin the vehicle.
   if(m.kg>60||hypot(car.speed,car.slip||0)<.5+m.kg*.135)return false;
@@ -226,15 +334,15 @@ function pushDebris(m,h,car,a){
   car.speed*=factor;car.slip=(car.slip||0)*factor;
   return true;
 }
-function fixedContact(a,car,onProp){
+function fixedContact(a,car,onProp,cars){
   const b=border(a);
   if(b)return b;
   let best;
   for(const q of near(a.x,a.z)){
     const hit=q.motion?.hit;
     if(hit&&!hit.pinned)continue;
-    const h=bodyHit(a,q)||(!q.motion&&a.kind==='vehicle'&&bumperHit(a,q));
-    if(h&&!hit&&q.motion&&car&&displace(car,q,h,onProp))continue;
+    const h=bodyHit(a,q)||(a.kind==='vehicle'&&bumperHit(a,q));
+    if(h&&!hit&&q.motion&&car&&displace(car,q.motion,h,onProp))continue;
     if(h&&(!best||h.depth>best.depth)){
       best=h;h.kind=q.kind;if(q.r)h.post=true;
     }
@@ -242,8 +350,8 @@ function fixedContact(a,car,onProp){
   if(best)return best;
   for(const m of fallen){
     if(m.hit.pinned||m.hit.crushed)continue;
-    const h=bodyHit(a,m.hit.current)||(m.hit.t>.43&&bodyHit(a,m.hit.body));
-    if(!h||car&&pushDebris(m,h,car,a))continue;
+    const h=bodyHit(a,m.hit.current)||(a.kind==='vehicle'&&bumperHit(a,m.hit.current));
+    if(!h||car&&pushDebris(m,h,car,a,cars,onProp))continue;
     h.kind=m.kind;return h;
   }
 }
@@ -469,7 +577,7 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestri
     a.x+=dx;a.z+=dz;
     let clear=false;
     for(let j=0;j<6;j++){
-      const h=fixedContact(a,c,onProp);
+      const h=fixedContact(a,c,onProp,cars);
       if(h){resolve(h);continue;}
       let hit=false;
       for(const other of cars){

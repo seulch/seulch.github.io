@@ -198,3 +198,28 @@ export const streetPortrait=`
    skin=mix(skin,extra,mask*secondWeight);
  }
 `;
+
+// A witness sees the source before moving a hand. Keep time independent of
+// stride and render distance so the pose survives the 9 m detail change.
+const ramp=(t,a,b)=>{
+  const f=Math.max(0,Math.min(1,(t-a)/(b-a)));
+  return f*f*(3-2*f);
+};
+export function witnessPose(event,out={}){
+  const {age,kind,level,side,temper}=event;
+  const threat=kind==='aim',honk=kind==='horn';
+  const t=age-(threat?0:.067*temper);
+  const startled=ramp(t,0,.106)*(1-ramp(t,.18,.54));
+  const lift=ramp(t,.019,.197+.174*temper);
+  const lower=1-ramp(t,threat?.5+.29*temper:.34+.17*temper,threat?1.12:1.01);
+  const strength=Math.min(1,level*1.27);
+  out.duck=(threat?-.044:.135)*startled*strength;
+  out.shield=lift*lower*strength*(honk?.27:threat?1:.7+.3*temper);
+  out.recoil=side*strength*startled;
+  out.flare=ramp(t,.03,.13)*(1-ramp(t,.22,.84))*strength;
+  out.gasp=ramp(t,.052,.184)*(1-ramp(t,.39,.93))*strength;
+  out.palms=threat;
+  out.high=side;
+  out.variation=temper;
+  return out;
+}

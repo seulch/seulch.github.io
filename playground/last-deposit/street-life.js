@@ -83,6 +83,12 @@ function stride(w,a,pace,dt,limit=Infinity,life){
     // Unwind the old turn before committing to the opposite shoulder.
     w.turnRate=blend(w.turnRate||0,clamp(turn*9,-4.93,4.93),13,dt);
     if(!w.aim)w.yaw+=w.turnRate*dt;
+  }else if(w.model?.userData.pedestrian){
+    // Give the planted foot time to turn before accelerating out of a
+    // startle. A lateral dodge needs a quicker step than normal passing.
+    const rate=w.dodge!=null?10.4:w.flee?7.4:5.15;
+    w.turnRate=blend(w.turnRate||0,clamp(turn*11,-rate,rate),22,dt);
+    w.yaw+=w.turnRate*dt;
   }else w.yaw+=turn*(1-Math.exp(-dt*(pace>3?13:9)));
   const facing=Math.max(0,cos(delta(w.yaw,a)));
   const wanted=Math.min(pace*(.06+.94*facing),limit/dt);
@@ -229,13 +235,16 @@ export class StreetLife{
     }
     if(s.driving){p.car=this.ride;Object.assign(p,{x:this.ride.x,z:this.ride.z,yaw:this.ride.yaw});}
     if(!p.car)walk(p,0,0,.32,this.cars);
-    const rand=rng(63544);
+    const rand=rng(63544),parkedCounts={};
     for(const site of Object.values(places)){
       const spot=site.parking;
       const anchor={...offset(spot,spot.yaw,8.2),yaw:spot.yaw};
       if(inside(anchor.x,anchor.z,1.45)||!fits({...anchor,type:'van'},this.cars))continue;
       if(site.id!=='garage'&&dist(this.ride,anchor)>7&&(!this.required||dist(this.required,anchor)>7)){
-        this.car(pick(['sedan','sedan','hero','van','taxi','tuner'],rand),anchor,'parked',pick(paint,rand));
+        const type=pick(['sedan','sedan','hero','van','taxi','tuner'],rand);
+        const slot=parkedCounts[type]||0;
+        this.car(type,anchor,'parked',pick(paint,rand),slot);
+        parkedCounts[type]=slot+1;
       }
     }
     this.flow=new TrafficFlow();

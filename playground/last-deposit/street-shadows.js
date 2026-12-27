@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {spillGLSL} from './shopfront-light.js';
 import {beamUniforms,dippedLight,dippedProjectors} from './beam-field.js';
 
 // The same pair of depth maps follows the two overhead lights at night and
@@ -67,6 +68,7 @@ function depthBuffer(){
   return rt;
 }
 const shadowUniforms={...beamUniforms,staticSun:{value:0},
+  displayCount:{value:0},displaySite:{value:[]},displayFlux:{value:[]},
   nearDepth:{value:null},farDepth:{value:null},nearVP:{value:new T.Matrix4()},farVP:{value:new T.Matrix4()},
   lampA:{value:new T.Vector4()},lampB:{value:new T.Vector4()},occluders:{value:0},solarWeight:{value:0}
 };
@@ -75,13 +77,43 @@ const shadowUniforms={...beamUniforms,staticSun:{value:0},
 // Only direct light is affected. Reflected signs, sky light and headlamps remain.
 export function shadeStandard(shader){
   Object.assign(shader.uniforms,shadowUniforms);
-  shader.fragmentShader=visibilityGLSL+dippedLight+shader.fragmentShader.replace('#include <lights_fragment_end>',`
+  shader.fragmentShader=visibilityGLSL+dippedLight+spillGLSL+shader.fragmentShader.replace('#include <lights_fragment_end>',`
     #include <lights_fragment_end>
     vec3 streetNormal=normalize(normal*mat3(viewMatrix));
     vec3 streetPoint=cameraPosition-vViewPosition*mat3(viewMatrix);
     float cover=shadeAt(streetPoint,streetNormal);
     reflectedLight.directDiffuse*=cover;
     reflectedLight.directSpecular*=cover;
+    // A panel is several metres wide. Use the closest point along its
+    // face as the source, then broaden the reflected lobe across its width.
+    if(displayCount>0&&streetPoint.y<3.8){
+      vec3 eyeDir=normalize(cameraPosition-streetPoint);
+      vec3 bounceDir=reflect(-eyeDir,streetNormal);
+      for(int i=0;i<displayCount;i++){
+        vec4 site=displaySite[i],flux=displayFlux[i];
+        vec2 offset=streetPoint.xz-site.xy;
+        float depth=dot(offset,site.zw);
+        if(depth<=0.||depth>=28.)continue;
+        vec2 edge=vec2(site.w,-site.z);
+        float along=dot(offset,edge);
+        float halfSpan=flux.w*.5;
+        float y=5.6+flux.w*.328-streetPoint.y;
+        vec2 lightXZ=edge*clamp(along,-halfSpan,halfSpan)-offset;
+        vec3 delta=vec3(lightXZ.x,y,lightXZ.y);
+        float falloff=(1.-smoothstep(160.,835.,dot(delta,delta)))*smoothstep(.15,3.,depth);
+        float face=max(0.,dot(streetNormal,normalize(delta)));
+        vec3 c=flux.rgb*falloff;
+        reflectedLight.directDiffuse+=diffuseColor.rgb*c*(.021+.366*face);
+        float facing=-dot(site.zw,bounceDir.xz);
+        if(facing>.03){
+          float reach=depth/facing;
+          vec2 toEdge=abs(vec2(along+dot(bounceDir.xz,edge)*reach,bounceDir.y*reach-y))-vec2(halfSpan,halfSpan*.654);
+          float blur=1.1+reach*.08;
+          vec2 inside=vec2(1.)-smoothstep(vec2(-blur),vec2(blur),toEdge);
+          reflectedLight.directSpecular+=c*inside.x*inside.y*(.026+.116*pow(1.-abs(dot(streetNormal,eyeDir)),3.));
+        }
+      }
+    }
     if(beamPower.w>.001&&streetPoint.y<3.){
       float direct=lowBeams(streetPoint,1.);
       float facing=max(.0,dot(streetNormal,-beamDirection));
