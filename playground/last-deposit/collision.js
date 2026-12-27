@@ -7,6 +7,7 @@ export function dimensions(type){
 }
 const van={W:.985,L:2.52,mass:2.32};
 const {sin,cos,abs,min,max,hypot,floor}=Math;
+const spinLimit=3.2;
 const clamp=(x,l,h)=>max(l,min(x,h));
 function box(p,W,L,kind,out){
   const c=cos(p.yaw||0),s=sin(p.yaw||0);
@@ -17,6 +18,7 @@ function box(p,W,L,kind,out){
 export function carBox(p,out={}){
   const {W,L}=dimensions(p.type);
   const ends=p.model?.userData?.bumper;
+  out.profile=ends?.active&&ends.frontProfile&&ends.rearProfile?ends:null;
   if(ends?.active){
     box(p,W,(ends.front+ends.rear)*.5,'vehicle',out);
     out.shift=(ends.front-ends.rear)*.5;
@@ -81,13 +83,52 @@ function radius(a,x,z){
 // centered impact on a broad wall exerts no artificial turning force.
 function face(a,nx,nz){
   const side=nx*a.c-nz*a.s,end=nx*a.s+nz*a.c;
-  const mid=(abs(side)<.0001?0:Math.sign(side)*end*a.W)-
-    (abs(end)<.0001?0:Math.sign(end)*side*a.L);
-  const span=(abs(side)<.0001?a.W:0)+(abs(end)<.0001?a.L:0);
-  return [mid,span];
+  // Use the part of the face lying within the first handbreadth of
+  // compression. A nearly square strike loads the width of the bumper.
+  // Replacing that patch with its leading vertex can spin an entire car
+  // just because its heading differs from the wall by a fraction of a degree.
+  const w=min(a.W,.064/max(.000001,abs(side)));
+  const l=min(a.L,.064/max(.000001,abs(end)));
+  const mid=Math.sign(side)*end*(a.W-w)-Math.sign(end)*side*(a.L-l);
+  return [mid,abs(end)*w+abs(side)*l];
+}
+// Against a narrow post the two intact corners can pass either side of a
+// dent. Use the measured, conservative shell strips, including the plate.
+// Distances are relative to the axle midpoint, not the shorter box center.
+function postHit(a,b){
+  const dx=b.x-a.x,dz=b.z-a.z;
+  const u=dx*a.c-dz*a.s,v=dx*a.s+dz*a.c+a.shift;
+  const dir=v>0?1:-1;
+  const end=v>0?a.profile.frontProfile:a.profile.rearProfile;
+  const w=2*a.W/end.length;
+  const first=max(0,Math.floor((u-b.r+a.W)/w)),last=min(end.length-1,Math.floor((u+b.r+a.W)/w));
+  let best=b.r*b.r,ax=0,az=0;
+  for(let i=first;i<=last;i++){
+    const left=i*w-a.W;
+    const x=u-clamp(u,left,left+w),z=max(0,abs(v)-end[i]);
+    const d=x*x+z*z;
+    if(d>=best)continue;
+    if(d<1e-14){
+      // A thin post's center can be inside the raised plate even when
+      // it has not touched the main box. Resolve to the nearest edge.
+      const side=a.W-abs(u),nose=end[i]-abs(v),inset=min(side,nose);
+      const flank=u<0?-1:1;
+      const nx=side<nose?-flank*a.c:-dir*a.s;
+      const nz=side<nose?flank*a.s:-dir*a.c;
+      return {nx,nz,depth:b.r+inset,x:b.x-inset*nx,z:b.z-inset*nz};
+    }
+    best=d;ax=x;az=z*dir;
+  }
+  if(best===b.r*b.r)return;
+  const d=Math.sqrt(best),nx=-(ax*a.c+az*a.s)/d,nz=(ax*a.s-az*a.c)/d;
+  return {nx,nz,depth:b.r-d,x:b.x+d*nx,z:b.z+d*nz};
 }
 export function bodyHit(a,b){
   const dx=a.x-b.x,dz=a.z-b.z;
+  if(b.r&&a.profile){
+    if(abs(dx)<a.dx+b.r+.08&&abs(dz)<a.dz+b.r+.08)return postHit(a,b);
+    return;
+  }
   if(abs(dx)>=a.dx+b.dx||abs(dz)>=a.dz+b.dz)return;
   if(b.r){
     const hit=diskHit(b.x,b.z,b.r,a);
@@ -101,17 +142,36 @@ export function bodyHit(a,b){
   if(d0<=0||d1<=0)return;
   const f=dx*b.c-dz*b.s,g=dx*b.s+dz*b.c;
   const d2=b.W+a.W*c+a.L*s-abs(f),d3=b.L+a.L*c+a.W*s-abs(g);
-  const depth=min(d0,d1,d2,d3);
+  let depth=min(d0,d1,d2,d3);
   if(depth<=0)return;
   let nx,nz;
   if(depth===d0){nx=u<0?-a.c:a.c;nz=u<0?a.s:-a.s;}
   else if(depth===d1){nx=v<0?-a.s:a.s;nz=v<0?-a.c:a.c;}
   else if(depth===d2){nx=f<0?-b.c:b.c;nz=f<0?b.s:-b.s;}
   else {nx=g<0?-b.s:b.s;nz=g<0?-b.c:b.c;}
+  let support=radius(a,nx,nz);
+  // A wall at an angle first meets a corner. Project the pressed shell
+  // onto that face instead of stopping at the old rectangular corner.
+  // Keep the separate central plate test for a square-on strike.
+  if(a.profile&&b.kind==='wall'&&(depth===d2||depth===d3)){
+    const across=-nx*a.c+nz*a.s,along=-nx*a.s-nz*a.c;
+    if(abs(across)>.1&&abs(along)>.1){
+      const edge=along>0?a.profile.frontProfile:a.profile.rearProfile;
+      const step=2*a.W/edge.length;
+      let measured=0;
+      for(let i=0;i<edge.length;i++){
+        const x=(across>0?i+1:i)*step-a.W;
+        measured=max(measured,x*across+edge[i]*abs(along)-a.shift*along);
+      }
+      depth-=max(0,support-measured);
+      if(depth<=0)return;
+      support=min(support,measured);
+    }
+  }
   const [ma,ha]=face(a,nx,nz),[mb,hb]=face(b,nx,nz);
   const base=mb-dx*nz+dz*nx;
   const along=(max(-ma-ha,base-hb)+min(-ma+ha,base+hb))*.5;
-  const reach=radius(a,nx,nz)-depth*.5;
+  const reach=support-depth*.5;
   return {nx,nz,depth,x:a.x-nx*reach+nz*along,z:a.z-nz*reach-nx*along};
 }
 // Foldable wing mirrors have their own footprint. Expanding the whole car
@@ -129,6 +189,7 @@ export function bumperBox(a,dir){
     dx:.31*abs(a.c)+.099*abs(a.s),dz:.31*abs(a.s)+.099*abs(a.c)};
 }
 export function bumperHit(a,q){
+  if(q.r&&a.profile)return;
   if(abs(q.x-a.x)>q.dx+a.dx+.075||abs(q.z-a.z)>q.dz+a.dz+.075)return;
   return bodyHit(bumperBox(a,1),q)||bodyHit(bumperBox(a,-1),q);
 }
@@ -153,9 +214,10 @@ function applyImpulse(car,x,z,spin){
   const s=sin(car.yaw),c=cos(car.yaw);
   car.speed+=x*s+z*c;
   car.slip=(car.slip||0)+x*c-z*s;
-  car.spin=clamp((car.spin||0)+spin,-2.45,2.45);
+  car.spin=clamp((car.spin||0)+spin,-spinLimit,spinLimit);
 }
 const arm=(car,h)=>(h.z-car.z)*h.nx-(h.x-car.x)*h.nz;
+const tangentArm=(car,h)=>(h.z-car.z)*h.nz+(h.x-car.x)*h.nx;
 const inertia=d=>d.mass*(d.L*d.L+d.W*d.W)/3;
 
 // Resolve only closing velocity. Restitution dies at parking speeds. Static
@@ -167,18 +229,42 @@ export function impact(car,other,h,kind){
   const la=arm(car,h),lb=other?arm(other,h):0;
   const approach=-(rx*h.nx+rz*h.nz+la*(car.spin||0)-lb*(other?.spin||0));
   if(approach<=0)return;
-  const slide=rx*h.nz-rz*h.nx;
-  const bounce=clamp((approach-2)*.013,0,other?.16:.105);
+  const ta=tangentArm(car,h),tb=other?tangentArm(other,h):0;
+  const slide=rx*h.nz-rz*h.nx+ta*(car.spin||0)-tb*(other?.spin||0);
+  // A collapsing nose absorbs a larger fraction of the closing velocity
+  // than a springy, low-speed bumper. Avoid a second bounce while parking.
+  const bounce=min(max(0,(approach-1.7)*.035),(other?.175:.134)/(1+approach*.031));
   const inv=1/a.mass+(b?1/b.mass:0);
-  // Lateral tire loading resists a free spin, especially while creeping.
-  const yawResistance=clamp((approach-1)*.057,0,.38);
-  const ia=yawResistance/inertia(a),ib=b?yawResistance/inertia(b):0;
-  const j=(1+bounce)*approach/(inv+la*la*ia+lb*lb*ib);
-  const jt=clamp(-slide/inv,-j*.2,j*.2);
+  const loading=clamp((approach-.65)*.074,0,.55);
+  const wa=car.spin||0,wb=other?.spin||0;
+  // A spinning chassis has already broken traction. Its full rotational
+  // inertia must participate or a second collision can create energy.
+  let ia=(abs(wa)>.00001?1:loading)/inertia(a);
+  let ib=b?(abs(wb)>.00001?1:loading)/inertia(b):0;
+  let da=0,db=0,j,jt;
+  // Couple friction to the normal impulse. When a spin reaches the handling
+  // limit, solve again with that angular change fixed so the two surfaces
+  // still separate. Each vehicle can saturate only once.
+  for(let pass=0;pass<3;pass++){
+    const kn=inv+la*la*ia+lb*lb*ib,kt=inv+ta*ta*ia+tb*tb*ib;
+    const cross=ta*la*ia+tb*lb*ib;
+    const change=(1+bounce)*approach-la*da+lb*db;
+    const slip=slide+ta*da-tb*db;
+    jt=(-slip*kn-change*cross)/(kn*kt-cross*cross);
+    j=(change-jt*cross)/kn;
+    if(abs(jt)>.24*j){
+      const ratio=Math.sign(jt)*.24;
+      j=change/(kn+ratio*cross);jt=ratio*j;
+    }
+    const sa=wa+(j*la+jt*ta)*ia,sb=wb-(j*lb+jt*tb)*ib;
+    if(ia&&abs(sa)>spinLimit){da=Math.sign(sa)*spinLimit-wa;ia=0;continue;}
+    if(ib&&abs(sb)>spinLimit){db=Math.sign(sb)*spinLimit-wb;ib=0;continue;}
+    break;
+  }
   const x=j*h.nx+jt*h.nz,z=j*h.nz-jt*h.nx;
-  applyImpulse(car,x/a.mass,z/a.mass,j*la*ia);
+  applyImpulse(car,x/a.mass,z/a.mass,da+(j*la+jt*ta)*ia);
   if(other){
-    applyImpulse(other,-x/b.mass,-z/b.mass,-j*lb*ib);
+    applyImpulse(other,-x/b.mass,-z/b.mass,db-(j*lb+jt*tb)*ib);
     other.cool=max(other.cool||0,.22+min(.9,approach*.04));
   }
   const loss=j/a.mass;

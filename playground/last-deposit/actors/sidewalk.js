@@ -17,6 +17,7 @@ export function prepareWalker(w,i){
   w.tempo=i%8===0||i%8===5?.87:1;
 }
 export function resetWalker(w){
+  w.fall=null;w.model.userData.fallPose=null;
   w.delay=0;w.alarm=0;w.flinch=0;w.sideTime=0;w.pass=0;w.queued=0;
   w.look=0;w.brace=0;w.sheltered=false;w.turnAway=w.recoil=false;
   w.model.userData.umbrella=w.model.userData.glance=w.model.userData.rainPanic=w.model.userData.flinch=0;

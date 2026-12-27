@@ -230,7 +230,7 @@ function fixedContact(a,car,onProp){
     const h=bodyHit(a,q)||(!q.motion&&a.kind==='vehicle'&&bumperHit(a,q));
     if(h&&!hit&&q.motion&&car&&displace(car,q,h,onProp))continue;
     if(h&&(!best||h.depth>best.depth)){
-      best=h;h.kind=q.kind;
+      best=h;h.kind=q.kind;if(q.r)h.post=true;
     }
   }
   if(best)return best;
@@ -243,13 +243,15 @@ function fixedContact(a,car,onProp){
 }
 // A side-swipe folds the struck pod against its own door. Body panels
 // continue along the obstruction until a rigid part actually touches it.
-function wings(a,car,cars,skip=car,fold=false){
+function wings(a,car,cars,skip=car,fold=false,contact=false){
   let mask=0;
   const left=car.folded&1?null:mirrorBox(a,1),right=car.folded&2?null:mirrorBox(a,-1);
   if(left||right)for(const q of near(a.x,a.z)){
     if(q.height<(left||right).bottom||q.motion?.hit&&!q.motion.hit.pinned)continue;
-    if(left&&bodyHit(left,q))mask|=1;
-    if(right&&bodyHit(right,q))mask|=2;
+    const l=left&&bodyHit(left,q),r=right&&bodyHit(right,q);
+    if(contact&&(l||r))return l||r;
+    if(l)mask|=1;
+    if(r)mask|=2;
   }
   // The other car can be stationary, or already missing its mirrors.
   // Check both participants even if only one of them is moving.
@@ -282,16 +284,17 @@ export function fits(car,cars=none,except=car){
 // shape. Prefer a short separating move over relocation to another street.
 export function settle(car){
   const at=carBox(car);
-  if(!fixedContact(at)&&!wet(at))return;
+  const contact=()=>fixedContact(at)||wings(at,car,none,car,false,true);
+  if(!contact()&&!wet(at))return;
   const origin={x:car.x,z:car.z};
   for(let i=0;i<10;i++){
-    const h=fixedContact(at);
+    const h=contact();
     if(!h&&!wet(at)){car.x=at.x-at.s*at.shift;car.z=at.z-at.c*at.shift;return;}
     if(!h)break;
     at.x+=h.nx*(h.depth+.012);at.z+=h.nz*(h.depth+.012);
   }
   for(let r=.5;r<15;r+=.5)for(let i=0;i<16;i++){
-    const q={...map.offset(origin,car.yaw+i*Math.PI/8,r),type:car.type,yaw:car.yaw};
+    const q={...map.offset(origin,car.yaw+i*Math.PI/8,r),type:car.type,yaw:car.yaw,model:car.model,folded:car.folded};
     if(fits(q)){car.x=q.x;car.z=q.z;return;}
   }
 }
@@ -305,6 +308,52 @@ function propObstruction(a){
 export function advanceProp(o,dt,cars,props){
   stepProp(o,dt,cars,props,propObstruction);
 }
+// Tire contact limits braking, lateral slip and yaw together. Exponential
+// drag alone can stop a broadside skid in a fraction of a second. Use the
+// speed at the axle to share grip between sliding and rotating instead.
+function tireGrip(c,dt){
+  const sideways=c.slip||0,yaw=c.spin||0;
+  const locked=c.task==='parked'||c.recover>0&&c.task!=='driver';
+  if(!sideways&&!yaw&&!locked){c.slip=c.spin=0;return;}
+  const roll=locked?c.speed:0;
+  const axle=c.type==='van'?1.55:1.38;
+  const demand=hypot(roll,sideways,yaw*axle);
+  if(!demand)return;
+  const brake=max(0,1-7.6*dt/demand);
+  if(locked)c.speed*=brake;
+  c.slip=sideways*brake;
+  // Tread scrub and cornering forces still resist a spin during a slide.
+  c.spin=Math.sign(yaw)*max(0,abs(yaw)*brake-dt*1.55*(1-abs(yaw)*axle/demand));
+}
+
+function reach(a,nx,nz){
+  const along=a.s*nx+a.c*nz,across=abs(a.c*nx-a.s*nz);
+  return a.shift*along+a.L*abs(along)+max(a.W*across,
+    (along>0?a.nose:a.tail)*abs(along)+.31*across);
+}
+// The shell contracts in the impact callback. Advance through only the
+// newly vacated space, keeping the axle and the shape's shifted origin in
+// sync. A narrow post, other car or prop can still stop that short stroke.
+function compress(c,a,other,b,h,budget,cars,props){
+  const {nx,nz}=h;
+  const before=reach(a,-nx,-nz)+(other?reach(b,nx,nz):0);
+  const x=a.x-a.s*a.shift,z=a.z-a.c*a.shift;
+  carBox(c,a);
+  a.x=x+a.s*a.shift;a.z=z+a.c*a.shift;
+  const after=reach(a,-nx,-nz)+(other?reach(carBox(other,b),nx,nz):0);
+  // A post or oblique wall may fit into a fold without changing the
+  // global box. Let the measured strip contact stop the approach.
+  const stroke=(h.post||h.kind==='wall')&&a.profile?budget:min(budget,before-after);
+  if(stroke<.001)return;
+  const count=ceil(stroke/.025),dx=nx*stroke/count,dz=nz*stroke/count;
+  for(let i=0;i<count;i++){
+    a.x-=dx;a.z-=dz;
+    if(fixedContact(a)||wet(a)||cars.some(q=>q!==c&&q.active&&abs(a.x-q.x)<5.5&&abs(a.z-q.z)<5.5&&vehicleHit(a,carBox(q)))||
+      props.some(q=>!q.absent&&!q.crushed&&abs(a.x-q.x)<3.6&&abs(a.z-q.z)<3.6&&bodyHit(a,propBody(q)))){
+      a.x+=dx;a.z+=dz;break;
+    }
+  }
+}
 // Integrate the whole rotating body in bounded increments. At 170 km/h
 // this still tests each 16 cm of travel, including the outer bumper arc.
 // Positional projection removes overlap separately from the velocity
@@ -315,11 +364,15 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash){
   const slice=dt/steps,a={},otherBox={};
   let strongest,blocked;
   function resolve(h,other){
+    const closing=-c.speed*(a.s*h.nx+a.c*h.nz)-(c.slip||0)*(a.c*h.nx-a.s*h.nz);
     const event=impact(c,other,h,h.kind);
-    if(event&&event.loss>=1.25)onCrash?.(c,event);
     if(event&&(!strongest||strongest.loss<event.loss))strongest=event;
     if(other)blocked=other;
     a.x+=h.nx*(h.depth+.0003);a.z+=h.nz*(h.depth+.0003);
+    if(event&&event.loss>=1.25&&onCrash){
+      onCrash(c,event);
+      compress(c,a,other,otherBox,h,min(.5,closing*.026),cars,props);
+    }
   }
   for(let i=0;i<steps;i++){
     const ox=c.x,oz=c.z,oldYaw=c.yaw;
@@ -362,8 +415,7 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash){
     }
     c.x=a.x-a.s*a.shift;c.z=a.z-a.c*a.shift;
     c.folded|=wings(a,c,cars,c,true);
-    c.slip=(c.slip||0)*exp(-slice*4.7);
-    c.spin=(c.spin||0)*exp(-slice*5.5);
+    tireGrip(c,slice);
   }
   return {event:strongest,blocked};
 }

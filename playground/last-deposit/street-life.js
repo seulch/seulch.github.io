@@ -11,6 +11,7 @@ import {makeActor,animateActor,setOutfit,trackFootContacts} from './actors.js';
 import {makeContacts} from './actors/contact.js';
 import {prepareWalker,resetWalker,rainGear,sidewalkIntent,separateWalkers} from './actors/sidewalk.js';
 import {patrolExit,pursuitTarget} from './actors/pursuit.js';
+import {bodyImpact,beginFall,advanceFall} from './actors/fall.js';
 import {colors,weapons,mission,names,wetness} from './session.js';
 
 const {abs,sin,cos,PI,min,max}=Math;
@@ -167,8 +168,12 @@ function walkToward(w,to,pace,dt,life){
 }
 // Test before walking resolves the contact. A passing door at arm's length
 // is clear, but the front or rear bumper may reach someone first.
-function struck(w,p,speed){
-  return p.car&&abs(p.speed)>speed&&diskHit(w.x,w.z,.24,carBox(p.car));
+function struck(w,p,speed,life){
+  const impact=bodyImpact(w,p.car,speed,life);
+  if(!impact)return false;
+  beginFall(w,impact);
+  w.hp=0;
+  return true;
 }
 
 // Once the driver stops, let the crew settle into a loose conversation.
@@ -345,7 +350,7 @@ export class StreetLife{
     }
     if(!walk)this.repair(n);
     else resetWalker(n);
-    n.hp=100;n.flee=0;n.dead=0;n.blocked=0;n.avoid=0;n.passSide=null;
+    n.hp=100;n.fall=null;n.flee=0;n.dead=0;n.blocked=0;n.avoid=0;n.passSide=null;
     n.cruise=walk?1.1+Math.random()*.56:6+Math.random()*6;n.speed=n.cruise;n.stuck=0;
   }
   spawnStep(){
@@ -373,7 +378,7 @@ export class StreetLife{
       for(let i=0;i<step.ambush;i++){
         const w=this.guards[i];w.active=true;w.hp=75;const q=offset(site,site.yaw,i%2?1:.1,(i%2?-1:1)*(2+i*1.9));
         Object.assign(w,inside(q.x,q.z,.35)?offset(site,site.yaw,i+1):q);
-        w.yaw=site.yaw;w.cool=1.8+i*.45;w.speed=w.probeAt=0;w.detour=null;
+        w.yaw=site.yaw;w.cool=1.8+i*.45;w.speed=w.probeAt=0;w.detour=null;w.fall=null;
         walk(w,0,0,.318,this.cars,this.props);
       }
     }
@@ -619,8 +624,8 @@ export class StreetLife{
       const d=dist(w,p);
       if(w.hp<=0){w.dead+=dt;if(w.dead>13||d>72)this.recycle(w,true);continue;}
       if(d>100||w.slot<14&&d>59&&dot(p,w)<0){this.recycle(w,true);continue;}
-      if(d<3.1&&struck(w,p,7.5)){
-        w.hp=0;this.raise(2);this.audio.fx('punch');p.car.speed*=.75;continue;
+      if(d<3.1&&struck(w,p,7.5,this)){
+        this.raise(2);this.audio.fx('punch');p.car.speed*=.75;continue;
       }
       const pace=sidewalkIntent(w,this,dt,wet);
       if(w.turnAway){setLane(w,w.edge,-w.dir,true);w.turnAway=false;}
@@ -670,7 +675,7 @@ export class StreetLife{
       finishExit(c);
       Object.assign(c,pos);resetDynamics(c);this.repair(c);
       c.active=true;c.hp=105;c.yaw=heading(c,p);c.speed=5;c.wait=0;c.foot=false;c.target=null;c.cool=2;
-      settle(c);c.officer.hp=90;c.officer.active=false;c.officer.cool=1.5;
+      settle(c);c.officer.hp=90;c.officer.fall=null;c.officer.active=false;c.officer.cool=1.5;
     }
   }
   clearHeat(){
@@ -740,7 +745,7 @@ export class StreetLife{
             !footHit(w.x,w.z,.318,this.cars,this.props))continue;
           finishExit(c);
         }
-        if(d<3.1&&struck(w,p,6)){w.hp=0;this.raise(min(5,s.heat+1));continue;}
+        if(d<3.1&&struck(w,p,6,this)){this.raise(min(5,s.heat+1));continue;}
         if(v>1.36)walkToward(w,t,3.25+s.heat*.22,dt,this);
         else {w.speed=0;w.detour=null;walk(w,0,0,.318,this.cars,this.props);}
         // Low-heat officers run to apprehend. A drawn sidearm only makes
@@ -765,7 +770,7 @@ export class StreetLife{
     const p=this.p;
     for(const w of this.guards)if(w.active&&w.hp>0){
       const d=dist(w,p);
-      if(d<3.1&&struck(w,p,4)){w.hp=0;this.audio.fx('punch');continue;}
+      if(d<3.1&&struck(w,p,4,this)){this.audio.fx('punch');continue;}
       if(d<24&&clear(w,p))this.triggered=true;
       if(!this.triggered)continue;
       w.cool-=dt;
@@ -868,12 +873,15 @@ export class StreetLife{
         if(c.recover<=0)continue;
       }else if(c.task!=='parked')continue;
       if(!(c.speed||c.slip||c.spin))continue;
-      // Tire friction and the parking brake dissipate a received impulse.
-      c.speed=Math.sign(c.speed)*max(0,abs(c.speed)-dt*7.6);
-      if(abs(c.slip||0)+abs(c.spin||0)<.017)c.slip=c.spin=0;
+      // travel shares tire grip between the parking brake and a crash skid.
       this.moveCar(c,dt,0);
     }
     this.traffic(dt);this.people(dt);this.fight(dt);this.tickProps(dt);tickDebris(p,dt,this.cars);
+    // Resolve against every moving vehicle after traffic has advanced. Keep
+    // doing so if another car approaches a person already on the pavement.
+    for(const w of this.walkers)if(w.hp<=0)advanceFall(w,dt,this);
+    for(const w of this.guards)if(w.active&&w.hp<=0)advanceFall(w,dt,this);
+    for(const c of this.cops)if(c.active&&c.foot&&c.officer.hp<=0)advanceFall(c.officer,dt,this);
     if(p.car)p.speed=roadSpeed(p.car);
     else if(!this.boarding&&this.blockingCar(p))this.walkPlayer(0,0);
   }
@@ -903,6 +911,7 @@ export class StreetLife{
       if(!visible)return;
       place(w.model,w);w.model.position.y=road(w)?.01:.067;
       w.model.userData.lowDetail=dist(w,p)>9;
+      w.model.userData.fallPose=w.hp<=0?w.fall:null;
       animateActor(w.model,dt,w.speed,w.hp<=0?'down':w.aim?'aim':'walk');
     };
     const rain=wetness(s);

@@ -25,6 +25,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {stationStairs,streetSamples,offset,dist,clamp} from './map.js';
 import * as streetMap from './map.js';
 import {streetPlan,streetSectorSize} from './street-obstacles.js';
+import {drawForecourt} from './forecourts.js';
 import { makeAtlas,facade,makeShopGlass } from './facades.js';
 const white=[3,1028,5,5];
 const load=async name=>{const img=new Image();img.src='./art/'+name+'.webp'+(name==='irradiance'?'?v=6':'');await img.decode();return img;};
@@ -83,6 +84,7 @@ function makeSector(q,mat,leaves,glassMat,ground){
     }
   }
   const bearings=[];
+  if(q.courts)for(const court of q.courts)drawForecourt(batch,trees,court);
   for(const lot of q.lots){
     bearings.push(batch.v.length/3,lot.yaw);
     batch.origin(lot,lot.yaw);

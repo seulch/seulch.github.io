@@ -2,6 +2,7 @@ import {dimensions} from './collision.js';
 import {support} from './vehicles/ground.js';
 import {registerCabin} from './vehicles/cockpit.js';
 import {zones} from './vehicles/damage.js';
+import {parts as panel,recoil} from './vehicles/crumple.js';
 import {setBodywork} from './vehicles/bodywork.js';
 import {fractureGLSL} from './vehicles/fracture.js';
 import {makeFragments} from './crash-fx.js';
@@ -84,6 +85,8 @@ class Shell {
   // Keep both front doors in the ordinary body draw. Their index ranges
   // separate only while one is swinging, sharing all vertex buffers.
   panels = [];
+  sections = [];
+  section(id){this.sections.push([this.pos.length/3,id]);}
   hinged(side,build) {
     const start=this.indices.length;
     build();
@@ -158,13 +161,19 @@ class Shell {
     if (spec) {
       // Form both bumpers and their trim on the same curved surface, keeping
       // the plate recess flat and rolling the lenses around the corners.
-      const {L,sill,van} = spec;
+      const {L,W,sill,van} = spec;
       const rear = [[sill,-.077],[.222,-.034],[.286,.002],[.343,.015],[.365,.022],
         [.398,.024],[.433,.004],[.592,-.017],[.626,.002],[.753,.017],[.807,.002],[.843,-.013],[1,-.023]];
       const front = [[sill,-.017],[.265,.011],[.485,.011],[.565,-.008],[.712,-.034],[.86,-.07]];
       for(let i=0;i<this.pos.length;i+=3) {
         if(i>=this.pipesStart && i<this.pipesEnd)continue;
         const x=this.pos[i], y=this.pos[i+1], z=this.pos[i+2];
+        // Roll the flared wheel arches and trim into the measured body
+        // width. Keep the independently folding mirror pods outside it.
+        const d=abs(x)-(W-.065);
+        if(d>0&&this.parts[i/3*4+3]>-2.5){
+          this.pos[i]=Math.sign(x)*(W-.065+d/Math.sqrt(1+(d/.065)**2));
+        }
         const t=trim((abs(z)-L+.39)/.35,0,1);
         if (!t) continue;
         const lower=trim((.43-y)/.34,0,1);
@@ -203,6 +212,11 @@ class Shell {
       }
     }
     g.computeBoundingSphere();
+    const kinds=new Uint8Array(this.pos.length/3);
+    if(this.sections.length){
+      this.sections.forEach(([first,id],k)=>kinds.fill(id,first,this.sections[k+1]?.[0]??kinds.length));
+    }
+    g.setAttribute('panelKind',new THREE.BufferAttribute(kinds,1));
     if(this.panels.length)this.indexDoors(g);
     return g;
   }
@@ -356,8 +370,8 @@ function carMaterial(uniforms,sport,glazing=false) {
   // paint, surface finish, or a lamp circuit without adding material groups.
   m.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms,{streetCube,streetStrength,rainFilm,waterMap:{value:waterMap}});
-    const panel = 'varying vec4 vPart; varying vec3 vPanel; varying vec3 localSurface; varying float vWheelAO;\n';
-    shader.vertexShader = panel + 'attribute vec3 restPanel; attribute vec4 part; uniform vec4 bladePitch,mirrorFold; uniform vec2 sweep;\n' +
+    const panel = 'varying vec4 vBend; varying vec4 vPart; varying vec3 vPanel; varying vec3 localSurface; varying float vWheelAO;\n';
+    shader.vertexShader = panel + 'attribute float panelKind; attribute vec3 restPanel; attribute vec4 part; uniform vec4 bladePitch,mirrorFold; uniform vec2 sweep,buckle;\n' +
       shader.vertexShader.replace('#include <beginnormal_vertex>', `
         #include <beginnormal_vertex>
         float wing=position.x>0.?mirrorFold.x:-mirrorFold.y;
@@ -366,6 +380,7 @@ function carMaterial(uniforms,sport,glazing=false) {
       `).replace('#include <begin_vertex>', `
         #include <begin_vertex>
         localSurface=normal;
+        vBend=vec4(position-restPanel,panelKind);
         // Both sprung arms pivot in the raked plane of the windscreen. Keep
         // their mounting bushes fixed and wrap the blade tips around the glass.
         if(part.w< -2.5){
@@ -386,6 +401,10 @@ function carMaterial(uniforms,sport,glazing=false) {
         vPanel=transformed;
         #ifndef USE_INSTANCING
           if(part.w>-.5)vPanel=restPanel;
+          // A released bonnet rises over several frames. Its cross members
+          // already touch the obstacle at the shortened contact plane.
+          float rise=max(0.,position.y-restPanel.y);
+          transformed.y+=rise*smoothstep(.013,.047,rise)*(position.z>0.?buckle.x:buckle.y);
         #endif
         vWheelAO=1.;
         #ifdef USE_INSTANCING
@@ -490,6 +509,7 @@ function carMaterial(uniforms,sport,glazing=false) {
               applyPanelCrease(vPanel,hit,halfSize,drag,flake,diffuseColor.rgb,slope,scuff);
             }
           }
+          if(hitCount>0)finishImpact(vPanel,vBend,vPart,halfSize,flake,diffuseColor.rgb,scuff,slope);
           if(cockpitView>.5&&vPart.z>.03&&vPart.z<.046&&vPart.w<.5){
             vec2 leatherUV=vec2(vPanel.x+.42*vPanel.y,vPanel.z+.49*vPanel.y);
             vec3 hide=texture2D(waterMap,leatherUV*4.62).rgb;
@@ -787,6 +807,8 @@ function lowerBody(b, spec) {
   const door=spec.door;
   stations.push(deck,cowl,door.rear,door.front);
   if(door.back!==undefined)stations.push(door.back);
+  // Door skins have a closer station spacing than the structural jambs.
+  for(let k=-9;k<=9;k++)stations.push(k*.094);
   const zs = [...new Set(stations)].sort((a,c)=>a-c);
   const edge = z => {
     const dz = abs(abs(z)-axle);
@@ -816,13 +838,24 @@ function lowerBody(b, spec) {
     b.sideStrip(rows.map(r=>r.slice(2,15)),paint,s<0,spec,s);
     b.grid(rows.map(r=>r.slice(14)),paint,s<0);
     for(const section of [rows.slice(0,zs.indexOf(deck)+1),rows.slice(zs.indexOf(cowl))]){
-      // Extra longitudinal ribs stop the hood and deck from folding into a
-      // single triangle. The two existing shoulder stations remain welded.
-      b.grid(section.map(r=>Array.from({length:13},(_,i)=>{
-        const k=i<6?0:1,t=(i-k*6)/6;
+      const nose=section[0][0][2]>0;
+      if(van&&!nose)b.section(panel.frame);
+      else b.section(panel.lid);
+      // The lid is a folded two-sided sheet. It can separate from the
+      // fender without exposing the road through a single-sided triangle.
+      const lid=section.map(r=>Array.from({length:21},(_,i)=>{
+        const k=i<9?0:1,t=k?(i-9)/11:i/9;
         return [lerp(r[k][0],r[k+1][0],t),lerp(r[k][1],r[k+1][1],t),r[0][2]];
-      })),paint,s<0);
+      }));
+      b.grid(lid,paint,s<0);
+      if(van&&!nose)continue;
+      const underside=lid.map(r=>r.map(([x,y,z])=>[x,y-.023,z]));
+      b.grid(underside,black,s>0);
+      const k=nose?lid.length-1:0;
+      b.grid([lid[k],underside[k]],satin,nose?s<0:s>0);
+      b.grid(lid.map((r,i)=>[r.at(-1),underside[i].at(-1)]),paint,s<0);
     }
+    b.section(panel.frame);
     const lining=rows.slice(zs.indexOf(deck),zs.indexOf(cowl)+1).map(r=>{
       const [x,y,z]=r[2];
       return [[x,y,z],[x*.962,y-.031,z],[x*.94,.347,z]];
@@ -918,6 +951,7 @@ function lowerBody(b, spec) {
       b.grid(bridge,paint,s*sign>0);
     }
   }
+  b.section(panel.lid);
   // Stamped bonnet creases taper toward the windscreen.
   for (const s of [-1,1]) {
     const hood = [van?1.92:1.16,van?2.07:1.47,1.95,L-.16,L-.077];
@@ -1093,6 +1127,54 @@ function greenhouse(b,spec,panes) {
   }
 }
 
+// Carrier, reinforcement, hoses and inner boot opening. The fins and
+// brackets sit below the intact lid and become visible when it buckles.
+// These sections are part of the existing opaque shell, including its LOD.
+function engineBay(b,{L,W,van,top}){
+  b.section(panel.core);
+  const front=L-.197,cap=top(front)-.072,low=cap-.194;
+  const blackSteel=finishes(0x182029,.49,.57,.15);
+  const pressed=finishes(0x48505a,.42,.64,.15);
+  const zinc=finishes(0x737573,.34,.7,.16);
+  b.box(0,cap-.146,front-.175,1.24,.214,.367,black);
+  b.box(0,cap-.119,front-.011,1.117,.18,.038,gap);
+  // A recessed row of cooling fins, with straps over the core.
+  for(let k=0;k<11;k++)b.box(0,low+.014*k,front+.013,1.052,.005,.009,blackSteel);
+  for(const s of [-1,1]){
+    b.box(s*.553,cap-.099,front,.062,.2,.06,graphite);
+    b.box(s*.364,cap-.12,front+.024,.024,.171,.019,pressed);
+    b.box(s*.617,cap-.062,front-.155,.097,.103,.35,blackSteel,.074);
+    b.box(s*.438,cap-.032,front-.223,.198,.079,.238,graphite);
+    for(let k=0;k<5;k++)b.box(s*.443,cap+.011,front-.152-.035*k,.177,.011,.017,blackSteel);
+    for(const x of [.29,.486]){
+      b.box(s*x,cap-.015,front+.009,.048,.041,.083,satin);
+      b.box(s*x,cap+.009,front+.008,.014,.006,.018,zinc);
+    }
+    b.line([[s*.596,cap-.098,front-.011],[s*.537,cap-.012,front-.064],
+      [s*.356,cap+.009,front-.12],[s*.311,cap+.019,front-.232]],.023,rubber);
+    b.line([[s*.473,cap-.002,front-.084],[s*.456,cap,front-.089]],.026,pressed);
+  }
+  b.box(0,cap-.025,front-.013,1.09,.041,.048,graphite);
+  b.box(0,cap-.009,front-.034,.209,.067,.073,blackSteel);
+  b.box(0,cap+.016,front-.001,.08,.023,.026,pressed);
+  b.box(0,cap-.025,front-.214,.526,.105,.269,carbon);
+  for(let i=-3;i<=3;i++)b.box(i*.064,cap+.032,front-.232,.036,.012,.182,blackSteel);
+  b.box(.212,cap+.044,front-.162,.078,.014,.037,ochre);
+  if(!van){
+    const back=-L+.159,h=top(back)-.061;
+    b.box(0,h-.159,back+.131,1.425,.244,.405,gap);
+    b.box(0,h-.029,back+.003,1.33,.036,.047,graphite);
+    b.box(0,h-.004,back+.006,1.303,.016,.014,rubber);
+    b.box(0,h-.017,back-.022,.139,.055,.018,brushed);
+    for(const s of [-1,1]){
+      b.box(s*.641,h-.077,back+.159,.089,.105,.32,blackSteel);
+      b.line([[s*.613,h-.048,back+.018],[s*.626,h+.003,back+.222],
+        [s*.571,h-.016,back+.378]],.018,rubber);
+    }
+  }
+  b.section(panel.frame);
+}
+
 function details(b,spec,panes) {
   const { type,van,sport,L,W,sill,width,top,roof } = spec;
   const hero = type==='hero', tuned = type==='tuner';
@@ -1112,6 +1194,7 @@ function details(b,spec,panes) {
     const row = (a,b,c,d)=>Array.from({length:n+1},(_,i)=>[lerp(a,c,i/n),lerp(b,d,i/n),z]);
     b.grid([row(x1,y1,x2,y2),row(x4,y4,x3,y3)],mat,sign>0);
   }
+  b.section(panel.grille);
   // A graphite grille surround, nested intakes and body-coloured splitter.
   const g = van?.62:sport?.572:.521, bottom = sill+.092;
   const grilleH = van?.726:sport?.521:.56;
@@ -1119,11 +1202,13 @@ function details(b,spec,panes) {
     fascia(1,[[-g*.83-pad,bottom-pad],[g*.83+pad,bottom-pad],
       [g+pad,grilleH+pad],[-g-pad,grilleH+pad]],d,mat);
   }
+  b.section(panel.slat);
   for(let i=1;i<7;i++) {
     const w=lerp(g*.83,g,i/7);
     b.box(0,lerp(bottom,grilleH,i/7),L+.014,w*1.934,.012,.008,satin);
   }
   for (const s of [-1,1]) {
+    b.section(panel.frame);
     const intake = [[.571,bottom],[.771,bottom+.009],[.787,.468],[.639,.455]];
     const orient = points => s>0 ? points : points.map(([x,y])=>[-x,y]).reverse();
     fascia(1,orient(intake),.012,black);
@@ -1134,6 +1219,8 @@ function details(b,spec,panes) {
       b.line([[s*.586,bottom-.018,L+.026],[s*.795,bottom-.02,L+.029],
         [s*.836,.491,L+.009]],.012,satin);
     }
+    b.section(panel.lamp);
+    panes.section(panel.lamp);
     const h = van?.758:.633;
     const front = [[.30,h-.046],[.725,h-.072],[.793,h+.047],[.399,h+.043]];
     fascia(1,orient(front),.019,smoked);
@@ -1204,18 +1291,22 @@ function details(b,spec,panes) {
       b.line(outer.map(([x,v,z])=>[x+s*.015,v+.009,z+end*.006]),.009,end<0?lamp:led);
     }
   }
+  b.section(panel.splitter);
   b.box(0,sill+.028,L-.009,1.61,.048,.114,black);
   b.box(0,sill+.027,L+.052,1.52,.014,.014,hero?cyan:satin);
+  b.section(panel.frame);
   if (sport) {
     fascia(1,[[-.275,.572],[.275,.572],[.326,.671],[-.326,.671]],.012,black);
     b.box(0,.647,L+.021,.577,.008,.012,satin);
     decal(1,0,.613,L+.025,.206,.034,plate,badgeRect(type));
   }
+  b.section(panel.lamp);
   // Rear light bridge, polished lower deck and recessed plate pocket.
   fascia(-1,[[-.316,.635],[.316,.635],[.343,.746],[-.343,.746]],.021,smoked);
   b.box(0,.72,-L-.041,.619,.023,.013,sport?darkRed:graphite);
   b.box(0,.719,-L-.051,.619,.011,.008,sport?lamp:brushed);
   decal(-1,0,.677,-L-.032,.311,.04,plate,badgeRect(type));
+  b.section(panel.frame);
   fascia(-1,[[-.345,.405],[.345,.405],[.305,.597],[-.305,.597]],.013,graphite);
   fascia(-1,[[-.317,.411],[.317,.411],[.294,.59],[-.294,.59]],.018,black);
   for (const s of [-1,1]) {
@@ -1233,11 +1324,13 @@ function details(b,spec,panes) {
         [s*.688,.932,-L+.176],[s*.646,.948,-L+.419]],.005,black);
     }
   }
+  b.section(panel.plate);
   for(const end of [-1,1]) {
     const y=end<0?.494:van?.483:.397;
     b.primitive(plateMount,new V(0,y,end*(L+.041)),new V(.548,.136,.022),black,rotation.identity());
     decal(end,0,y,end*(L+.058),.516,.111,plate,plateRect(type));
   }
+  b.section(panel.splitter);
   // Rear diffuser and twin rolled tailpipes.
   fascia(-1,[[-.79,sill],[.79,sill],[.688,sill+.18],[-.688,sill+.18]],.019,carbon);
   for (const sign of [-1,1]) {
@@ -1249,6 +1342,7 @@ function details(b,spec,panes) {
   }
   // The metallic exhausts are rigid tubes and stay circular where they pass
   // through the curved rear valance. A dark inner sleeve gives them real depth.
+  b.section(panel.pipe);
   b.pipesStart=b.pos.length;
   for (const sign of [-1,1]) {
     if (van && sign>0) continue;
@@ -1263,6 +1357,7 @@ function details(b,spec,panes) {
     }
   }
   b.pipesEnd=b.pos.length;
+  b.section(panel.frame);
   if (sport) {
     // Sculpted black diffuser with restrained ribs and a woven sill.
     const arch=(lift,d,w)=>Array.from({length:15},(_,i)=>{
@@ -1543,6 +1638,8 @@ function model(type) {
     waterMap ||= rainTexture();
     const spec = blueprint(type), b = new Shell(), panes=new Shell(), steering=new Shell();
     lowerBody(b,spec);
+    engineBay(b,spec);
+    b.section(panel.frame);
     greenhouse(b,spec,panes);
     trimCabin(b,spec);
     steeringMesh(steering);
@@ -1573,6 +1670,7 @@ export function makeCar(type='sedan',color=0x415477) {
     hits:{value:Array.from({length:zones},()=>new THREE.Vector4())},
     abrasion:{value:new THREE.Vector4()},
     hitCount:{value:0},
+    buckle:{value:new THREE.Vector2()},
     bulbs:{value:new THREE.Vector4(1,1,1,1)},
     interior: { value:new THREE.Vector4() },
     driveLights: { value:1 },
@@ -1583,7 +1681,7 @@ export function makeCar(type='sedan',color=0x415477) {
       spec.sport?new THREE.Vector4(.874,.486,1.182,.062):new THREE.Vector4(.815,.579,1.167,.065)}
   };
   group.userData.bulbs=uniforms.bulbs.value;
-  group.userData.tread={track:spec.W-(spec.sport?.118:.115),axle:spec.axle,width:spec.sport?.118:.107};
+  group.userData.tread={track:spec.W-(spec.sport?.134:.127),axle:spec.axle,width:spec.sport?.118:.107};
   const material = carMaterial(uniforms,spec.sport);
   const skin = new THREE.Mesh(body,material);
   skin.name='Coachwork';
@@ -1648,6 +1746,9 @@ export function groundCar(group,ground,car,dt){
       skin.rotation.z=trim(skin.rotation.z+.68*(lean-seat.lean),-.065,.065);
     }
   }
+  // On a curb the plate should rotate around bumper height, not swing
+  // beyond the collision plane as the chassis pitches about the asphalt.
+  skin.position.z=-sin(seat.pitch+skin.rotation.x)*(spec.van?.53:.475);
   group.position.y=seat.y;
   group.rotation.set(seat.pitch,car.yaw,seat.lean+(car.roll||0),'YXZ');
   return moved&&seat.twist!==twist;
@@ -1702,6 +1803,9 @@ export function updateCar(group,dt,speed,steer,braking,siren=false,collision=nul
   const state = motion.get(group);
   const {spec,uniforms,tires} = state;
   state.time += dt;
+  const spring=collision&&collision.age<.69&&abs(collision.forward)>.42?
+    recoil(collision.age)*min(1,collision.severity*1.4):0;
+  uniforms.buckle.value.set(spring&&collision.forward>0?spring:0,spring&&collision.forward<0?spring:0);
   const pulse = (state.time*2.9)%1;
   const flash = siren && (pulse%.5 < .136 || (pulse%.5 > .201 && pulse%.5 < .339));
   uniforms.signals.value.set(braking?1:0,flash && pulse<.5?1:0,flash && pulse>=.5?1:0,speed<-.55?1:0);
@@ -1731,7 +1835,7 @@ export function updateCar(group,dt,speed,steer,braking,siren=false,collision=nul
   } else uniforms.sweep.value.set(1,0);
   suspend(group,state,dt,speed,acceleration);
   // Match the car's turn-rate curve. The inner wheel follows the tighter arc.
-  const base=2*spec.axle, track=spec.W-(spec.sport?.118:.115);
+  const base=2*spec.axle, track=group.userData.tread.track;
   const rate=max(.68,1.92-abs(speed)*.022);
   const angle=trim(steer,-1,1)*min(.495,Math.atan2(base*rate,max(5,abs(speed))));
   steerCabin(state,angle,speed);

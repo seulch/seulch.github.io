@@ -2,6 +2,7 @@ import * as T from 'three';
 import {places,rng} from './map.js';
 import * as streetMap from './map.js';
 import {streetSide,openingBlock} from './street-obstacles.js';
+import {drawForecourtSigns} from './forecourts.js';
 
 // One atlas for the city's opaque geometry. Batch uses 2048² design pixels.
 // The white swatch is at (3,1028). The southeast quarter holds the retail
@@ -52,7 +53,7 @@ const BUSINESSES=[
 ];
 const BAY = i => [834+(i%4)*304, 2+Math.floor(i/4)*170, 300,166];
 const MASONRY = brick => [brick?2:418,834,412,188];
-const BLADE = i => [2+(i%12)*85,1058+Math.floor(i/12)*224,81,220];
+const BLADE = i => [2+(i%12)*74,1058+Math.floor(i/12)*224,70,220];
 const PLAQUE = i => [2+(i%4)*256,1642+Math.floor(i/4)*80,252,76];
 const DETAIL = i => [2+i*128,1506,124,130];
 const crop = ([x,y,w,h],u,v,s,t) => [x+w*u,y+h*v,w*s,h*t];
@@ -300,7 +301,7 @@ export function makeAtlas(windows,shops,paving){
     const sheet=sheets[i];
     paint(sheet.complete&&sheet.naturalWidth?sheet:shops,8*(i+1));
   }
-  drawSigns(c);drawDetails(c);
+  drawSigns(c);drawForecourtSigns(c,streetMap);drawDetails(c);
   const texture=new T.CanvasTexture(canvas);texture.colorSpace=T.SRGBColorSpace;texture.anisotropy=4;
   surfaceSheets.forEach((sheet,i)=>{
     const apply=()=>{detailSurfaces(c,sheet,i);texture.needsUpdate=true;};

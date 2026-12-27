@@ -231,7 +231,8 @@ function curl(r,side,amount){
 
 const up=new V(0,1,0),pole=new V(),q=new Q(),palm=new Q(),bodyQ=new Q(),correction=new Q();
 const point=new V(),offset=new V(),other=new V(),rot=new T.Euler();
-function release(r,u,dt){
+function release(group,r,u,dt){
+  const impact=group.userData.fallPose,b=impact?.cover;
   const mesh=u.mesh;
   if(!u.dropped){
     u.dropped=true;u.age=0;
@@ -240,17 +241,23 @@ function release(r,u,dt){
     pole.set(.74*d,.595,.30).normalize();
     u.finish.setFromUnitVectors(up,pole);
   }
-  const t=u.age=min(1.05,u.age+dt),d=r.sides[u.side].sign;
+  const t=u.age=min(1.05,impact?.time??u.age+dt),d=r.sides[u.side].sign;
   const dx=.59*(1-(1-t)**3);
   mesh.quaternion.slerpQuaternions(u.turn,u.finish,smoothstep(t,.035,.775));
   mesh.position.copy(u.from);
-  mesh.position.x+=d*dx;mesh.position.z+=dx*.47;
+  if(b){
+    const yaw=group.rotation.y,x=b.x-group.position.x,z=b.z-group.position.z;
+    mesh.position.x=x*cos(yaw)-z*sin(yaw);mesh.position.z=x*sin(yaw)+z*cos(yaw);
+    mesh.quaternion.premultiply(q.setFromAxisAngle(up,b.yaw-yaw+.42*d*dx));
+  }else{
+    mesh.position.x+=d*dx;mesh.position.z+=dx*.47;
+  }
   // Two points of support: the heel of the hook and the lowest canopy tip.
   // Limit the ballistic arc to these contacts while the open frame tips over.
   pole.copy(up).applyQuaternion(mesh.quaternion);
   const bottom=max(.154*pole.y+.017,rim*Math.sqrt(max(0,1-pole.y*pole.y))-(crown-drop)*pole.y+.009);
   const bounce=t>.47?.061*abs(sin(15.8*(t-.47)))*exp(-6*(t-.47)):0;
-  mesh.position.y=max(bottom*mesh.scale.y+bounce,u.from.y+.43*t-5.06*t*t);
+  mesh.position.y=max(bottom*mesh.scale.y+bounce,u.from.y+(b?.vy??.43)*t-4.905*t*t);
   curl(r,u.side,max(0,1-9*t));
 }
 
@@ -260,7 +267,7 @@ export function carryUmbrella(group,r,dt,reachHand,wristPose,grain,probe,wet){
   let u=r.rainGear;
   if(!id&&!u)return;
   if(r.pose==='down'&&u?.mesh.visible){
-    release(r,u,dt);
+    release(group,r,u,dt);
     return;
   }
   if(r.pose!=='walk'||r.aim>.008||r.item?.visible){

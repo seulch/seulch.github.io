@@ -65,9 +65,9 @@ export function makeContacts(scene,footfall) {
     stamp(p,deck,u,v,width+spread,length+spread,amount);
   }
 
-  function register(model,legs) {
+  function register(model,legs,bones) {
     // Existing camera and encounter code can hide a companion's shadow.
-    const handle={model,legs,visible:true};
+    const handle={model,legs,bones,visible:true};
     actors.push(handle);
     return handle;
   }
@@ -75,14 +75,38 @@ export function makeContacts(scene,footfall) {
     n=0;
     footfall?.begin(dt,wet,tier,indoor);
     for(const actor of actors) {
-      const {model,legs,visible}=actor;
+      const {model,legs,bones,visible}=actor;
       if(!visible||!model.visible||(indoor&&actor!==actors[0]))continue;
       const jump=model.userData.jumpHeight||0;
       const ground=model.position.y-jump;
       // The road is at zero, lane paint at .026 and paving at .06.
       const deck=indoor?.012:ground>.04?.073:.030;
       const a=model.rotation.y;
-      const down=model.userData.fallen;
+      const down=model.userData.fallen,fall=model.userData.fallPose;
+      if(fall&&!indoor){
+        // The heels, hands and head arrive at different times. Fade each
+        // projected contact by height, including the drop from the hand.
+        const u=sin(a),v=cos(a);
+        const part=(bone,r,w,h,k)=>{
+          bone.getWorldPosition(centre);
+          const gap=max(0,centre.y-ground-r);
+          stamp(centre,deck,u,v,w+gap*.47,h+gap*.4,k/(1+gap*8)**2);
+        };
+        part(bones.Pelvis,.159,.9,.94,.74);
+        part(bones.Chest,.144,1,.85,.69);
+        part(bones.Head,.127,.61,.64,.66);
+        for(const leg of legs){
+          part(leg.foot,.087,.38,.59,.72);
+          part(leg.calf,.091,.43,.69,.57);
+          part(leg.hand,.063,.46,.47,.68);
+          part(leg.elbow,.078,.49,.52,.55);
+        }
+        if(fall.cover){
+          const b=fall.cover;
+          stamp(b,deck,u,v,1.28,1.16,.42*min(1,fall.time*1.8));
+        }
+        continue;
+      }
       if(!indoor) {
         centre.copy(model.position);
         stamp(centre,deck,sin(a),cos(a),down?.95:1.16+jump*.22,

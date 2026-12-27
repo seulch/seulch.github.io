@@ -223,7 +223,7 @@ function facing(group,r,step,target,amount) {
 export function moveBody(group,r,step,target,pose) {
   const {Pelvis:hips,Spine:spine,Chest:chest,Neck:neck,Head:head}=r.bones;
   const controls=group.userData;
-  const seated=pose==='sit',down=pose==='down';
+  const seated=pose==='sit';
   const ready=pose==='aim'||pose==='punch';
   const chasing=target>r.speed,oldSpeed=r.speed;
   const age=r.model==='elder'?1:0;
@@ -246,7 +246,7 @@ export function moveBody(group,r,step,target,pose) {
   r.intent=step?clamp((r.intent||0)+step*aimRate,0,1):Number(ready);
   r.aim=ease(r.intent);
   r.pitch=lerp(r.pitch||0,clamp(controls.aimPitch||0,-.56,.6)*r.aim,damp(18));
-  const lowering=!!controls.crouching&&!seated&&!down;
+  const lowering=!!controls.crouching&&!seated;
   r.bend=step?clamp((r.bend||0)+step*(lowering?4.53:-4.08),0,1):Number(lowering);
   r.crouch=ease(r.bend);
   const airborne=r.airborne=(controls.jumpHeight||0)>.005;
@@ -304,7 +304,7 @@ export function moveBody(group,r,step,target,pose) {
   hips.rotation.set(.029*jog,r.heading+hipYaw+twist*.74,-.052*weightShift-lean-.023*r.transfer,'YXZ');
   const h1=placeFoot(r.sides[0],r.cycle,r,amount,jog,stance,reach,crouch,air,landing);
   const h2=placeFoot(r.sides[1],(r.cycle+.5)%1,r,amount,jog,stance,reach,crouch,air,landing);
-  if(r.strike&&!seated&&!down) {
+  if(r.strike&&!seated) {
     if(time-(r.lastStrike??-10)>.142) {
       controls.footstrike=(controls.footstrike||0)+1;
       controls.strikeSide=touchdown?0:r.strikeSide;
@@ -317,7 +317,7 @@ export function moveBody(group,r,step,target,pose) {
   const restore=r.resetFeet||r.hipY===undefined;
   r.hipY=restore?desired:min(limit,lerp(r.hipY,desired,damp(47)));
   hips.position.y=r.hipY;
-  r.resetFeet=seated||down;
+  r.resetFeet=seated;
   const bow=.044+.13*jog+.05*sprint+.009*breath+.29*crouch+.107*landing
     +.075*age+.074*airborneSpeed+.117*r.accel;
   const armWave=lead*(1-k*.9);
@@ -332,7 +332,7 @@ export function moveBody(group,r,step,target,pose) {
   neck.rotation.set(-.62*bow+.007*breath,-.069*armWave+look*.31-.21*(r.heading-counter),lean*.52);
   head.rotation.set(.016+.013*sin(time*1.56)-.29*bow,-.036*armWave+look*.69-.20*(r.heading-counter),
     .013*sin(time*1.33)+.02*weightShift+lean*.4);
-  if((r.role==='mina'||r.role==='tae')&&!seated&&!down){
+  if((r.role==='mina'||r.role==='tae')&&!seated){
     // Eyes find the subject first. The neck follows, then the shoulders.
     const target=(controls.attention||0)*(1-k);
     r.focus=lerp(r.focus||0,target,damp(9));
@@ -342,7 +342,7 @@ export function moveBody(group,r,step,target,pose) {
     head.rotation.y+=r.focus*.47;
     head.rotation.z-=r.focus*.038;
   }
-  if(r.role==='civilian'&&!seated&&!down){
+  if(r.role==='civilian'&&!seated){
     // Follow the source of a horn or impact, then recoil at the shoulders.
     const turn=controls.glance||0,brace=controls.flinch||0;
     spine.rotation.x+=.109*brace;
@@ -356,11 +356,6 @@ export function moveBody(group,r,step,target,pose) {
     hips.position.set(0,.493,r.z);hips.rotation.set(-.075,0,0);
     spine.rotation.set(.131,0,0);chest.rotation.set(-.082,0,0);
     neck.rotation.set(-.02,0,0);head.rotation.set(.014*sin(time*1.3),.016*sin(time*.74),0);
-  } else if(down) {
-    hips.position.set(0,.171,-.01);
-    hips.rotation.set(-PI*.5,.04,.015);
-    spine.rotation.set(.035,0,.047);chest.rotation.set(.035,0,0);
-    neck.rotation.set(0,.15,0);head.rotation.set(-.045,.5,0);
   }
   inverse.copy(hips.quaternion).invert();
   for(const leg of r.sides) {
@@ -375,7 +370,7 @@ export function moveBody(group,r,step,target,pose) {
     elbow.rotation.set(-.166-.231*amount-.809*jog+.273*pump-.12*air-.24*crouch,
       -d*(.046+.18*jog),-d*(.028+.053*jog));
     hand.rotation.set(.096+.087*amount+.043*cos(phase-.35)*d*amount,d*.104,d*.044);
-    if(controls.flinch&&!seated&&!down){
+    if(controls.flinch&&!seated){
       arm.rotation.z+=d*.251*controls.flinch;
       elbow.rotation.x-=.65*controls.flinch;
     }
@@ -384,11 +379,6 @@ export function moveBody(group,r,step,target,pose) {
       calf.rotation.set(1.32,0,0);foot.rotation.set(.202,0,0);
       arm.rotation.set(-.855,-d*.13,d*.033,'YXZ');
       elbow.rotation.set(-.806,0,-d*.094);hand.rotation.x=.23;
-    } else if(down) {
-      thigh.rotation.set(-.055+d*.041,.04,d*.12);
-      calf.rotation.set(.08,0,0);foot.rotation.set(.28,d*.36,0);
-      arm.rotation.set(-.018,0,d*(d===1?.54:.87),'XYZ');
-      elbow.rotation.set(-.135,0,d*.12);hand.rotation.set(.07,.12,0);
     } else {
       bendKnee(leg,hips);
     }

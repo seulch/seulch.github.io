@@ -4,6 +4,7 @@ import {shadeStandard} from './street-shadows.js';
 import { characterDetail } from './actors/details.js';
 import {articulate,expression,updateExpression,faceVertex,faceFragment} from './actors/expression.js';
 import { dressActor } from './actors/garments.js';
+import {captureFall,animateFall} from './actors/fall-pose.js';
 import {carryUmbrella} from './actors/umbrella.js';
 import { moveBody, measureLeg, boardBody } from './actors/locomotion.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -505,7 +506,8 @@ export function seatedFace(group,time,angle,hit){
 }
 
 export function trackFootContacts(contacts,group) {
-  return contacts.register(group,rigs.get(group).sides);
+  const {sides,bones}=rigs.get(group);
+  return contacts.register(group,sides,bones);
 }
 
 export function animateActor(group, dt, speed, pose = 'walk') {
@@ -516,17 +518,16 @@ export function animateActor(group, dt, speed, pose = 'walk') {
   if (pose!==r.pose) {
     r.jab=0;
     if(pose==='punch')r.jabSide=-(r.jabSide||1);
-    if(pose==='down'&&step) {
-      r.fall={time:0,hips:r.bones.Pelvis.position.clone(),
-        from:r.body.skeleton.bones.map(b=>b.quaternion.clone())};
-    }else r.fall=null;
+    r.fall=pose==='down'?captureFall(r):null;
   }
   r.pose=pose;
-  group.userData.fallen=pose==='down'&&!r.fall;
+  if(!r.fall)group.userData.fallen=false;
   r.time+=step;
   updateExpression(r,group.userData,r.time,step);
-  moveBody(group,r,step,target,pose);
-  if(r.fall)fallBack(group,r,step);
+  if(r.fall){
+    if(!r.fall.done)animateFall(group,r,step);
+    r.resetFeet=true;r.speed=r.aim=0;
+  }else moveBody(group,r,step,target,pose);
   if(r.aim>.008&&pose!=='sit'&&pose!=='down') {
     // Keep the normal arm swing as the other end of the draw/holster blend.
     for(const s of r.sides) {
@@ -566,34 +567,6 @@ function wristPose({arm,elbow,hand},point,turn) {
   turn.copy(arm.quaternion).multiply(elbow.quaternion);
   point.add(wristOffset.copy(hand.position).applyQuaternion(turn));
   turn.multiply(hand.quaternion);
-}
-
-// Start from the pose that actually took the impact, including running or
-// an outstretched arm. Knees soften before the torso lands and settles.
-function fallBack(group,r,dt) {
-  const f=r.fall;
-  f.time+=dt;
-  const t=clamp(f.time/.55,0,1),body=t*t*(1.78-.78*t);
-  const {Pelvis,Spine,Head}=r.bones;
-  const bones=r.body.skeleton.bones;
-  for(let i=0;i<bones.length;i++) {
-    const b=bones[i];
-    const amount=b===Pelvis?body:THREE.MathUtils.smoothstep(t,.0,.96);
-    b.quaternion.slerp(f.from[i],1-amount);
-  }
-  const bend=sin(PI*t),sink=sin(PI*body);
-  Pelvis.position.x+=f.hips.x*(1-t)+.026*bend;
-  Pelvis.position.y+=(f.hips.y-Pelvis.position.y)*Math.cos(PI*.5*body)-.075*bend;
-  Pelvis.position.z+=(f.hips.z-Pelvis.position.z)*(1-t)-.318*sink;
-  Spine.rotation.x+=.18*bend;
-  Head.rotation.x+=.14*sink;
-  for(const l of r.sides) {
-    l.thigh.rotation.x-=bend*(.41+l.sign*.11);
-    l.calf.rotation.x+=bend*(.89+l.sign*.17);
-    l.arm.rotation.z+=l.sign*bend*.31;
-  }
-  group.userData.fallen=t>.68;
-  if(t>=1)r.fall=null;
 }
 
 const handlePoint=new THREE.Vector3();

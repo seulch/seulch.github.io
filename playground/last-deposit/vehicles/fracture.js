@@ -48,6 +48,64 @@ vec2 ldfKink(vec2 p){
     +ldfNoise(b+step(f.yx,f.xy))*abs(f.x-f.y)-.5;
 }
 
+// Rest coordinates keep gouges pinned to individual panels even when the
+// damaged sheet moves under the vehicle suspension. Lateral impact wear is
+// handled separately below. This path runs only on displaced end surfaces.
+void finishImpact(vec3 p,vec4 bend,vec4 part,vec2 halfSize,float flake,
+                  inout vec3 paint,inout float scuff,inout vec2 slope){
+  float crush=abs(bend.z);
+  if(crush<.034||abs(p.z)<halfSize.y-1.21)return;
+  float kind=floor(bend.w+.5);
+  if(kind==2.)return;
+  float load=smoothstep(.043,.37,crush);
+  float forward=sign(p.z);
+  vec2 uv=vec2(p.x,p.y);
+  float under=halfSize.y-abs(p.z);
+  float hood=float(kind==1.);
+  uv.y=mix(uv.y,under,hood);
+  vec2 wave=ldfKink(uv*vec2(6.,16.)+vec2(forward,1.));
+  vec2 dirt=ldfNoise(floor(uv*vec2(94.,157.)));
+  float chip=.54*flake+.38*(dirt.x-.5)+.22*wave.y;
+  // Broken slats leave the recessed insert visible. Lens cutouts are
+  // confined to the outer pieces so the body always occludes the road.
+  if(kind==8.&&load>.28){
+    float band=floor(p.y*31.);
+    float slit=abs(p.x-.128*sin(band*17.4)+.021*wave.x+.006*chip);
+    if(slit<load*(.024+.115*abs(sin(band*8.2))))discard;
+  }
+  if(kind==5.&&load>.42&&part.z< -4.5){
+    vec2 hit=vec2(abs(p.x)-.537,p.y-(forward<0.?.69:(halfSize.x>.977?.75:.63)));
+    if(length(hit*vec2(1.,2.6))+.054*wave.x+.012*chip<.13*load)discard;
+  }
+  if(part.z<-.5||kind==4.)return;
+  // Deformation exposes primer with a brighter narrow metal edge, dirt
+  // transferred by the other body and pairs of torn longitudinal scratches.
+  float u=uv.x,v=uv.y;
+  vec2 grit=ldfNoise(floor(vec2(u*12.,v*343.)));
+  float scrape=.6*grit.x+.32*dirt.y+.31*flake+.17*wave.x;
+  float m=abs(v-.433+.127*abs(u-.12)+.047*wave.x+.014*wave.y);
+  float split=abs(v-.204+.33*abs(u+.15)+.018*wave.x);
+  float third=abs(v-.307-.13*u+.18*abs(u-.074)+.021*wave.y);
+  float fold=min(m,min(split,third));
+  if(hood<.5){
+    float slash=abs(v-.512-.038*u+.018*wave.x);
+    float rake=abs(v-.38+.17*abs(u-.28)+.009*wave.y);
+    float tear=abs(v-.656+.074*abs(u)+.014*wave.x);
+    fold=min(slash,min(rake,tear));
+  }
+  float line=1.-smoothstep(.0004,.008,fold+.004*chip);
+  float scar=1.-smoothstep(.006,.05,fold+.013*chip);
+  float paintLoss=load*(.045+.955*scar)*smoothstep(.58,.94,scrape+.18*line);
+  float metal=load*line*smoothstep(.26,.802,scrape);
+  float gritField=load*scar*smoothstep(.24,.89,scrape);
+  float mask=clamp(1.49*paintLoss+.27*gritField+.37*metal,0.,1.);
+  vec3 primer=mix(vec3(.013,.017,.02),vec3(.116,.108,.09),smoothstep(.34,.85,scrape));
+  paint=mix(paint,primer,mask);
+  paint=mix(paint,vec3(.44,.426,.38),metal*.72);
+  slope+=vec2(wave.x*.12+chip*.27,wave.y*.19+sign(chip)*.084)*load*(.047+.953*scar);
+  scuff=max(scuff,.79*mask+.18*load*scar);
+}
+
 // Sharp broken ridges over the broader, geometry-driven door intrusion.
 // The narrow abraded highlights follow the same stamped steel as the dent.
 void applyPanelCrease(vec3 p,vec4 hit,vec2 halfSize,float drag,float flake,
