@@ -1,5 +1,7 @@
 import * as T from 'three';
-import { places, solids, streetSamples, dist, rng, clear, road, inside } from './map.js';
+import {places,streetSamples,rng} from './map.js';
+import * as streetMap from './map.js';
+import {streetPlan,poseLoose} from './street-obstacles.js';
 
 // All the printed surfaces, from street blades to the wraparound media wall,
 // share one small atlas. Keep a margin around each cell for mip filtering.
@@ -905,7 +907,7 @@ function courier(b,variant){
 
 // Seoul source-separated collection. Small lidded cans and folded cartons
 // sit inside the wall setback, where a customer would leave them for pickup.
-function recycling(b,pair,variant){
+function recycling(b,cartons,variant){
   const colors=['#3c7070','#3d5e88','#94694b'],rim='#283437';
   function bin(x,type){
     const tint=colors[type];
@@ -930,15 +932,15 @@ function recycling(b,pair,variant){
     }
     b.flat(x,0,.798,.735,.069,'#101b24',contact);
   }
-  bin(pair?-.325:0,variant%3);if(pair)bin(.302,(variant+1)%3);
-  if(variant%2){
+  if(!cartons)bin(0,variant%3);
+  else{
     for(let k=0;k<4;k++){
-      const x=(pair?.93:.59)+Math.sin(k*13)*.041;
-      b.box(x,.062+.035*Math.sin(k*2),.522,.331,.071+k*.047,.044,k%2?'#8a6644':'#785a3d','#624a37','#af9066');
+      const x=Math.sin(k*13)*.041;
+      b.box(x,.035*Math.sin(k*2),.522,.331,.071+k*.047,.044,k%2?'#8a6644':'#785a3d','#624a37','#af9066');
     }
-    b.flat(pair?.933:.593,.083,.744,.492,.068,'#101b24',contact);
-    for(const x of [pair?.828:.492,pair?1.037:.689]){
-      b.box(x,.064,.019,.413,.069,.202,'#63656a','#827967','#bbbbab');
+    b.flat(0,.019,.744,.492,.068,'#101b24',contact);
+    for(const x of [-.102,.102]){
+      b.box(x,0,.019,.413,.069,.202,'#63656a','#827967','#bbbbab');
     }
   }
 }
@@ -966,50 +968,6 @@ function polish(geo){
     sum.normalize();n.setXYZ(i,sum.x,sum.y,sum.z);
   }
 }
-function neighborhoodProps(at){
-  // (frontage, offset from door, distance from wall, angle from facade,
-  // finish). Keep mirrors inside the wall-side 1.25 m of pavement.
-  const parked=[
-    ['garage',-5.7,.842,-.159,0],['shop',-5.62,.665,Math.PI+.096,1],
-    ['karaoke',5.63,.747,.133,2],['cafe',4.446,.717,Math.PI+.104,0],
-    ['print',-6.53,.841,-.189,1],['club',-5.628,.945,Math.PI+.197,3]
-  ];
-  const sets=[['home',-4.3,.543,false,1],['garage',10.74,.753,true,2],
-    ['shop',5.691,.497,false,2],['karaoke',-5.28,.471,true,1],
-    ['cafe',-4.64,.495,false,0],['clinic',-7.86,.513,true,0],
-    ['print',6.64,.447,true,3],['club',5.55,.552,false,1]];
-  const front=(id,u,v)=>{
-    const site=places[id];
-    return {...place(site.lot,u,site.lot.l/2+v),yaw:site.yaw};
-  };
-  const fit=(q,w,d)=>{
-    for(const x of [-w,0,w])for(const z of [-d,d]){
-      const p=place(q,x,z);
-      if(inside(p.x,p.z,.058)||road(p))return false;
-    }
-    return true;
-  };
-  for(const [site,u,v,delta,id] of parked){
-    const q=front(site,u,v);q.yaw+=delta;
-    if(fit(q,1.12,.472))courier(at(q),id);
-  }
-  for(const [site,u,v,pair,id] of sets){
-    const q=front(site,u,v);
-    if(fit(q,pair?1.23:.89,.273))recycling(at(q),pair,id);
-  }
-  // A small number of additional collection points on commercial side
-  // streets. Check curb and wall clearance across the entire footprint.
-  const chosen=[],random=rng(112633);
-  for(const lot of solids){
-    if(lot.id||lot.special||lot.use!=='commercial'||lot.w<10||lot.h>22||random()>.031)continue;
-    const s=random()>.5?1:-1;
-    const q={...place(lot,s*(lot.w*.5-1.628),lot.l*.5+.557),yaw:lot.yaw};
-    if(!road(place(q,0,5.34))||road(place(q,0,2.77))||!fit(q,1.24,.29))continue;
-    if(chosen.some(p=>dist(p,q)<125)||Object.values(places).some(p=>dist(p,q)<42))continue;
-    recycling(at(q),random()>.42,Math.floor(random()*7));chosen.push(q);
-  }
-}
-
 function waterfront(b,lights){
   b.box(0,0,.15,.18,0,3.65,metal,dark);
   b.box(0,0,4.36,.22,2.38,1.14,dark);
@@ -1044,8 +1002,8 @@ export async function dressStreets(world,environment){
     return sections.get(key);
   }
   const at=(p,yaw)=>frame(sector(p),p,yaw);
-  const st=places.station,coex=places.coex;
-  exitEleven(...at({...place(st,-8,-.15),yaw:st.yaw}));
+  const plan=streetPlan(streetMap),coex=places.coex;
+  exitEleven(...at(plan.stairs));
   const plazaFrame=at(coex);
   plazaScreen(...plazaFrame);plazaLobby(...plazaFrame);
   const sculpture=ribbon(...plazaFrame);
@@ -1058,38 +1016,21 @@ export async function dressStreets(world,environment){
   waterfront(...at({...place(river,4.1,-.08),yaw:river.yaw}));
   // The span is normal to the west bank of Tancheon, across the channel
   // behind the overlook. No piers extend into either of the driving lanes.
-  footbridge(...at({...place(river,-39,-111),yaw:river.yaw+Math.PI/2}));
+  footbridge(...at(plan.bridge));
 
-  const placed=[],stops=[];
-  const sites=Object.values(places);
-  const nearSite=p=>sites.some(site=>dist(site,p)<24);
-  for(const p of streetSamples){
-    shadeLamps(sector(p).lamps,p);
-    if(!p.oneway||p.width<11||p.kind!=='primary')continue;
-    const yaw=p.yaw-Math.PI/2;
-    if(p.name==='테헤란로'){
-      if(placed.some(q=>Math.sin(q.yaw)*Math.sin(p.yaw)>0&&dist(p,q)<330))continue;
-      // Center between the lamp poles rather than attaching a second pole to one.
-      const q=place(p,10,0,yaw);
-      const post=place(q,0,p.width/2+.45,yaw);
-      if(nearSite(post)||road(post)||inside(post.x,post.z,.4))continue;
-      gantry(...at(q,yaw),destination(p),p.width,p.oneway);placed.push(p);
-    }else if(stops.length<48&&['강남대로','영동대로','선릉로','봉은사로','논현로'].includes(p.name)){
-      const q=place(p,8,p.width/2+1.48,yaw);
-      if(nearSite(q)||stops.some(stop=>dist(stop,q)<275))continue;
-      const a=place(q,-3.6,0,yaw),b=place(q,3.6,0,yaw);
-      if(road(a)||road(b)||road(q)||inside(a.x,a.z,.88)||inside(b.x,b.z,.88)||!clear(a,b,.96))continue;
-      busStop(...at(q,yaw),0,0,-1);stops.push(q);
-    }
+  for(const p of streetSamples)shadeLamps(sector(p).lamps,p);
+  for(const {frame,p} of plan.gantries)gantry(...at(frame),destination(p),p.width,p.oneway);
+  for(const frame of plan.stops)busStop(...at(frame),0,0,-1);
+  // Small, separately pivoted meshes for the few movable items. Their
+  // soft contact shadows stay on the ground when the object tips over.
+  const clutter=[];
+  for(const {frame:q,scooter,cartons,variant} of plan.clutter){
+    const section={mesh:new Section(),shadow:new Section(),motion:q.motion};
+    const local=frame(section,{x:0,z:0,yaw:0})[0];
+    if(scooter)courier(local,variant);
+    else recycling(local,cartons,variant);
+    clutter.push(section);
   }
-  // Cull parked objects separately from the landmark meshes. Even the
-  // busiest blocks use one painted mesh and one soft contact shadow.
-  const clutter=new Map();
-  neighborhoodProps(q=>{
-    const key=Math.floor(q.x/94)+100*Math.floor(q.z/94);
-    if(!clutter.has(key))clutter.set(key,{mesh:new Section(),shadow:new Section()});
-    return frame(clutter.get(key),q)[0];
-  });
   const geometry=[];
   const painted=new T.MeshStandardMaterial({map:material.map,vertexColors:true,side:T.DoubleSide,roughness:.42,metalness:.22});
   const ambientOcclusion=new T.ShaderMaterial({
@@ -1102,13 +1043,38 @@ export async function dressStreets(world,environment){
         #include <colorspace_fragment>
       }`
   });
-  for(const {mesh,shadow} of clutter.values()){
-    const group=mesh.build(painted);
+  for(const item of clutter){
+    const group=item.body=item.mesh.build(painted);
     group.layers.enable(2);polish(group.geometry);
-    for(const item of [group,shadow.build(ambientOcclusion)]){
-      item.userData.near=true;item.name='Parked scooters and recycling';
-      geometry.push(item);street.add(item);
+    item.contact=item.shadow.build(ambientOcclusion);
+    group.name=item.motion.kind;
+    // A scooter settles where two different points support its weight.
+    // Find the tilt where the lower frame and upper hardware both touch
+    // the pavement. The kickstand makes the two sides asymmetric.
+    if(item.motion.kind==='delivery scooter'){
+      const pos=group.geometry.attributes.position;
+      item.motion.rest=[-1,1].map(sign=>{
+        function floor(angle){
+          const c=Math.cos(angle),s=sign*Math.sin(angle);
+          let lower=Infinity,upper=Infinity;
+          for(let i=0;i<pos.count;i++){
+            const y=pos.getY(i),level=y*c-pos.getZ(i)*s;
+            if(y<.6)lower=Math.min(lower,level);
+            else upper=Math.min(upper,level);
+          }
+          return {lower,upper,lift:.062-Math.min(lower,upper)};
+        }
+        let lo=0,hi=1.56;
+        for(let i=0;i<12;i++){
+          const angle=(lo+hi)/2,{lower,upper}=floor(angle);
+          if(lower<upper)lo=angle;else hi=angle;
+        }
+        const heights=Array.from({length:25},(_,i)=>floor(lo*i/24).lift);
+        return {angle:lo,heights};
+      });
     }
+    street.add(group,item.contact);
+    poseLoose(group,item.contact,item.motion,0);
   }
   for(const {mesh,lamps} of sections.values()){
     const surfaces=mesh.indices.length?mesh.build(material):null;
@@ -1118,10 +1084,15 @@ export async function dressStreets(world,environment){
   }
   street.add(sculpture);world.add(street);
   return function tick(player,timeSeconds){
+    for(const {body,contact,motion} of clutter){
+      const dx=player.x-motion.x,dz=player.z-motion.z;
+      body.visible=contact.visible=dx*dx+dz*dz<78*78;
+      if(body.visible)poseLoose(body,contact,motion,0);
+    }
     for(const m of geometry){
       const sphere=m.geometry.boundingSphere;
       const dx=player.x-sphere.center.x,dz=player.z-sphere.center.z;
-      const reach=m.userData.near?78:210;
+      const reach=210;
       m.visible=dx*dx+dz*dz<(sphere.radius+reach)**2;
     }
     sculpture.visible=Math.abs(player.x-base.x)<160&&Math.abs(player.z-base.z)<160;

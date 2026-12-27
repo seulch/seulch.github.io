@@ -31,19 +31,6 @@ function separation(r,z){
   return nearest;
 }
 
-function gap(r,node){
-  if(node.links.length<3)return 0;
-  let width=0;
-  for(const q of node.links){
-    // A narrow turning pocket branches out of the through lane. It is not
-    // a street crossing and does not need a second zebra on the main road.
-    if(q.id===r.id||r.oneway&&q.oneway&&q.width<6.8&&!q.name)continue;
-    const crossing=abs(sin(q.yaw-r.yaw));
-    if(crossing>.38)width=max(width,q.width*.5/max(.8,crossing));
-  }
-  return width?width+.54:0;
-}
-
 // A white head with shoulders and a bent shaft on turn lanes. Lateral
 // coordinates are relative to the driver, including for oncoming traffic.
 function arrow(b,x,z,dir,turn){
@@ -134,9 +121,9 @@ function signal(b,r,z,side){
   }
 }
 
-export function roadPaint(b,r){
+export function roadPaint(b,{piece:r,begin,finish,startCross,endCross,startSignal,endSignal}){
   const {a,b:end,width:w,yaw,len,oneway,id}=r;
-  const begin=gap(r,a),finish=gap(r,end),usable=len-begin-finish;
+  const usable=len-begin-finish;
   if(usable<1)return;
   b.origin(a,yaw);dressRoad(b,r,begin,finish);
   const slip=w<6.8&&r.kind==='primary'&&oneway;
@@ -161,8 +148,6 @@ export function roadPaint(b,r){
   };
   rim(-1,'#c69e52');
   if(slip)return rim(1,'#a7aca7');
-  const startCross=begin>=3.8&&w>=7&&usable>=11;
-  const endCross=finish>=3.8&&w>=7&&usable>=19;
   const lo=begin+(startCross?5.26:0),hi=len-finish-(endCross?5.26:0);
   const leftLimit=w/2-.26,outer=-leftLimit;
   const paired=oneway&&w>=9&&corridors.has(r.name);
@@ -258,6 +243,7 @@ export function roadPaint(b,r){
     const edge=oneway?left(stop):0;
     const mid=oneway?(outer+edge)/2:side*(leftLimit/2+.035);
     b.flat(mid,stop,.027,edge-outer-.22,.346,'#b8c1be');
-    if(w>9)signal(b,r,z,side);
+    const pole=side===1?startSignal:endSignal;
+    if(pole!=null)signal(b,r,pole,side);
   }
 }

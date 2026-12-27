@@ -1,3 +1,4 @@
+import {fits,resetDynamics} from './street-physics.js';
 import {places,dist,snapRoad,inside,limits,offset} from './map.js';
 import {weapons,colors,coats,money,names} from './session.js';
 import {setOutfit} from './actors.js';
@@ -7,7 +8,7 @@ const costs={hero:0,tuner:720000,van:380000,sedan:280000,taxi:390000};
 
 // Stay on the same curb, even when the frontage bends or crosses a side street.
 // Never move a parked story car, an officer or passing traffic to make space.
-function deliverySpot(site,life) {
+function deliverySpot(site,life,type) {
   const first=site.parking, {sin,cos,abs}=Math;
   const occupied=life.cars.filter(c=>c.active && !(c===life.ride&&c.owned&&!c.story));
   const fit=p=>p.x>limits.x1+1.4 && p.x<limits.x2-1.4 && p.z>limits.z1+1.4 &&
@@ -26,7 +27,7 @@ function deliverySpot(site,life) {
     }
     if(!life.p.car && dist(life.p,spot)<2.7)continue;
     if(occupied.some(c=>dist(c,spot)<5.6))continue;
-    if(fit(spot)&&fit(offset(spot,spot.yaw,-1.55))&&fit(offset(spot,spot.yaw,1.55)))return spot;
+    if(fits({...spot,type},occupied)&&fit(spot)&&fit(offset(spot,spot.yaw,-1.55))&&fit(offset(spot,spot.yaw,1.55)))return spot;
   }
 }
 
@@ -58,7 +59,7 @@ export function services(g,id){
     Object.entries(costs).map(([type,cost])=>{
       const owned=s.owned.includes(type), price=owned?0:cost;
       return row(names[type]+(owned?' · Deliver':''),()=>{
-        const spot=deliverySpot(site,life);
+        const spot=deliverySpot(site,life,type);
         if(!spot){
           document.getElementById('notice').textContent='The curb is full. Clear a space outside and try again.';
           return;
@@ -76,7 +77,7 @@ export function services(g,id){
             life.car(type,spot,'parked',colors[s.paint]);
           Object.assign(car,{x:spot.x,z:spot.z,yaw:spot.yaw,task:'parked',owned:true,active:true,
             speed:0,steer:0,roll:0,brake:false,cool:0});
-          setCarColor(car.model,colors[s.paint]);
+          resetDynamics(car);setCarColor(car.model,colors[s.paint]);
           updateCar(car.model,0,0,0,false);
           life.ride=car;
         },()=>{play();g.say('Ready at the curb · '+names[type]);});

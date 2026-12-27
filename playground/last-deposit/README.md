@@ -46,6 +46,12 @@ The orange line follows your objective. Select a destination in the map to set a
 
 Progress uses one local browser save. Starting a new story or free roam replaces the current checkpoint after confirmation. Use **Settings → Export checkpoint** to download a JSON copy and **Import checkpoint** to load it on another device. A saved game resumes outside if you were in a building. A job in progress restarts from the job board. Completed jobs, unlocks, photos, records, owned properties and story choices persist.
 
+## Driving and impacts
+
+A hard frontal impact damages the vehicle. A glancing hit keeps momentum along the obstruction. Reverse or steer away to get clear. Holding the accelerator against the same wall will leave the car stopped. Turn on **Reduced camera motion** in Settings to disable the impact jolt.
+
+Cars and pedestrians share [street object positions](street-obstacles.js) with the renderer. The [contact calculations](collision.js) use the dimensions of each vehicle, including the longer van. [Movement](street-physics.js) checks both the body and its rotating corners, transfers momentum between cars and uses separate responses for heavy fixtures and lighter items. A parked scooter, sign or bin can tip over. Paint marks and debris are temporary. The collision model works on a flat street plane and does not simulate structural deformation or rollovers.
+
 ## Graphics
 
 New desktop players start on Balanced. New mobile players start on Performance. Saved graphics choices take priority. High increases the visibility range, mirror resolution and rain density. Performance reduces those costs and disables multisampling, live street shadows, light scattering and screen-space ambient occlusion. These three modes can reduce render resolution if frame times rise. Native uses High effects at the display pixel ratio, with a budget of 8.3 million pixels and adaptive resolution disabled. The frame counter shows the actual render dimensions. Start with Balanced on laptops.
@@ -64,7 +70,7 @@ On Balanced and High, nearby trees switch to instanced 3D branches and wind-driv
 
 Serve the **repository root** with `python3 -m http.server 8000 --bind 127.0.0.1`, then visit [the local game](http://127.0.0.1:8000/playground/last-deposit/). No bundler, backend, API key or external tile service is required. The title loads before the 3D engine. Nearby scenery is generated in 114-metre sectors, with distant meshes disposed as the player moves.
 
-Run `npm test` in this directory with Node 22.12 or newer. The tests cover acceleration and stopping at several frame rates, passenger and driver approaches, camera recentering, the district scale, roads, all directed journeys between story stops, collisions, chapter structure, time limits, checkpoint validation, prop decoding, atlas integrity and release URLs. For a browser check, drive from the garage to the apartment, try an interior, use both map views, escape a pursuit, switch cars, and export and restore a checkpoint.
+Run `npm test` in this directory with Node 22.12 or newer. The tests cover acceleration and stopping at several frame rates, passenger and driver approaches, camera recentering, oblique and reverse impacts, vehicle clearance, street furniture, the district scale, roads, all directed journeys between story stops, collisions, chapter structure, time limits, checkpoint validation, prop decoding, atlas integrity and release URLs. For a browser check, drive from the garage to the apartment, try an interior, use both map views, escape a pursuit, switch cars, and export and restore a checkpoint.
 
 The story, vehicles, businesses and characters are fictional. The street network follows real geography. Buildings use simplified footprints, estimated heights where needed and original modular facades. The city has flat terrain, and bridges and tunnels are simplified. The Tancheon footbridge is scenery. The Seoul overview provides context outside the playable district. See [map data and regeneration](MAP.md).
 

@@ -17,7 +17,9 @@ import {makeSurfaces} from './surfaces.js';
 import {setVehicleEnvironment} from './vehicles.js';
 import * as T from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { places, roads, stationStairs, streetSamples, offset, solids, parks, contains, inside, road, dist, clamp, rng } from './map.js';
+import {stationStairs,streetSamples,offset,dist,clamp} from './map.js';
+import * as streetMap from './map.js';
+import {streetPlan,streetSectorSize} from './street-obstacles.js';
 import { makeAtlas,facade,makeShopGlass } from './facades.js';
 const white=[3,1028,5,5];
 const load=async name=>{const img=new Image();img.src='./art/'+name+'.webp'+(name==='irradiance'?'?v=6':'');await img.decode();return img;};
@@ -64,17 +66,13 @@ function plant(batch,point,h,id){
 function makeSector(q,mat,leaves,glassMat){
   const batch=new Batch(),trees=new Batch(),glass=new Batch();
   trees.plants=q.plants=[];
-  const random=rng(4211+q.x*7+q.z*31);
   for(const r of q.roads)roadPaint(batch,r);
-  for(const p of q.lights){
+  for(const {p,x,side,transformer,planting} of q.lights){
     batch.origin(p,p.yaw);
-    for(const side of p.oneway?[-1]:[-1,1]){
-      const x=side*(p.width/2+.5);
-      streetlamp(batch,p,side,random);
-      if(random()<(p.width<7?.19:.7)){
-        const t=offset(p,p.yaw,4.2,x);
-        if(!inside(t.x,t.z,.8)&&!road(t)&&dist(t,places.loading)>6&&dist(t,places.station)>7){treeWell(batch,p,x);plant(trees,t,5.7+random()*3.4,random()>.47);}
-      }
+    streetlamp(batch,p,side,transformer);
+    if(planting){
+      treeWell(batch,p,x);
+      plant(trees,planting,planting.h,planting.variant);
     }
   }
   for(const lot of q.lots){
@@ -89,7 +87,7 @@ function makeSector(q,mat,leaves,glassMat){
     else facade(batch,{...lot,x:0,z:0},glass);
     batch.flat(0,0,.046,lot.w+1.22,lot.l+1.22,'#2c3b48');
   }
-  for(const p of q.trees)plant(trees,p,6.4+random()*6,random()>.6);
+  for(const p of q.trees)plant(trees,p,p.h,p.variant);
   const result=[];
   if(batch.idx.length){
     const block=batch.mesh(mat);block.layers.enable(2);result.push(block);
@@ -105,30 +103,10 @@ function makeSector(q,mat,leaves,glassMat){
 }
 function citySectors(world,mat,leaves,glassMat){
   const nearby=avenue(world,mat.uniforms);
-  const groups=new Map(),size=114,active=new Set();
-  function tile(p){
-    const u=Math.floor(p.x/size),v=Math.floor(p.z/size),k=u*1000+v;
-    if(!groups.has(k))groups.set(k,{x:(u+.5)*size,z:(v+.5)*size,lots:[],lights:[],trees:[],roads:[]});
-    return groups.get(k);
-  }
-  for(const lot of solids)if(!lot.special||lot.concourse)tile(lot).lots.push(lot);
-  for(const p of streetSamples)tile(p).lights.push(p);
-  for(const r of roads){
-    const n=Math.max(1,Math.ceil(r.len/95));
-    for(let i=0;i<n;i++){
-      const a=i?offset(r.a,r.yaw,i*r.len/n):r.a,b=i===n-1?r.b:offset(r.a,r.yaw,(i+1)*r.len/n);
-      tile({x:(a.x+b.x)/2,z:(a.z+b.z)/2}).roads.push(n===1?r:{...r,a:a.links?a:{...a,links:[]},b:b.links?b:{...b,links:[]},len:r.len/n});
-    }
-  }
-  const random=rng(2803);
-  for(const poly of parks){
-    const x=poly.map(q=>q[0]),z=poly.map(q=>q[1]);
-    const a=Math.min(...x),b=Math.max(...x),c=Math.min(...z),d=Math.max(...z);
-    for(let i=a;i<b;i+=11)for(let j=c;j<d;j+=11){
-      const p={x:i+random()*11,z:j+random()*11};
-      if(contains(poly,p.x,p.z)&&!inside(p.x,p.z,1)&&!road(p))tile(p).trees.push(p);
-    }
-  }
+  const groups=new Map(),size=streetSectorSize,active=new Set();
+  // Mesh lifetimes belong to this scene. The placement arrays are shared
+  // with collision and remain unchanged when a district unloads.
+  for(const [id,q] of streetPlan(streetMap).sectors)groups.set(id,{...q});
   let lastX,lastZ,lastQ;
   const change=(p,quality)=>{
     if(lastQ===quality&&Math.abs(lastX-p.x)+Math.abs(lastZ-p.z)<13)return nearby(p,quality,active);

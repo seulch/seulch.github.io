@@ -1,5 +1,7 @@
 import * as T from 'three';
-import {places,limits,streetSamples,rng,snapRoad,offset,road,heading,dist,clamp,route,move,delta,inside,clear,blend} from './map.js';
+import {carBox,diskHit,dimensions,markImpact} from './collision.js';
+import {fits,settle,travel,walk,footHit,resetDynamics,tickDebris} from './street-physics.js';
+import {places,limits,streetSamples,rng,snapRoad,offset,road,heading,dist,clamp,route,delta,inside,clear,blend} from './map.js';
 import {approach,advance,passengerRoute,crossesVehicle,walkAround} from './transfer.js';
 import {makeCar,updateCar,setCarColor,setCarOccupants,poseBoarding,posePassenger,finishBoarding} from './vehicles.js';
 import {makeActor,animateActor,setOutfit,trackFootContacts} from './actors.js';
@@ -67,11 +69,11 @@ function stride(w,a,pace,dt,limit=Infinity){
   const speed=blend(w.speed,wanted,wanted>w.speed?10:18,dt);
   const step=min(limit,speed*dt),x=w.x,z=w.z;
   const dir=w.yaw+delta(w.yaw,a)*.38;
-  const hit=move(w,sin(dir)*step,cos(dir)*step,.33);
+  const hit=walk(w,sin(dir)*step,cos(dir)*step,.33);
   w.speed=Math.hypot(w.x-x,w.z-z)/dt;
   return hit;
 }
-function steerLane(n,walk,dt,pace,avoid=0){
+function steerLane(n,walk,dt,pace,avoid=0,life){
   const d=dist(n,n.goal);
   if(d<(walk?.72:clamp(n.speed*.28,.98,3.2)))nextLane(n,walk);
   // Rejoin a sidewalk promptly after yielding or changing street width.
@@ -86,9 +88,10 @@ function steerLane(n,walk,dt,pace,avoid=0){
   if(walk)hit=stride(n,a,pace,dt);
   else{
     const turn=delta(n.yaw,a);
-    n.yaw+=turn*min(1,dt*5.9);
-    const distance=dt*n.speed*(1-.64*min(1,abs(turn)));
-    hit=move(n,sin(a)*distance,cos(a)*distance,1);
+    const rate=turn*min(1/dt,5.9);
+    const result=life.moveCar(n,dt,rate);
+    hit=result.event||result.blocked;
+    if(hit){n.brake=true;n.cool=max(n.cool,.32);}
   }
   n.blocked=hit?n.blocked+dt:0;
   if(n.blocked>1.2){setLane(n,n.edge,-n.dir,walk);n.blocked=0;}
@@ -115,22 +118,14 @@ function streetProp(i){
   return obj;
 }
 const lateral=(p,q)=>abs((q.x-p.x)*cos(p.yaw)-(q.z-p.z)*sin(p.yaw));
+const roadSpeed=c=>(c.speed<0?-1:1)*Math.hypot(c.speed,c.slip||0);
 const dot=(p,q)=>(q.x-p.x)*sin(p.yaw)+(q.z-p.z)*cos(p.yaw);
 function carData(c){return {x:c.x,z:c.z,yaw:c.yaw,type:c.type,hp:c.hp};}
 function place(obj,p){obj.position.set(p.x,.067,p.z);obj.rotation.y=p.yaw;}
 function walkToward(w,to,pace,dt){
   stride(w,heading(w,to),pace,dt,dist(w,to));
 }
-const carRadius=1.32;
 const firstTurn=offset(places.garage.parking,places.garage.parking.yaw,23);
-// Test both cars' local axes. This also catches a broadside stop in a narrow alley.
-function overlap(a,b){
-  if(abs(a.x-b.x)>5.5||abs(a.z-b.z)>5.5)return false;
-  const c=abs(cos(a.yaw-b.yaw)),s=abs(sin(a.yaw-b.yaw));
-  const side=.94*(1+c)+2.12*s,end=2.12*(1+c)+.94*s;
-  return lateral(a,b)<side&&lateral(b,a)<side&&abs(dot(a,b))<end&&abs(dot(b,a))<end;
-}
-
 export class StreetLife{
   constructor(scene,s,audio,say){
     this.s=s;this.audio=audio;this.say=say;
@@ -143,18 +138,20 @@ export class StreetLife{
     this.contacts=makeContacts(scene);
     this.footShadow=trackFootContacts(this.contacts,p.model);
     this.ride=this.car(s.car.type,s.car,'parked');
+    settle(this.ride);
     this.ride.task=s.driving?'driver':'parked';this.ride.hp=s.car.hp;this.ride.owned=s.ride===s.car.type;
     if(this.ride.owned)setCarColor(this.ride.model,colors[s.paint]);
     if(s.required&&!mission(s)?.take){
       this.required=s.driving&&dist(s.car,s.required)<.3?this.ride:this.car(s.required.type,s.required,'parked');
-      this.required.hp=s.required.hp;this.required.story=true;
+      settle(this.required);this.required.hp=s.required.hp;this.required.story=true;
     }
     if(s.driving){p.car=this.ride;Object.assign(p,{x:this.ride.x,z:this.ride.z,yaw:this.ride.yaw});}
+    if(!p.car)walk(p,0,0,.32,this.cars);
     const rand=rng(63544);
     for(const site of Object.values(places)){
       const spot=site.parking;
       const anchor={...offset(spot,spot.yaw,8.2),yaw:spot.yaw};
-      if(inside(anchor.x,anchor.z,1.45))continue;
+      if(inside(anchor.x,anchor.z,1.45)||!fits({...anchor,type:'van'},this.cars))continue;
       if(site.id!=='garage'&&dist(this.ride,anchor)>7&&(!this.required||dist(this.required,anchor)>7)){
         this.car(pick(['sedan','sedan','hero','van','taxi','tuner'],rand),anchor,'parked',pick(paint,rand));
       }
@@ -177,6 +174,7 @@ export class StreetLife{
     for(let i=0;i<2;i++){
       const n=this.person(i?'tae':'mina');this.crew.push(n);
     }
+    this.onProp=(o,c,h,speed)=>this.breakProp(o,c,h,speed);
     this.effects();
     this.spawnStep();
     if(s.heat)this.raise(s.heat);
@@ -195,7 +193,7 @@ export class StreetLife{
     const markers=[streetProp(0),streetProp(1)];
     for(let i=0;i<24;i++){
       const m=markers[i%3?1:0].clone();
-      this.group.add(m);this.props.push({model:m,x:0,z:0,life:0});
+      this.group.add(m);this.props.push({model:m,x:0,z:0,life:0,r:i%3?.195:.325,kind:i%3?'cone':'bin'});
     }
     for(let i=0;i<16;i++){
       const m=new T.Mesh(new T.BoxGeometry(.035,.035,1),new T.MeshBasicMaterial({color:0xffca6c}));
@@ -220,7 +218,8 @@ export class StreetLife{
       if(walk&&!footway(edge))continue;
       setLane(n,edge,dir,walk,true);
       const pos=offset(q,n.bearing,0,-n.lane);
-      if(walk&&(road(pos)||dist(p,pos)>98))continue;
+      if(walk&&(road(pos)||dist(p,pos)>98||footHit(pos.x,pos.z,.39,this.cars,this.props)))continue;
+      if(!walk&&!fits({...pos,yaw:n.bearing,type:n.type},this.cars,n))continue;
       if(walk&&initial&&!this.s.chapter&&!this.s.step&&!this.s.free&&dist(pos,firstTurn)<15)continue;
       if((walk||attempt<17)&&(dist(p,pos)<(initial?walk?9:43:walk?41:75)||inside(pos.x,pos.z,walk?.39:1.3)||
         (walk?this.walkers:this.cars).some(c=>c!==n&&dist(c,pos)<(walk?2.2:13))))continue;
@@ -228,6 +227,20 @@ export class StreetLife{
     }
     // Dense junctions can exhaust random candidates. Use a checked block
     // midpoint rather than forcing the last sample into a traffic lane.
+    if(!walk){
+      resetDynamics(n);
+      if(!placed){
+        // A crowded block can reject every random spawn. Use the nearest
+        // free lane well outside the player's immediate field of view.
+        for(const q of streetSamples){
+          const d=dist(p,q);
+          if(d<74||d>138)continue;
+          const pos=offset(q,q.yaw,0,-min(1.6,q.width/4));
+          if(!fits({...pos,yaw:q.yaw,type:n.type},this.cars,n))continue;
+          setLane(n,q.edge,1,false,true);Object.assign(n,pos,{yaw:n.bearing});break;
+        }
+      }
+    }
     if(walk&&!placed){
       let best=Infinity;
       for(const q of streetSamples){
@@ -235,7 +248,7 @@ export class StreetLife{
         const score=abs(dist(q,p)-(initial?38:74));
         if(score>=best)continue;
         const pos=offset(q,q.yaw,0,-q.width/2-1.23);
-        if(road(pos)||inside(pos.x,pos.z,.39)||this.walkers.some(w=>w!==n&&dist(w,pos)<2.2))continue;
+        if(road(pos)||inside(pos.x,pos.z,.39)||footHit(pos.x,pos.z,.39,this.cars,this.props)||this.walkers.some(w=>w!==n&&dist(w,pos)<2.2))continue;
         if(initial&&!this.s.chapter&&!this.s.step&&!this.s.free&&dist(pos,firstTurn)<15)continue;
         setLane(n,q.edge,1,true,true);
         n.x=pos.x;n.z=pos.z;n.yaw=n.bearing;best=score;
@@ -253,9 +266,11 @@ export class StreetLife{
     if(step.take){
       if(this.required&&this.required!==this.p.car)this.required.story=false;
       for(const c of this.cars)if(c.active&&c.task!=='patrol'&&dist(c,spot)<4){
-        const q=offset(spot,spot.yaw,7);
-        if(!inside(q.x,q.z,1.35))Object.assign(c,q);
-        else Object.assign(c,offset(spot,spot.yaw,-7));
+        for(const along of [7,-7,13,-13,19,-19]){
+          const q=offset(spot,spot.yaw,along);
+          if(!fits({...q,type:c.type,yaw:c.yaw},this.cars,c))continue;
+          Object.assign(c,q);resetDynamics(c);break;
+        }
         if(c===this.p.car)Object.assign(this.p,{x:c.x,z:c.z});
       }
       this.required=this.car(step.take,spot,'parked');this.required.story=true;
@@ -311,26 +326,25 @@ export class StreetLife{
   }
   switchCar(){
     if(this.boarding)return;
-    const blocked=(q,except)=>this.cars.some(c=>c!==except&&c.active&&abs(c.x-q.x)<3.2&&abs(c.z-q.z)<3.2&&
-      lateral(c,q)<1.18&&abs(dot(c,q))<2.49);
+    const blocked=(q,except)=>!!footHit(q.x,q.z,.27,this.cars,this.props,except);
     const p=this.p;
     if(p.car){
       const c=p.car;
-      if(abs(c.speed)>10){this.say('Slow down to get out');return;}
+      if(abs(roadSpeed(c))>10){this.say('Slow down to get out');return;}
       let q;
       const stop=places[this.s.waypoint||mission(this.s)?.at];
       const nearby=stop&&dist(stop,c)<20;
       const side=nearby&&(stop.x-c.x)*cos(c.yaw)-(stop.z-c.z)*sin(c.yaw)<0?-1:1;
       for(const angle of [side*PI/2,-side*PI/2,PI,0]){
         const a=forward(c,c.yaw+angle,angle===PI||!angle?3:1.74);
-        if(!inside(a.x,a.z,.39)&&!this.blockingCar(a)&&a.x>limits.x1&&a.x<limits.x2&&a.z>limits.z1&&a.z<limits.z2){q=a;break;}
+        if(!inside(a.x,a.z,.39)&&!footHit(a.x,a.z,.35,this.cars,this.props)&&!this.blockingCar(a)&&a.x>limits.x1&&a.x<limits.x2&&a.z>limits.z1&&a.z<limits.z2){q=a;break;}
       }
       if(!q){this.say('Move the car away from the wall');return;}
       q.yaw=nearby?heading(q,stop):c.yaw;
       const exit=approach(c,q,false,blocked);
       // If both doors are pinned, retain the existing safe escape via the end of the car.
       if(exit){this.startTransfer(exit,blocked);q=exit.foot;}
-      p.x=q.x;p.z=q.z;p.yaw=q.yaw;p.car=null;p.speed=0;c.speed=0;c.task='parked';c.roll=0;c.brake=false;updateCar(c.model,0,0,c.steer,false);
+      p.x=q.x;p.z=q.z;p.yaw=q.yaw;p.car=null;p.speed=0;c.speed=0;resetDynamics(c);c.task='parked';c.roll=0;c.brake=false;updateCar(c.model,0,0,c.steer,false);
       this.crew.forEach((w,i)=>{
         w.active=this.s.crew.includes(w.role);
         const a=exit?.passengers[i]?.foot||this.followSpot(p,i);w.x=a.x;w.z=a.z;w.yaw=p.yaw;w.speed=0;
@@ -344,7 +358,7 @@ export class StreetLife{
     this.startTransfer(entry,blocked);
     if(car.task==='traffic'&&!car.story)this.raise(1);
     if(this.s.heat&&!this.seen){this.outOfSight+=5;this.say('Vehicle changed · keep out of sight');}
-    this.ride=p.car=car;car.task='driver';car.speed=0;p.speed=0;p.y=p.vy=0;p.hide=p.aim=false;p.x=car.x;p.z=car.z;p.yaw=car.yaw;
+    this.ride=p.car=car;resetDynamics(car);car.task='driver';car.speed=0;p.speed=0;p.y=p.vy=0;p.hide=p.aim=false;p.x=car.x;p.z=car.z;p.yaw=car.yaw;
     return car;
   }
   snapshot(){
@@ -378,28 +392,30 @@ export class StreetLife{
       c.speed=clamp(c.speed,-10,top);
     }
     if(brake&&abs(c.speed)>7&&this.skid<=0){this.audio.fx('brake');this.skid=.5;}
-    c.yaw+=c.steer*clamp(c.speed/5,-1,1)*(1.92-abs(c.speed)*.022)*(brake?1.6:1)*dt;
-    const dx=sin(c.yaw)*c.speed*dt,dz=cos(c.yaw)*c.speed*dt;
-    const nose=forward(c,c.yaw,Math.sign(c.speed)*1.4);
-    let crash=!!inside(nose.x+dx,nose.z+dz,.98);
-    if(!crash)crash=move(c,dx,dz,carRadius);
-    for(const car of this.cars){
-      if(!car.active||car===c||dist(c,car)>4.5)continue;
-      if(lateral(c,car)>1.84||abs(dot(c,car))>3.96||lateral(car,c)>2.7)continue;
-      if(dot(c,car)*c.speed<=0)continue;
-      if(car.task==='patrol')this.raise(max(2,s.heat));
-      const push=heading(c,car);
-      move(car,sin(push)*.72,cos(push)*.72,carRadius);
-      crash=true;car.speed*=.25;car.cool=1.2;break;
-    }
-    if(crash){
-      if(abs(c.speed)>5&&this.impact<=0){
-        this.hurt(min(22,abs(c.speed)*.68));this.audio.fx('crash');this.impact=.68;
-      }
-      c.speed*=-.24;
-    }
+    const rate=c.steer*clamp(c.speed/5,-1,1)*(1.92-abs(c.speed)*.022)*(brake?1.6:1);
+    this.moveCar(c,dt,rate);
     c.brake=brake||stopping;c.roll=blend(c.roll||0,c.steer*c.speed*.0015,8,dt);
-    this.p.x=c.x;this.p.z=c.z;this.p.yaw=c.yaw;this.p.speed=c.speed;
+    this.p.x=c.x;this.p.z=c.z;this.p.yaw=c.yaw;this.p.speed=roadSpeed(c);
+  }
+  walkPlayer(dx,dz){
+    walk(this.p,dx,dz,.32,this.cars,this.props);
+  }
+  moveCar(c,dt,rate){
+    const result=travel(c,dt,rate,this.cars,this.props,this.onProp);
+    const event=result.event,player=this.p.car;
+    if(!event||!player||c!==player&&event.other!==player)return result;
+    const other=c===player?event.other:c;
+    if(c!==player)event.loss*=dimensions(c.type).mass/dimensions(player.type).mass;
+    if(event.approach>2.4&&other?.task==='patrol')this.raise(max(2,this.s.heat));
+    // Parking taps, scrapes and hard impacts should feel different. Use
+    // the change in velocity along the contact normal, not road speed.
+    const last=player.collision;
+    if(event.loss<1.25||last&&last.age<.31&&event.loss<last.severity*23+2)return result;
+    const {severity,material,slide}=markImpact(player,event);
+    if(event.loss>4.1)this.hurt(min(49,.041*(event.loss-3)**2+.16*(event.loss-4)));
+    this.audio.fx('crash',severity,material,slide);
+    this.impact=.36+severity*.32;
+    return result;
   }
   traffic(dt){
     const p=this.p;
@@ -416,11 +432,7 @@ export class StreetLife{
         lateral(c,o)<1.72&&dot(c,o)>0&&dot(c,o)<6.6);
       c.brake=stop;c.speed=blend(c.speed,stop?0:c.cruise,stop?6:1.3,dt);
       c.stuck=stop?c.stuck+dt:0;
-      const ox=c.x,oz=c.z,oy=c.yaw;
-      steerLane(c,false,dt);
-      if(this.cars.some(o=>o!==c&&o.active&&overlap(c,o)&&!overlap({x:ox,z:oz,yaw:oy},o))){
-        c.x=ox;c.z=oz;c.yaw=oy;c.brake=true;c.speed=0;c.cool=.46;
-      }
+      steerLane(c,false,dt,0,0,this);
       if(dist(c,p)>165||c.stuck>10&&dist(c,p)>28)this.recycle(c,false);
     }
   }
@@ -429,15 +441,14 @@ export class StreetLife{
     const side=i?1:-1;
     for(const angle of [1.12,1.41,.84,1.79,2.24,-1.37,-.82,-2.12,.18]){
       const t=forward(p,p.yaw+PI+angle*side,2.29+i*.23);
-      if(inside(t.x,t.z,.36)||!clear(p,t,.32)||this.blockingCar(t))continue;
+      if(inside(t.x,t.z,.36)||footHit(t.x,t.z,.34,this.cars,this.props)||!clear(p,t,.32))continue;
       if(i&&this.crew[0].active&&dist(this.crew[0],t)<1.04)continue;
       return t;
     }
     return {x:p.x,z:p.z};
   }
   blockingCar(q){
-    return this.cars.find(c=>c.active&&abs(c.x-q.x)<3&&abs(c.z-q.z)<3&&
-      lateral(c,q)<1.31&&abs(dot(c,q))<2.7);
+    return this.cars.find(c=>c.active&&abs(c.x-q.x)<3.1&&abs(c.z-q.z)<3.1&&diskHit(q.x,q.z,.32,carBox(c)));
   }
   people(dt){
     const p=this.p;
@@ -445,9 +456,10 @@ export class StreetLife{
       let d=dist(w,p);
       if(w.hp<=0){w.dead+=dt;if(w.dead>13||d>72)this.recycle(w,true);continue;}
       if(d>100){this.recycle(w,true);continue;}
-      if(p.car&&abs(p.speed)>7.5&&d<2.08&&lateral(p,w)<1.05){
+      if(p.car&&abs(p.speed)>7.5&&d<3.1&&diskHit(w.x,w.z,.24,carBox(p.car))){
         w.hp=0;this.raise(2);this.audio.fx('punch');p.car.speed*=.75;continue;
       }
+      if(d<5&&this.blockingCar(w))walk(w,0,0,.325,this.cars,this.props);
       // Wait at the curb and clear a moving car's path before a crossing.
       const crossing=p.car&&d<20&&p.speed>1&&dot(p,w)>0;
       const approaching=crossing&&lateral(p,w)<3.35;
@@ -517,9 +529,9 @@ export class StreetLife{
         pos=offset(q,q.yaw,0,-min(1.55,q.width/4));
         if(dist(p,pos)>29&&!inside(pos.x,pos.z,1.2)&&!this.blockingCar(pos))break;
       }
-      Object.assign(c,pos);
+      Object.assign(c,pos);resetDynamics(c);
       c.active=true;c.hp=105;c.yaw=heading(c,p);c.speed=5;c.wait=0;c.foot=false;c.target=null;c.cool=2;
-      c.officer.hp=90;c.officer.active=false;c.officer.cool=1.5;
+      settle(c);c.officer.hp=90;c.officer.active=false;c.officer.cool=1.5;
     }
   }
   clearHeat(){
@@ -556,9 +568,7 @@ export class StreetLife{
         const desired=goalDistance<2.5?0:min(13+s.heat*2.9,abs(diff)>.8?4:max(2,(goalDistance-2)*1.25));
         c.brake=desired<c.speed;
         c.speed=blend(c.speed,desired,c.brake?6.2:2.7,dt);
-        const next={x:c.x,z:c.z,yaw:c.yaw+clamp(diff,-2.8*dt,2.8*dt)};
-        move(next,sin(next.yaw)*c.speed*dt,cos(next.yaw)*c.speed*dt,1.05);
-        const block=this.cars.find(o=>o.active&&o!==c&&overlap(next,o));
+        const {blocked:block}=this.moveCar(c,dt,clamp(diff/dt,-2.8,2.8));
         if(block){
           c.speed=0;c.brake=true;
           if(block!==p.car&&c.wait>0){
@@ -568,12 +578,9 @@ export class StreetLife{
               if(!inside(bypass.x,bypass.z,1.25)&&clear(c,bypass,1.1)){c.target=bypass;break;}
             }
           }
-        }else Object.assign(c,next);
+        }
         if(sight&&!p.car&&d<14){
           c.foot=true;c.officer.active=true;c.officer.x=c.x;c.officer.z=c.z;c.speed=0;
-        }
-        if(sight&&p.car&&block===p.car&&abs(p.speed)>5&&dot(p,c)*p.speed>0&&this.impact<=0){
-          this.hurt(4);p.car.speed*=.88;this.impact=.64;this.audio.fx('crash');
         }
       }else{
         const w=c.officer;
@@ -649,9 +656,53 @@ export class StreetLife{
     if(w.clip&&!s.ammo[i])this.refill();
   }
   get activeGuards(){return this.guards.filter(w=>w.active&&w.hp>0).length;}
-  breakProp(o){
-    o.life=15;this.audio.fx('glass');
-    if(this.impact<=0)this.impact=.15;
+  breakProp(o,c,h,speed=5){
+    if(o.hit){
+      if(c===this.p.car)this.audio.fx('crash',clamp(speed*.008+o.kg*.0016,.05,.47),o.kind,0);
+      return;
+    }
+    o.life=15;
+    const yaw=c?c.yaw+(c.speed<0?PI:0):heading(this.p,o);
+    const impulse=min(o.kind==='bin'?5:9,speed*.52);
+    o.vx=impulse*(sin(yaw)-(h?.nx||0)*.32);
+    o.vz=impulse*(cos(yaw)-(h?.nz||0)*.32);
+    o.lift=min(o.kind==='bin'?1.45:3.15,impulse*.48);
+    if(!c||c===this.p.car)this.audio.fx('crash',o.kind==='bin'?.16:.065,o.kind,0);
+  }
+  tickProps(dt){
+    for(const o of this.props){
+      const p=this.p;
+      if(dist(o,p)>113||(!o.x&&!o.z)||o.life>0&&o.life<=dt){
+        // Replace knocked-over clutter out of sight, never under a car.
+        let placed=false;
+        for(let j=0;j<9;j++){
+          const q=snapRoad(forward(p,Math.random()*2*PI,35+Math.random()*65));
+          const side=q.oneway?-1:pick([-1,1]);
+          const spot=offset(q,q.yaw,0,side*(q.width/2+.45));
+          if(road(spot)||inside(spot.x,spot.z,.45)||dist(spot,p)<23||
+            footHit(spot.x,spot.z,.43,this.cars)||this.props.some(v=>v!==o&&dist(spot,v)<2.4))continue;
+          Object.assign(o,spot);o.model.rotation.y=q.yaw-side*PI/2;
+          o.life=0;o.model.rotation.z=0;o.model.rotation.x=0;placed=true;break;
+        }
+        if(!placed){o.life=.001;o.model.visible=false;continue;}
+      }
+      let y=.069;
+      if(o.life>0){
+        o.life-=dt;
+        const t=15-o.life;
+        if(t<1.25){
+          const x=o.x+o.vx*dt,z=o.z+o.vz*dt;
+          if(!footHit(x,z,o.r)&&!inside(x,z,.2)){o.x=x;o.z=z;}
+          else{o.vx*=-.12;o.vz*=-.12;}
+          const drag=Math.exp(-dt*3.35);o.vx*=drag;o.vz*=drag;
+          y+=max(0,o.lift*t-4.905*t*t);
+          const fall=min(1,t*4.5);
+          o.model.rotation.z=fall*1.51+sin(t*21)*fall*Math.exp(-4*t)*.42;
+          y+=sin(o.model.rotation.z)*o.r*.83;
+        }else y+=o.r*.83;
+      }
+      o.model.position.set(o.x,y,o.z);o.model.visible=dist(p,o)<66;
+    }
   }
   tick(dt,indoors){
     const {p,s}=this;this.time+=dt;
@@ -661,25 +712,17 @@ export class StreetLife{
     }
     this.enforcement(dt,indoors);
     if(indoors)return;
-    this.traffic(dt);this.people(dt);this.fight(dt);
-    for(const o of this.props){
-      if(dist(o,p)>113||(!o.x&&!o.z)){
-        for(let j=0;j<6;j++){
-          const q=snapRoad(forward(p,Math.random()*2*PI,21+Math.random()*79));
-          const side=q.oneway?-1:pick([-1,1]);
-          const spot=offset(q,q.yaw,0,side*(q.width/2+.45));
-          if(j<5&&(road(spot)||inside(spot.x,spot.z,.45)||dist(spot,p)<10||this.props.some(v=>dist(spot,v)<2.4)))continue;
-          Object.assign(o,spot);o.model.rotation.y=q.yaw-side*PI/2;
-          o.life=road(spot)||inside(spot.x,spot.z,.45)||dist(spot,p)<7?8:0;
-          o.model.position.set(o.x,.069,o.z);break;
-        }
-      }
-      if(o.life>0)o.life-=dt;
-      else if(p.car&&abs(p.speed)>4&&dist(p,o)<1.7)this.breakProp(o);
-      o.model.visible=(o.life<=0||o.life>14.48)&&dist(p,o)<66;
-      o.model.rotation.z=clamp((15-o.life)*4,0,1.46)*(o.life>14.48?1:0);
-      o.model.position.y=o.life>14.48?.07+sin((15-o.life)*6)*.95:.069;
+    for(const c of this.cars){
+      if(c.collision&&(c.collision.age+=dt)>1.35)c.collision=null;
+      if(!c.active||c.task!=='parked'||!(c.speed||c.slip||c.spin))continue;
+      // Tire friction and the parking brake dissipate a received impulse.
+      c.speed=Math.sign(c.speed)*max(0,abs(c.speed)-dt*7.6);
+      if(abs(c.slip||0)+abs(c.spin||0)<.017)c.slip=c.spin=0;
+      this.moveCar(c,dt,0);
     }
+    this.traffic(dt);this.people(dt);this.fight(dt);this.tickProps(dt);tickDebris(p,dt,this.cars);
+    if(p.car)p.speed=roadSpeed(p.car);
+    else if(!this.boarding&&this.blockingCar(p))this.walkPlayer(0,0);
   }
   show(dt,indoors,quality){
     const {p,s}=this;
@@ -699,7 +742,7 @@ export class StreetLife{
       const driving=c===transfer?.car?transfer.elapsed>=transfer.walk:c===p.car;
       const who=driving?'player':c.task==='traffic'?'civilian':c.task==='patrol'&&!c.foot?'police':null;
       setCarOccupants(c.model,who,s.coat,driving&&s.crew.includes('mina'),driving&&s.crew.includes('tae'));
-      if(c.task!=='parked')updateCar(c.model,dt,c.speed,c.steer,c.brake,c.task==='patrol');
+      if(c.task!=='parked'||c.speed||c.slip)updateCar(c.model,dt,c.speed,c.steer,c.brake,c.task==='patrol',c.collision);
     }
     const show=(w,visible)=>{
       w.model.visible=w.shadow.visible=visible;

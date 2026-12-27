@@ -1,3 +1,5 @@
+import {dimensions} from './collision.js';
+import {makeFragments,canScuff} from './crash-fx.js';
 import {shadeStandard} from './street-shadows.js';
 // Original, metre-scale bodywork for Last Deposit. Local +Z is the nose.
 // Static panels and details share a single indexed mesh. Four wheels are instanced.
@@ -11,6 +13,7 @@ const trim = (n, a, b) => max(a, min(b, n));
 const V = THREE.Vector3;
 const cache = new Map();
 const motion = new WeakMap();
+const fragments = new WeakMap();
 const streetCube = {value:null}, streetStrength = {value:0}, rainFilm = {value:1};
 // A live, scene-linear cube from the street camera. All cars sample the same
 // texture directly. Passing null restores the static environment (interiors).
@@ -379,6 +382,7 @@ function carMaterial(uniforms,sport,glazing=false) {
     shader.fragmentShader = panel + `
       uniform vec3 bodyColor;
       uniform vec4 signals;
+      uniform vec4 impactMark;
       uniform vec4 interior;
       uniform float driveLights;
       uniform vec4 bladePitch;
@@ -429,6 +433,21 @@ function carMaterial(uniforms,sport,glazing=false) {
           vec2 slope=(film.rg-vec2(.502))*wet*.83;
           float flake=(film.a-.5);
           if(body)diffuseColor.rgb*=1.+flake*.49;
+          // Contact transfer follows the struck panel, including a hinged
+          // door. Use the paint's grain to break up the abrasion at its edges.
+          float scuff=0.;
+          if(body&&impactMark.w>0.){
+            vec2 off=vPanel.xz-impactMark.xy;
+            if(impactMark.z<0.)off=off.yx;
+            float span=abs(impactMark.z);
+            if(abs(off.x)<span&&abs(off.y)<.28){
+              float y=vPanel.y-.492+.052*off.x+.013*flake;
+              float scratch=min(abs(y+.016*off.x+.027),min(abs(y-.013),abs(y-.019*off.x-.054)));
+              float imprint=1.-smoothstep(.28,1.,abs(off.x)/span+abs(y)*5.8+.18*flake);
+              scuff=impactMark.w*imprint*(.22+.55*(1.-smoothstep(.001,.011,scratch))+.41*flake);
+              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.36,.365,.36),scuff);
+            }
+          }
           if(abs(vPart.z-.037)<.004) {
             vec2 panelUV=vec2(vPanel.x,vPanel.y-vPanel.z*.49)*197.;
             float hole=1.-smoothstep(.09,.21,length(fract(panelUV)-.5));
@@ -456,6 +475,7 @@ function carMaterial(uniforms,sport,glazing=false) {
         `)
         .replace('#include <roughnessmap_fragment>', `
           float roughnessFactor = max(.062,vPart.x-.047*wet+.021*flake-.13*rainFilm*tyre);
+          roughnessFactor+=.49*scuff;
         `)
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vPart.y;')
         .replace('#include <normal_fragment_maps>', `
@@ -472,7 +492,7 @@ function carMaterial(uniforms,sport,glazing=false) {
         .replace('#include <lights_physical_fragment>', `
           #include <lights_physical_fragment>
           #ifdef USE_CLEARCOAT
-            material.clearcoat *= float(body)*(.7+.3*wet);
+            material.clearcoat *= float(body)*(.7+.3*wet)*(1.-scuff);
           #endif
         `)
         .replace('#include <emissivemap_fragment>', `
@@ -645,8 +665,7 @@ function profile(keys,z) {
 
 function blueprint(type) {
   const van = type === 'van', sport = type==='hero' || type==='tuner';
-  const L = van ? 2.52 : sport ? 2.35 : 2.315;
-  const W = van ? .985 : sport ? .954 : .913;
+  const {L,W}=dimensions(type);
   const axle = van ? 1.535 : sport ? 1.406 : 1.38;
   const radius = van ? .36 : sport ? .344 : .335;
   const roof = van ? 1.942 : sport ? 1.399 : 1.475;
@@ -1450,6 +1469,7 @@ export function makeCar(type='sedan',color=0x415477) {
   const uniforms = {
     bodyColor: { value:new THREE.Color(arguments[1] ?? colors[type] ?? color) },
     signals: { value:new THREE.Vector4() },
+    impactMark: { value:new THREE.Vector4(0,0,0,0) },
     interior: { value:new THREE.Vector4() },
     driveLights: { value:1 },
     sweep: {value:new THREE.Vector2(1,0)},
@@ -1530,7 +1550,7 @@ function suspend(group,state,dt,speed,acceleration){
 
 const wheelEuler = new THREE.Euler(0,0,0,'YXZ');
 const unit = new V(1,1,1);
-export function updateCar(group,dt,speed,steer,braking,siren=false) {
+export function updateCar(group,dt,speed,steer,braking,siren=false,collision=null) {
   const state = motion.get(group);
   const {spec,uniforms,tires} = state;
   state.time += dt;
@@ -1538,6 +1558,28 @@ export function updateCar(group,dt,speed,steer,braking,siren=false) {
   const flash = siren && (pulse%.5 < .136 || (pulse%.5 > .201 && pulse%.5 < .339));
   uniforms.signals.value.set(braking?1:0,flash && pulse<.5?1:0,flash && pulse>=.5?1:0,speed<-.55?1:0);
   const acceleration = dt>0 ? (speed-state.lastSpeed)/dt : 0;
+  if(state.cloud?.owner===group)state.cloud.tick(group,dt);
+  const mark=uniforms.impactMark.value;
+  if(mark.w>0)mark.w=dt>0?max(0,mark.w-dt*.106):0;
+  if(collision&&collision!==state.contact&&dt>0&&collision.age<.15){
+    const {severity,side,forward,material,x,z,slide}=collision;
+    // Apply the shock as velocity to the existing dampers, once per
+    // contact. Wheels and contact patches stay on the ground throughout.
+    const energy=trim((severity-.063)/.937,0,1);
+    const shock=energy*(spec.sport?15.4:spec.van?10.2:12.7);
+    state.pitchRate=trim(state.pitchRate+.071*shock*forward,-1.12,1.12);
+    state.leanRate=trim(state.leanRate-.099*shock*side,-1.49,1.49);
+    state.heaveRate=trim(state.heaveRate-.034*shock,-.54,.4);
+    state.cloud?.emit(group,collision,state.lastSpeed);
+    if((energy>.13||slide>4)&&canScuff(material)){
+      const yaw=group.rotation.y,dx=x-group.position.x,dz=z-group.position.z;
+      const localX=trim(dx*cos(yaw)-dz*sin(yaw),-spec.W,spec.W);
+      const localZ=trim(dx*sin(yaw)+dz*cos(yaw),-spec.L,spec.L);
+      const drag=min(1,slide/13),length=.16+.19*energy+.61*drag;
+      mark.set(localX,localZ,abs(side)>abs(forward)?-length:length,min(1,energy+.5*drag));
+    }
+  }
+  state.contact=collision;
   state.lastSpeed=speed;
   if (dt>0 && !state.near.visible) return;
   // An intermittent wipe at low rain intensity, continuous in a downpour.
@@ -1572,6 +1614,16 @@ export function updateCar(group,dt,speed,steer,braking,siren=false) {
 export function setCarOccupants(group,role,coat=0,mina=false,tae=false) {
   const state=motion.get(group);
   if(!state)return;
+  // Include the shared (hidden) mesh in the garage's initial shader warm-up.
+  if((role==='player'||group.name==='hero')&&!state.cloud&&group.parent){
+    if(!fragments.has(group.parent)){
+      const cloud=makeFragments(THREE);
+      fragments.set(group.parent,cloud);group.parent.add(cloud.mesh);
+    }
+    state.cloud=fragments.get(group.parent);
+  }
+  if(role==='player'&&state.cloud?.owner&&state.cloud.owner!==group)state.cloud.tick(state.cloud.owner,0);
+  if(!role&&state.cloud?.owner===group)state.cloud.tick(group,0);
   state.uniforms.driveLights.value=role?1:0;
   if(!role)state.uniforms.sweep.value.set(1,0);
   populate(state,role,coat,mina,tae);

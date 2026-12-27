@@ -1,4 +1,5 @@
 // Stereo soundscape, original score, engine and short responsive game effects.
+import {makeImpactSounds,impactSound} from './crash-fx.js';
 export class Soundscape{
   constructor(){
     this.ctx=new AudioContext();
@@ -22,6 +23,7 @@ export class Soundscape{
     this.siren=ac.createOscillator();this.siren.connect(this.alarm);this.siren.start();
     this.hiss=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);
     const out=this.hiss.getChannelData(0);for(let i=0;i<out.length;i++)out[i]=Math.random()*2-1;
+    this.impacts=makeImpactSounds(ac);
   }
   resume(){this.ctx.resume();this.bed.forEach(b=>{if(b.sound.paused)b.sound.play().catch(()=>{});});}
   update(state,player,near,paused,inside,music,volume){
@@ -38,11 +40,12 @@ export class Soundscape{
     fade(this.alarm,threat&&near&&!paused?.025:0,.38);
     this.siren.frequency.setTargetAtTime(700+Math.sin(now*4.1)*240,now,.1);
   }
-  fx(kind){
+  fx(kind,severity,material,slide){
+    if(kind==='crash')return impactSound(this,severity,material,slide);
     const c=this.ctx,t=c.currentTime;
     const recipes={
       pistol:[.26,1450,.71,130],smg:[.19,2300,.48,180],shotgun:[.48,840,.97,90],rifle:[.35,2250,.69,220],heavy:[.39,1000,.98,80],
-      punch:[.16,430,.54,95],crash:[.54,580,.92,58],glass:[.43,5600,.58,1750],step:[.13,710,.12,170],
+      punch:[.16,430,.54,95],glass:[.43,5600,.58,1750],step:[.13,710,.12,170],
       switch:[.16,1300,.2,340],brake:[.44,2700,.18,1100],door:[.27,450,.56,65],reload:[.2,4200,.15,1800],
       click:[.06,570,.07,280,1],win:[.38,470,.07,820,1],alert:[.18,360,.08,215,1],horn:[.4,351,.09,341,1]
     };

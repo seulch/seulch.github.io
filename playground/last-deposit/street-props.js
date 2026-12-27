@@ -1,18 +1,9 @@
 import * as T from 'three';
-import {places,offset,dist,inside,road} from './map.js';
+import {dist} from './map.js';
+import * as streetMap from './map.js';
+import {streetPlan,poseLoose} from './street-obstacles.js';
 import {propSource,mount} from './props.js';
 
-// Distances along the frontage are relative to the real site. Keep the door,
-// stairways, and the area where the player gets out of the car unobstructed.
-const groups={
-  korean_public_payphone_01:[['station',-3.28,-.89,.22],['coex',-11.3,-3.47,.46],['park',-6.46,-1.39,.82]],
-  utility_box_01:[['garage',-8.87,-1.192,.03],['garage',8.30,-1.161,-.01],['home',5.72,-1.06,.0],
-    ['station',-3.08,-1.85,.096],['hotel',-6.77,-1.112,0],['news',-5.48,-1.16,0],['loading',-12.438,-6.34,.17]],
-  trashbag:[['garage',-7.985,-1.079,-.21],['garage',-7.567,-1.194,.76,.84],['garage',-7.81,-.68,.346,.73],
-    ['home',-5.77,-1.175,.65],['shop',6.766,-1.023,.43],['print',5.28,-1.258,-.4],['print',5.6,-.877,.57,.87],
-    ['club',3.87,-1.216,.24,1.03],['loading',-11.86,-6.256,-.29],['loading',-11.47,-6.075,-.4,.76]],
-  standing_chalkboard_01:[['cafe',-2.294,-.367,.64,.794],['club',-2.565,-.255,.55,.839],['shop',3.765,-.14,-.35,.722]]
-};
 function menu(site){
   const page=document.createElement('canvas');page.width=384;page.height=540;
   const ctx=page.getContext('2d');ctx.textAlign='center';
@@ -48,34 +39,41 @@ function receiver(){
   return g;
 }
 export function streetProps(world){
-  const parcels=[];
+  const parcels=streetPlan(streetMap).parcels.map(p=>({...p}));
+  // Keep the four shared materials alive for the scene. The renderer may
+  // still be waiting on their shaders when a downloaded model replaces a box.
+  const proxies=new Map();
   const shadow=new T.PlaneGeometry(1,1);
   const shade=new T.ShaderMaterial({transparent:true,depthWrite:false,
     vertexShader:'varying vec2 p;void main(){p=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
     fragmentShader:'varying vec2 p;void main(){gl_FragColor=vec4(0.,.001,.004,.71*(1.-smoothstep(.06,1.,dot(p,p))));}'});
-  for(const [id,entries] of Object.entries(groups))for(const [site,x,z,yaw,size=1] of entries){
-    const home=places[site],q=offset(home,home.yaw,z,x);
-    if(inside(q.x,q.z,.355)||road(q)||dist(home,q)<2)continue;
-    parcels.push({...q,id,site,yaw:yaw+home.yaw,size});
-  }
   async function attach(p){
-    const source=await propSource(p.id),group=new T.Group();
+    const group=new T.Group();
     const phone=p.id==='korean_public_payphone_01',board=p.id==='standing_chalkboard_01';
+    const {w,l,h}=p.dimensions;
+    const color=board?0x392d26:phone?0x275c82:p.motion?0x252d2c:0x657774;
+    if(!proxies.has(color))proxies.set(color,new T.MeshStandardMaterial({color,roughness:.64}));
+    const proxy=new T.Mesh(new T.BoxGeometry(w,h,l),proxies.get(color));
+    proxy.position.y=h*.5;group.add(proxy);
+    const contact=new T.Mesh(shadow,shade);
+    contact.rotation.x=-Math.PI/2;contact.position.set(p.x,.075,p.z);contact.rotation.y=p.yaw;
+    contact.scale.set(board?1.57:1,board?1.28:1,1).multiplyScalar(p.size);
+    group.position.set(p.x,.061,p.z);group.rotation.y=p.yaw;group.scale.setScalar(p.size);
+    group.visible=contact.visible=false;world.add(group,contact);p.model=group;p.shadow=contact;
+    const source=await propSource(p.id);
     group.add(mount(source,0,phone?.851:0,0));
     if(phone)group.add(receiver());
     if(board)group.add(menu(p.site));
-    const contact=new T.Mesh(shadow,shade);
-    contact.rotation.x=-Math.PI/2;contact.position.y=.014;
-    if(board)contact.scale.set(1.57,1.28,1);
-    group.add(contact);
-    group.position.set(p.x,.061,p.z);group.rotation.y=p.yaw;group.scale.setScalar(p.size);
-    group.visible=false;world.add(group);p.model=group;
+    group.remove(proxy);proxy.geometry.dispose();
   }
   const update=(player,quality)=>{
     for(const p of parcels){
       const distance=dist(p,player);
       if(!p.loading&&distance<75)p.loading=attach(p).catch(e=>console.warn('Street prop unavailable',p.id,e.message));
-      if(p.model)p.model.visible=distance<[14,29,45][quality];
+      if(p.model){
+        p.model.visible=p.shadow.visible=distance<[19,29,45][quality];
+        if(p.model.visible&&p.motion)poseLoose(p.model,p.shadow,p.motion,.061);
+      }
     }
   };
   update.ready=()=>Promise.all(parcels.map(p=>p.loading));

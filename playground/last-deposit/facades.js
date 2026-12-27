@@ -1,5 +1,7 @@
 import * as T from 'three';
-import {places,rng,road,inside} from './map.js';
+import {places,rng} from './map.js';
+import * as streetMap from './map.js';
+import {streetSide,openingBlock} from './street-obstacles.js';
 
 // One atlas for the city's opaque geometry. Batch uses 2048² design pixels.
 // The white swatch is at (3,1028). The southeast quarter holds the retail
@@ -466,7 +468,6 @@ function garageWing(a,u,width,H,side){
       box(center+n*(opening/2+.064),.087,.05,.118,.191,H-.56,'#35444c',EDGE);
       face(center+n*(opening/2+.064),.195,.14,.116,.79,'#dcd2b6',DETAIL(6));
     }
-    utilities(a,center-opening/2-.98,.44);
     // Rainwater downpipe and the standoff rings.
     box(center+opening/2+.46,.1,.052,.093,.111,H+2.5,'#65747a');
     for(const y of [.53,1.91,3.26,4.98])box(center+opening/2+.46,.104,y,.135,.128,.058,'#929995');
@@ -478,7 +479,6 @@ function garageWing(a,u,width,H,side){
     face(center,.11,.07,w,1.09,'#6a7272',crop(DETAIL(4),.056,.13,.886,.32));
     ledge(center,.3,H*.74,w+.31,.6,EDGE);
     face(center,.58,H*.74-.11,w+.32,.127,'#384750');
-    utilities(a,center+w/2+1.13,.41);
   }
 }
 
@@ -499,7 +499,6 @@ function villaWing(a,u,width,H,s){
   box(pipe,.109,H+2.28,.109,.128,.123,'#635b52','#81705a');
   box(pipe,.041,H+2.352,.122,.098,.112,'#564d48');
   if(s<0){
-    utilities(a,u-.644,.343,-1);
     const lid=u+.75;
     const inlet=lid-.17;
     box(inlet,.114,.61,.056,.054,2.48,'#a17839','#d5a467');
@@ -525,19 +524,6 @@ function villaWing(a,u,width,H,s){
     box(valve+.031,.142,1.351,.232,.156,.252,'#746253','#b09f8f');
     face(valve+.031,.226,1.384,.208,.205,'#d5cec0',crop(DETAIL(5),.79,.301,.133,.124));
   }
-}
-
-function streetSide(batch,lot,nx,nz,width){
-  // OSM footprints have arbitrary winding. Resolve which faces actually
-  // meet a road before deciding where to fit a shop window or a service bay.
-  const c=lot.c??Math.cos(lot.yaw),s=lot.sn??Math.sin(lot.yaw);
-  const dx=nx*c+nz*s,dz=nz*c-nx*s;
-  const x=batch.x??lot.x,z=batch.z??lot.z,r=(nx?lot.w:lot.l)/2;
-  const check=(d,a)=>road({x:x+dx*(r+d)+a*dz,z:z+dz*(r+d)-a*dx});
-  const beyondCorner=()=>width>8&&check(13.5,0)&&
-    !inside(x+dx*(r+4),z+dz*(r+4),.43)&&!inside(x+dx*(r+8),z+dz*(r+8),.43);
-  return check(3.25,0)||check(6.4,0)||check(10,0)||beyondCorner()||
-    (width>17&&(check(5.3,width*.31)||check(5.3,-width*.31)));
 }
 
 // Interior shelves and light fittings live behind the exterior plane.
@@ -899,27 +885,7 @@ function service(a,u,width,H,brick,rand,allowDoor) {
 // Vary the silhouette as well as the surface. A midrise may have one
 // recessed cap or a split mechanical crown, a tower a stepped top floor.
 // Keep everything above the actual OSM footprint and outside headroom.
-// Street corners visible on the first block have deliberately different
-// tenancies. Coordinates are measured along/out from Mina's front door.
-// A room may be reused elsewhere, but two pharmacies do not face each other.
-const FIRST_BLOCK=[
-  // across, out, upper façade, storefronts by side, high sign
-  [-2,24,4, {0:[14,4,1],1:[12,5]},1],
-  [-44,-9,5, {0:[1,13],1:[2,14]},0],
-  [-40,18,7, {3:[5,12]},4],
-  [-40,34,2, {1:[15]},-1],
-  [-48,-28,3, {0:[12,1]},3],
-  [-60,18,6, {0:[10,15]},-1],
-  [44,-9,4, {0:[0],3:[14,1,13]},2],
-  [45,31,5, {0:[2,12,5,1],1:[5,14,13]},3]
-];
-function openingBlock(batch){
-  const o=places.garage,dx=batch.x-o.x,dz=batch.z-o.z;
-  if(Math.abs(dx)>77||Math.abs(dz)>77)return null;
-  const co=Math.cos(o.yaw),sn=Math.sin(o.yaw);
-  const u=dx*co-dz*sn,v=dx*sn+dz*co;
-  return FIRST_BLOCK.find(([x,z])=>Math.abs(u-x)<1.26&&Math.abs(z-v)<1.26);
-}
+
 
 // A second-floor tenant plate and its frame. These are separate from the
 // sign over the shop below, as on the mixed-use streets around Yeoksam.
@@ -1292,7 +1258,7 @@ export function facade(batch,lot,glassBatch){
   const rand=rng(seed), pick=list=>list[Math.floor(rand()*list.length)];
   const poi=!!SITES[id]&&!!places[id], home=id==='home';
   const near=(batch.x-places.garage.x)**2+(batch.z-places.garage.z)**2<68**2||poi;
-  const block=near&&!poi?openingBlock(batch):null;
+  const block=near&&!poi?openingBlock(batch,places):null;
   const design=architecture(seed,lot,near,block),style=design.family;
   const housing=home||(!poi&&(lot.use==='residential'||(!lot.use&&style===2&&rand()<.71)));
   const tower=h>=34||['hotel','tower','news'].includes(id);
@@ -1307,7 +1273,7 @@ export function facade(batch,lot,glassBatch){
     const width=nx?l:w, front=side===(s?0:2), corner=side===(e?1:3);
     const fit=block?.[3][side];
     a.merchants=fit;
-    const exposed=!!fit||streetSide(batch,lot,nx,nz,width);
+    const exposed=!!fit||streetSide(batch,lot,nx,nz,width,streetMap);
     const retailSide=front||!!fit||(!housing&&exposed);
     const color=new T.Color(tint).multiplyScalar(front||exposed?1:corner?.83:.66);
     upper(a,width,base,h-design.drop,style,color,rand,brick,front||exposed,tower,design);
@@ -1333,8 +1299,9 @@ export function facade(batch,lot,glassBatch){
       last=retail(a,0,width,base,rand,tower,last,exposed);
     } else {
       service(a,0,width,base,brick,rand,!corner||rand()<.6);
-      if(exposed&&width>5.1)utilities(a,width*.5-1.03,.45);
     }
+    const units=lot.utilities?.[side];
+    if(units)for(const unit of units)utilities(a,...unit);
     // Recess shadow and drip edge separate the shop fronts from upper floors.
     a.face(0,.026,base-.04,width,.17,DARK);
     if(retailSide||front){

@@ -12,7 +12,7 @@ const credits=read('props/README.md').toString();
 test('all placed props have local, decodable geometry and source credits',async()=>{
   await MeshoptDecoder.ready;
   const used=new Set(Object.values(decor).flat().map(([id])=>id));
-  const code=['interiors.js','avenue.js','street-props.js'].map(p=>read(p).toString()).join('\n');
+  const code=['interiors.js','avenue.js','street-props.js','street-obstacles.js'].map(p=>read(p).toString()).join('\n');
   for(const id of ids)if(code.includes(id))used.add(id);
   assert.deepEqual([...used].sort(),ids.sort());
   for(const id of ids){

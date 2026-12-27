@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as map from '../map.js';
+import {carBox,bodyHit,collider,diskHit,dimensions,overlaps,impact,markImpact} from '../collision.js';
+import {travel,near,walk,settle,footHit,fits,tickDebris} from '../street-physics.js';
+import {streetPlan} from '../street-obstacles.js';
+
+const {abs,cos,sin,PI}=Math;
+const {roads,places,offset,dist}=map;
+const arterial=roads[1443];
+const sample=map.streetSamples.filter(r=>r.edge===arterial)[1];
+const lamp={...offset(sample,sample.yaw,0,-7),yaw:sample.yaw-PI/2};
+const center=offset(arterial.a,arterial.yaw,51,-1.72);
+const car=(pt,yaw,speed=0,type='hero')=>({...pt,type,yaw,speed,active:true});
+const at=(pt,yaw,z,x=0)=>offset(pt,yaw,z,x);
+
+test('all mapped roads and all 19 mission entrances remain clear of street furniture',()=>{
+  const {obstacles}=streetPlan(map);
+  assert.ok(obstacles.length>34000);
+  const kinds=new Set();
+  for(const q of obstacles){
+    kinds.add(q.kind);
+    assert.ok(Number.isFinite(q.x)&&Number.isFinite(q.z));
+    assert.ok(q.r>0||q.w>0&&q.l>0&&Number.isFinite(q.yaw),q.kind);
+  }
+  for(const kind of ['streetlamp','utility pole','signal','tree','bench','delivery scooter','shelter post','payphone','bollard','air conditioner'])assert.ok(kinds.has(kind),kind);
+  for(const r of roads){
+    for(let i=0;i<=Math.ceil(r.len/.65);i++){
+      const p=at(r.a,r.yaw,Math.min(i*.65,r.len));
+      for(const q of near(p.x,p.z))if(diskHit(p.x,p.z,1.04,q))assert.fail(q.kind+' blocks road '+r.id);
+    }
+  }
+  for(const site of Object.values(places)){
+    assert.ok(!footHit(site.x,site.z,.33),site.id);
+    assert.ok(fits({...site.parking,type:'van'}),site.id);
+  }
+});
+
+test('thin streetlamp catches every bumper, including reverse and long frame intervals',()=>{
+  for(const type of ['van','hero','tuner','sedan','police','taxi']){
+    for(const dir of [-1,1])for(const hz of [12,30,60,144]){
+      const yaw=lamp.yaw+(dir<0?PI:0);
+      const c=car(at(lamp,lamp.yaw,-7),yaw,dir<0?-10:47,type);
+      let event;
+      for(let i=0;i<hz&&!event;i++)({event}=travel(c,1/hz,0));
+      assert.equal(event?.material,'streetlamp');
+      assert.ok(abs(dist(c,lamp)-dimensions(type).L-.19)<.38);
+      assert.ok(c.speed*dir<=0&&abs(c.speed)<5.1);
+      const hit=markImpact(c,event);
+      assert.ok(dir*hit.forward>.93&&abs(hit.side)<.01);
+      assert.ok(fits(c));
+      c.speed=-dir*5;
+      const start=dist(c,lamp);
+      for(let i=0;i<10;i++)travel(c,1/60,0);
+      assert.ok(dist(c,lamp)>start+.8,'able to back out');
+    }
+  }
+});
+
+test('walking stops at posts, benches, scooters and parked vehicles without blocking a near miss',()=>{
+  const park=places.park,garage=places.garage.lot;
+  for(const target of [lamp,{...at(park,park.yaw,-1.25,3.77),yaw:park.yaw+PI},
+    {...at(garage,garage.yaw,garage.l/2+.842,-5.7),yaw:garage.yaw+PI}]){
+    const p=at(target,target.yaw,-2);
+    assert.equal(walk(p,sin(target.yaw)*3,cos(target.yaw)*3,.32),true);
+    assert.ok(dist(target,p)>.41);
+    assert.ok(!footHit(p.x,p.z,.32));
+  }
+  const a=car(center,arterial.yaw),p=at(a,a.yaw,-4);
+  walk(p,sin(a.yaw)*5,cos(a.yaw)*5,.32,[a]);
+  assert.ok(abs(dist(a,p)-2.67)<.001);
+  const clear=at(a,a.yaw,-4,1.31);
+  assert.equal(walk(clear,sin(a.yaw)*6,cos(a.yaw)*6,.32,[a]),false);
+});
+
+test('off-center and reverse broadside strikes exchange momentum without crossing the other car',()=>{
+  for(const angle of [PI/2,.74,-.74])for(const dir of [-1,1])for(const side of [-1,1]){
+    const yaw=arterial.yaw;
+    const a=car(at(center,yaw,-6),yaw+(dir<0?PI:0),dir*19);
+    const b=car(at(center,yaw,0,2.04*side),yaw+angle,0,'sedan');
+    let struck=false;
+    for(let i=0;i<50;i++){
+      const {event}=travel(a,1/60,0,[a,b]);
+      if(event?.other===b)struck=true;
+      travel(b,1/60,0,[a,b]);
+      assert.equal(overlaps(a,b),false);
+    }
+    assert.ok(struck);
+    assert.ok(dist(b,at(center,yaw,0,2.04*side))>.14);
+  }
+  const a=car(at(center,arterial.yaw,-6),arterial.yaw,31);
+  const b=car(at(center,arterial.yaw,0,3.85),arterial.yaw+PI/2,0,'sedan');
+  for(let i=0;i<20;i++)assert.ok(!travel(a,1/60,0,[a,b]).event);
+  assert.equal(a.speed,31);
+});
+
+test('wall scrapes preserve tangential momentum and parking speed does not bounce',()=>{
+  const wall=collider({x:0,z:4,yaw:0,w:80,l:3,kind:'wall'});
+  const glancing=car({x:0,z:1.13},1.36,20);
+  const h=bodyHit(carBox(glancing),wall);
+  const event=impact(glancing,null,h,'wall');
+  assert.ok(event.slide>19&&event.loss<5);
+  assert.ok(glancing.speed>17);
+  const slow=car({x:0,z:.17},0,.85);
+  const touch=bodyHit(carBox(slow),wall);
+  impact(slow,null,touch,'wall');assert.equal(slow.speed,0);
+  assert.ok(!impact(slow,null,touch,'wall'),'no repeat damage while stationary');
+});
+
+test('a pre-update save inside a lamp is separated locally without losing its heading',()=>{
+  const c=car(lamp,lamp.yaw,0,'van');
+  assert.ok(!fits(c));settle(c);
+  assert.ok(fits(c));assert.ok(dist(c,lamp)<1.3);assert.equal(c.yaw,lamp.yaw);
+  const once={...c};settle(c);assert.deepEqual(c,once);
+});
+
+test('a scooter yields once at speed, with all three components sharing one fall',()=>{
+  const q=streetPlan(map).clutter.find(e=>e.scooter).frame;
+  const yaw=places.garage.yaw+PI,c=car(at(q,yaw,-6),yaw,13);
+  let hits=0;
+  for(let i=0;i<15;i++)travel(c,1/60,0,[],[],()=>hits++);
+  assert.equal(hits,1);assert.ok(q.motion.hit);
+  assert.ok(c.speed<13&&c.speed>10);
+  const {dx,dz,sign,twist}=q.motion.hit;
+  const pivot={x:q.x+dx,z:q.z+dz};
+  for(const u of [-q.motion.halfWidth,0,q.motion.halfWidth]){
+    const tip=at(pivot,q.yaw+twist,q.motion.height*sign,u);
+    assert.ok(!map.inside(tip.x,tip.z,.05),'fallen scooter must stay outside the garage');
+  }
+  tickDebris(c,15,[c]);assert.ok(q.motion.hit,'stays down while visible');
+  tickDebris(places.coex,1,[]);assert.equal(q.motion.hit,null);
+});

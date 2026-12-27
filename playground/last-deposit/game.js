@@ -10,7 +10,7 @@ import {Gigs} from './gigs.js';
 import {services} from './services.js';
 import {chapters,endings} from './story.js';
 import {save,mission,nightTime,wetness,money,weapons,wallClock,names} from './session.js';
-import {offset,move,places,dist,clamp,blend,delta,nearestPlace} from './map.js';
+import {offset,places,dist,clamp,blend,delta,nearestPlace} from './map.js';
 import {Hud} from './hud.js';
 import {TouchControls} from './touch.js';
 import {FollowCamera} from './follow.js';
@@ -356,7 +356,7 @@ export class Game{
     if(p.car)p.car.task='parked';
     p.car=null;Object.assign(p,{...offset(spot,spot.yaw,-3.68),yaw:spot.yaw,speed:0,y:0,vy:0});
     if(step?.keep&&life.required)life.ride=life.required;
-    Object.assign(life.ride,spot,{hp:100,speed:0,task:'parked',active:true});
+    Object.assign(life.ride,spot,{hp:100,speed:0,slip:0,spin:0,collision:null,task:'parked',active:true});
     if(step?.take&&life.required)life.required.active=false;
     s.timeLeft=step?.seconds||0;
     life.spawnStep();
@@ -399,21 +399,7 @@ export class Game{
     const {dx,dz}=this.foot;
     const {x,z}=p;
     if(this.indoor)this.rooms.move(p,dx,dz,.3);
-    else{
-      move(p,dx,dz,.32);
-      for(const car of life.cars){
-        if(!car.active||dist(car,p)>3.2||abs(car.speed)>4)continue;
-        const a=car.yaw,rx=p.x-car.x,rz=p.z-car.z;
-        const lat=rx*cos(a)-rz*sin(a),long=rx*sin(a)+rz*cos(a);
-        if(abs(lat)<1.17&&abs(long)<2.46){
-          if(1.17-abs(lat)<2.46-abs(long)){
-            const f=(lat>=0?1:-1)*1.17-lat;move(p,f*cos(a),-f*sin(a),.32);
-          }else{
-            const f=(long>=0?1:-1)*2.46-long;move(p,f*sin(a),f*cos(a),.32);
-          }
-        }
-      }
-    }
+    else life.walkPlayer(dx,dz);
     const air=p.y>0;
     p.vy-=15*dt;p.y=max(0,p.y+p.vy*dt);
     if(!p.y){p.vy=0;if(air)this.foot.landing=0;}
@@ -461,7 +447,28 @@ export class Game{
     if(this.life.failure){this.failure();return;}
     if(this.time-this.lastSave>24&&!s.heat&&!s.timeLeft)this.checkpoint();
   }
-  aimCamera(dt,instant=false){this.follow.place(this,dt,instant);}
+  aimCamera(dt,instant=false){
+    this.follow.place(this,dt,instant);
+    const car=this.life.p.car,hit=car?.collision;
+    if(!hit||hit.age>.53||this.ui.prefs.reducedMotion||this.life.boarding)return;
+    // The boom has already resolved obstructions. Apply one damped lurch in
+    // the contact direction, in place of the generic damage roll for this hit.
+    const camera=this.camera;
+    camera.rotation.z=0;
+    if(hit.severity>.22){
+      const t=hit.age,force=clamp((hit.severity-.22)/.78,0,1);
+      const impulse=force*(this.eyeLevel?.56:this.follow.clearance)*1.93*
+        Math.sin(16*t)*Math.exp(-8.9*t)*clamp((.53-t)*12,0,1);
+      const forward=hit.forward*impulse,side=hit.side*impulse;
+      const cy=Math.cos(car.yaw),sy=Math.sin(car.yaw);
+      camera.position.x+=.16*(forward*sy+side*cy);
+      camera.position.z+=.16*(forward*cy-side*sy);
+      camera.position.y-=.038*impulse;
+      camera.rotateX(-.013*forward);
+      camera.rotateZ(-.018*side);
+    }
+    camera.updateMatrixWorld();
+  }
   render(dt){
     const {life,s}=this;
     if(!this.indoor)this.dress(life.p,this.time);

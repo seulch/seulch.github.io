@@ -161,7 +161,7 @@ export function dressRoad(b,r,begin,finish){
   }
   roadWorks(b,w,lo,span,rnd);
 }
-export function streetlamp(b,p,side,rnd){
+export function streetlamp(b,p,side,transformer){
   const x=side*(p.width/2+.5),power=side===1&&p.width<=9;
   const concrete=power?'#646157':'#4d5356';
   barrel(b,x,0,.061,.194,.147,.6,'#36444b');
@@ -186,7 +186,7 @@ export function streetlamp(b,p,side,rnd){
     b.box(x+side*.13,1.4,0,.18,.51,.32,'#444d4f');
     b.box(x+side*.145,1.76,.17,.116,.067,.013,'#20292a');
     b.box(x+side*.13,6.19,0,.47,.27,.17,dark);
-    if(rnd()>.47||dist(p,places.garage)<10){
+    if(transformer){
       for(const a of [-1,1]){
         const z=.5*a;
         b.box(x,7.42,z*.68,.24,.12,.63,'#303c43');

@@ -80,7 +80,10 @@ export function inside(x,z,r=0){
     const dx=x-q.x,dz=z-q.z;
     if(abs(dx*q.c-dz*q.sn)<q.w/2+r&&abs(dx*q.sn+dz*q.c)<q.l/2+r)return q;
   }
-  for(const poly of riverCells.get(k)||empty)if(contains(poly,x,z)&&!road({x,z}))return poly;
+  return inWater(x,z);
+}
+export function inWater(x,z){
+  for(const poly of riverCells.get(key(x,z))||empty)if(contains(poly,x,z)&&!road({x,z}))return poly;
 }
 export function move(p,dx,dz,r){
   const x=clamp(p.x+dx,x1,x2),z=clamp(p.z+dz,z1,z2);
