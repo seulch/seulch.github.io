@@ -1,6 +1,6 @@
 import * as map from './map.js';
 import {streetObstacles} from './street-obstacles.js';
-import {streetIndex,carBox,bodyHit,diskHit,impact,dimensions,overlaps} from './collision.js';
+import {streetIndex,carBox,bodyHit,diskHit,collider,impact,dimensions,overlaps} from './collision.js';
 
 const {abs,sin,cos,min,max,hypot,ceil,exp}=Math;
 const {limits,clamp,inWater}=map;
@@ -17,8 +17,13 @@ function propBody(p){
 }
 export function footHit(x,z,r,cars=none,props=none,except=null){
   for(const q of near(x,z)){
-    if(q.motion?.hit)continue;
+    if(q.motion?.hit&&!q.motion.hit.pinned)continue;
     const h=diskHit(x,z,r,q);
+    if(h)return h;
+  }
+  for(const m of fallen){
+    if(m.hit.pinned||m.hit.t<.24||m.kg<10)continue;
+    const h=diskHit(x,z,r,m.hit.body);
     if(h)return h;
   }
   for(const c of cars){
@@ -65,12 +70,37 @@ function wet(a){
 const fallen=new Set();
 export function tickDebris(p,dt,cars){
   for(const q of fallen){
-    q.hit.t+=dt;
-    if(q.hit.t>12&&hypot(p.x-q.x,p.z-q.z)>110&&
+    const hit=q.hit;
+    hit.age+=dt;
+    // A scooter trapped against a facade cannot topple back through the
+    // hood. Keep its original colliders until the car backs out of the way.
+    if(hit.pinned)hit.pinned=cars.some(c=>c.active!==false&&
+      abs(c.x-q.x)<7&&abs(c.z-q.z)<7&&bodyHit(carBox(c),hit.body));
+    if(!hit.pinned)hit.t+=dt;
+    if(hit.age>12&&hypot(p.x-q.x,p.z-q.z)>110&&
       !cars.some(c=>c.active&&abs(c.x-q.x)<4&&abs(c.z-q.z)<4)){
       q.hit=null;fallen.delete(q);
     }
   }
+}
+// Reserve the landing area as soon as an object tips. A second object
+// struck by the same bumper can then slide past the first one. The long
+// axis of the resting footprint is the object's former vertical axis.
+function landing(m,yaw,sign,x,z){
+  const center=map.offset({x:m.x+x,z:m.z+z},yaw,sign*m.height*.5);
+  return collider({...center,yaw,w:m.halfWidth*2+.028,l:m.height+.04,kind:m.kind});
+}
+function obstruction(body,m){
+  let deepest;
+  const check=q=>{
+    const h=bodyHit(body,q);
+    if(h&&(!deepest||h.depth>deepest.depth))deepest=h;
+  };
+  for(const q of near(body.x,body.z)){
+    if(q.motion!==m&&!q.motion?.hit)check(q);
+  }
+  for(const o of fallen)if(o!==m)check(o.hit.body);
+  return deepest;
 }
 function displace(c,q,h,onProp){
   const m=q.motion,s=sin(c.yaw),f=cos(c.yaw);
@@ -83,10 +113,10 @@ function displace(c,q,h,onProp){
   const throwDist=min(2.1,speed*.147)/(1+m.kg*.015);
   // Test the swept upper edge as well as the base. In a narrow setback
   // the top must fall back toward the pavement, away from the wall.
-  const safe=(sign,fraction,twist)=>{
+  const safe=(sign,dx,dz,twist)=>{
     for(const t of [.25,.5,.75,1]){
       const yaw=m.yaw+twist*t,reach=sign*m.height*sin(t*1.57);
-      const origin={x:m.x-h.nx*throwDist*fraction*t,z:m.z-h.nz*throwDist*fraction*t};
+      const origin={x:m.x+dx*t,z:m.z+dz*t};
       for(const u of [-m.halfWidth,0,m.halfWidth])for(const v of [0,reach*.5,reach]){
         const p=map.offset(origin,yaw,v,u);
         if(map.inside(p.x,p.z,m.depth*cos(t*1.57)+.055))return false;
@@ -94,16 +124,39 @@ function displace(c,q,h,onProp){
     }
     return true;
   };
-  let sign=preferred,fraction=0,twist=0;
-  choose:for(const direction of [preferred,-preferred]){
-    for(const f of [1,.72,.45,.2,0]){
-      const angle=side*min(.86,speed*.05)*f;
-      if(!safe(direction,f,angle))continue;
-      sign=direction;fraction=f;twist=angle;break choose;
+  let sign=preferred,twist=0,dx=0,dz=0,best=Infinity;
+  // When squeezed between two objects, the normal points alternately
+  // into each of them. Sample oblique rebounds only for these tight gaps.
+  choose:for(const deflection of [0,.5,-.5,1,-1,1.5,-1.5]){
+    if(best<=.56+abs(deflection)*.25)break;
+    for(const direction of [preferred,-preferred]){
+      for(const f of [1,.72,.45,.2,0]){
+        const angle=side*min(.86,speed*.05)*f;
+        const uTurn=sin(deflection),vTurn=cos(deflection);
+        const x=-(h.nx*vTurn+h.nz*uTurn)*throwDist*f,z=-(h.nz*vTurn-h.nx*uTurn)*throwDist*f;
+        const body=landing(m,m.yaw+angle,direction,x,z);
+        let u=x,v=z;
+        for(let step=0;step<5;step++){
+          const hit=obstruction(body,m);
+          const cost=(hit?.depth||0)*40+hypot(u-x,v-z)+.28*(1-f)+
+            (direction!==preferred?.22:0)+(deflection?.56+abs(deflection)*.25:0);
+          if(cost<best&&safe(direction,u,v,angle)){
+            sign=direction;twist=angle;dx=u;dz=v;best=cost;
+            if(!cost)break choose;
+          }
+          if(!hit)break;
+          const a=hit.nx*(hit.depth+.012),b=hit.nz*(hit.depth+.012);
+          u+=a;v+=b;
+          if(hypot(u,v)>throwDist+.46||hypot(u-x,v-z)>.95)break;
+          body.x+=a;body.z+=b;
+        }
+      }
     }
   }
-  const dx=-h.nx*throwDist*fraction,dz=-h.nz*throwDist*fraction;
-  m.hit={t:0,dx,dz,sign,twist,lift:min(2.1,throwDist*1.6),
+  const body=landing(m,m.yaw+twist,sign,dx,dz);
+  const pinned=m.kind==='delivery scooter'&&!!bodyHit(carBox(c),body);
+  m.hit={t:0,age:0,pinned,pressed:pinned?preferred:0,dx,dz,sign,twist,body,
+    lift:pinned?0:min(2.1,throwDist*1.6),
     rate:clamp(speed*.25+2.65-m.kg*.009,2.2,7.4)};
   fallen.add(m);
   const factor=1/(1+m.kg/(dimensions(c.type).mass*1000));
@@ -111,19 +164,43 @@ function displace(c,q,h,onProp){
   if(onProp)onProp(m,c,h,speed);
   return true;
 }
+// On a second impact, slide a fallen scooter until the pavement is
+// blocked. Leave the original position untouched for streaming and reset.
+function pushScooter(m,h,car){
+  const {body}=m.hit;
+  const x=-h.nx*(h.depth+.001),z=-h.nz*(h.depth+.001);
+  if(h.depth>.21)return false;
+  body.x+=x;body.z+=z;
+  const shiftX=m.hit.dx+x,shiftZ=m.hit.dz+z;
+  if(hypot(shiftX,shiftZ)>10||inWater(body.x,body.z)||obstruction(body,m)){
+    body.x-=x;body.z-=z;return false;
+  }
+  m.hit.dx=shiftX;m.hit.dz=shiftZ;
+  // Dissipate rolling momentum by distance, independently of frame rate.
+  const drag=exp(-.11*h.depth);
+  car.speed*=drag;car.slip=(car.slip||0)*drag;
+  return true;
+}
 function fixedContact(a,car,onProp){
   const b=border(a);
   if(b)return b;
   let best;
   for(const q of near(a.x,a.z)){
-    if(q.motion?.hit)continue;
+    const hit=q.motion?.hit;
+    if(hit&&(!hit.pinned||!hit.age))continue;
     const h=bodyHit(a,q);
-    if(h&&q.motion&&car&&displace(car,q,h,onProp))continue;
+    if(h&&!hit&&q.motion&&car&&displace(car,q,h,onProp))continue;
     if(h&&(!best||h.depth>best.depth)){
       best=h;h.kind=q.kind;
     }
   }
-  return best;
+  if(best)return best;
+  for(const m of fallen){
+    if(m.kind!=='delivery scooter'||m.hit.pinned||!m.hit.age)continue;
+    const h=bodyHit(a,m.hit.body);
+    if(!h||car&&m.hit.t>.38&&pushScooter(m,h,car))continue;
+    h.kind=m.kind;return h;
+  }
 }
 export function fits(car,cars=none,except=car){
   const a=carBox(car);

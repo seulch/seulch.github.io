@@ -7,14 +7,14 @@ const {sin,cos,max,min,hypot}=Math;
 const heel=new T.Vector3(),ball=new T.Vector3();
 const centre=new T.Vector3();
 
-export function makeContacts(scene) {
+export function makeContacts(scene,footfall) {
   const plane=new T.PlaneGeometry(1,1);
   const geometry=new T.InstancedBufferGeometry();
   geometry.setAttribute('position',plane.getAttribute('position'));
   geometry.setIndex(plane.getIndex());
   // Each contact stores its world centre, opacity and two oriented axes.
   // One body and up to four foot pads per actor, including the player.
-  const capacity=48*5;
+  const capacity=56*5;
   function attr(name) {
     const a=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4);
     a.setUsage(T.DynamicDrawUsage);
@@ -71,8 +71,9 @@ export function makeContacts(scene) {
     actors.push(handle);
     return handle;
   }
-  function update(indoor) {
+  function update(indoor,dt=0,wet=0,tier=0) {
     n=0;
+    footfall?.begin(dt,wet,tier,indoor);
     for(const actor of actors) {
       const {model,legs,visible}=actor;
       if(!visible||!model.visible||(indoor&&actor!==actors[0]))continue;
@@ -87,7 +88,9 @@ export function makeContacts(scene) {
         stamp(centre,deck,sin(a),cos(a),down?.95:1.16+jump*.22,
           down?2.45:.93+jump*.28,down?.69:.39/(1+1.97*jump));
       }
-      if(down||model.userData.lowDetail)continue;
+      const data=model.userData,landed=actor.strike!==data.footstrike&&data.footstrike>0;
+      actor.strike=data.footstrike;
+      if(down||data.lowDetail)continue;
       for(const {foot,ankle,profile,sign} of legs) {
         // Resolve the sole in the posed foot's basis, not the root heading.
         // The two pads roll independently during heel strike and toe-off.
@@ -98,11 +101,15 @@ export function makeContacts(scene) {
         ball.set(front*x,-ankle.y,front*z).applyMatrix4(foot.matrixWorld);
         const dx=ball.x-heel.x,dz=ball.z-heel.z;
         const len=max(.001,hypot(dx,dz)),u=dx/len,v=dz/len;
+        if(landed&&!jump&&(!data.strikeSide||sign===data.strikeSide)){
+          footfall?.strike(heel,ball,deck,u,v,data.strikeSpeed);
+        }
         const alpha=indoor?.59:.86;
         sole(heel,ground,deck,u,v,.251,.302,alpha);
         sole(ball,ground,deck,u,v,.269,.345,alpha);
       }
     }
+    footfall?.finish();
     mesh.visible=n>0;
     geometry.instanceCount=n;
     for(const a of [pad,axis]) {

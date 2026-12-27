@@ -130,3 +130,52 @@ test('a scooter yields once at speed, with all three components sharing one fall
   tickDebris(c,15,[c]);assert.ok(q.motion.hit,'stays down while visible');
   tickDebris(places.coex,1,[]);assert.equal(q.motion.hit,null);
 });
+
+test('a scooter pinned against the garage tips after reversing and stays solid on a second approach',()=>{
+  const q=streetPlan(map).clutter.find(e=>e.scooter).frame;
+  const yaw=places.garage.yaw+PI,c=car(at(q,yaw,-6),yaw,13);
+  let hits=0;
+  function step(n){
+    for(let i=0;i<n;i++){
+      travel(c,1/60,0,[],[],()=>hits++);
+      tickDebris(c,1/60,[c]);
+    }
+  }
+  try{
+    step(22);
+    const impact=q.motion.hit;
+    assert.ok(impact.pinned&&impact.t===0);
+    assert.ok(c.speed<=0&&hits===1);
+    assert.ok(footHit(q.x,q.z,.18));
+    c.speed=-4;step(54);
+    assert.ok(!impact.pinned&&impact.t>.5);
+    const {body}=impact;
+    assert.ok(footHit(body.x,body.z,.18));
+    assert.ok(!bodyHit(carBox(c),body));
+    c.speed=5;
+    for(let i=0;i<70;i++){
+      step(1);assert.ok(!bodyHit(carBox(c),body));
+    }
+    assert.equal(hits,1);
+    assert.ok(c.speed<1);
+    assert.ok(dist(c,q)>2.2);
+  }finally{tickDebris(places.coex,15,[]);}
+});
+
+test('a shop crash keeps the menu board, bins and neighboring fixtures separate',()=>{
+  const motions=new Set(streetPlan(map).obstacles.map(o=>o.motion).filter(Boolean));
+  const bin=[...motions].filter(o=>o.kind==='recycling bin').sort((a,b)=>dist(a,places.shop)-dist(b,places.shop))[0];
+  for(const speed of [15,25])for(const angle of [10,11]){
+    const yaw=bin.yaw+angle*PI/18;
+    const c=car(at(bin,yaw,-6.5,-.68),yaw,speed);
+    try{
+      for(let i=0;i<24&&!bin.hit;i++)travel(c,1/30,0);
+      assert.ok(bin.hit);
+      const {body}=bin.hit;
+      for(const o of near(body.x,body.z)){
+        if(o.motion===bin)continue;
+        assert.ok(!bodyHit(body,o.motion?.hit?.body||o),'overlap with '+o.kind);
+      }
+    }finally{tickDebris(places.coex,15,[]);}
+  }
+});

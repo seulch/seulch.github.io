@@ -38,7 +38,7 @@ export class Game{
     this.ui.progress('Opening the streets of Gangnam');
     this.dress=await dressStreets(city.world,city.mat.uniforms);
     this.rooms=await createInteriors(this.scene,city);
-    this.life=new StreetLife(this.scene,this.s,this.audio,t=>this.say(t),city.ground);
+    this.life=new StreetLife(this.scene,this.s,this.audio,t=>this.say(t),city.ground,city.footfall);
     this.gigs=new Gigs(this);this.navigation=new Navigation(this);this.hud=new Hud(this);
     this.staff=new Map();this.guest=makeActor('civilian',4);this.staff.set('clinic',this.guest);this.guest.visible=false;this.scene.add(this.guest);
     this.touch=new TouchControls(this);this.input();

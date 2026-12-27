@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import {shadeStandard} from './street-shadows.js';
 import { characterDetail } from './actors/details.js';
+import {carryUmbrella} from './actors/umbrella.js';
 import { moveBody, measureLeg, boardBody } from './actors/locomotion.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
@@ -550,6 +551,8 @@ export function animateActor(group, dt, speed, pose = 'walk') {
     }
   } else if(r.item)r.item.visible=false;
   characterDetail(r,group.userData.lowDetail||(step===0&&r.role==='civilian'&&!r.details),surfaceGrain);
+  if(r.role==='civilian'&&(group.userData.umbrella||r.rainGear))
+    carryUmbrella(group,r,step,reachHand,wristPose,surfaceGrain,streetReflection,rainFilm);
 }
 
 const gripOrigin=new THREE.Vector3(),gripHere=new THREE.Vector3();

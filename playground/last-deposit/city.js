@@ -1,3 +1,4 @@
+import {makeFootfall} from './actors/footfall.js';
 import {wheelGround} from './vehicles/ground.js';
 import {districtMaps} from './platform.js';
 import {garden,hotelExterior} from './concourse.js';
@@ -111,8 +112,25 @@ function citySectors(world,mat,leaves,glassMat,ground){
   // with collision and remain unchanged when a district unloads.
   for(const [id,q] of streetPlan(streetMap).sectors)groups.set(id,{...q});
   let lastX,lastZ,lastQ;
+  const pending=[];
+  function build(q,p){
+    q.items=makeSector(q,mat,leaves,glassMat,ground);
+    active.add(q);
+    for(const mesh of q.items){
+      mesh.visible=mesh.material!==glassMat||dist(p,q)<147;
+      world.add(mesh);
+    }
+  }
   const change=(p,quality)=>{
-    if(lastQ===quality&&Math.abs(lastX-p.x)+Math.abs(lastZ-p.z)<13)return nearby(p,quality,active);
+    const moved=Math.abs(lastX-p.x)+Math.abs(lastZ-p.z);
+    if(lastQ===quality&&moved<13){
+      if(pending.length)build(pending.pop(),p);
+      return nearby(p,quality,active);
+    }
+    // Finish nearby meshes and checkpoint jumps synchronously. During a
+    // drive, spread distant facade construction and uploads across frames.
+    const streaming=lastQ===quality&&moved<55;
+    pending.length=0;
     lastX=p.x;lastZ=p.z;lastQ=quality;
     const limit=[233,298,366][quality],cx=Math.floor(p.x/size),cz=Math.floor(p.z/size);
     for(const q of active){
@@ -125,12 +143,11 @@ function citySectors(world,mat,leaves,glassMat,ground){
     for(let i=cx-4;i<=cx+4;i++)for(let j=cz-4;j<=cz+4;j++){
       const q=groups.get(i*1000+j);
       if(!q||q.items||dist(p,q)>limit+68)continue;
-      q.items=makeSector(q,mat,leaves,glassMat,ground);
-      active.add(q);for(const mesh of q.items){
-        mesh.visible=mesh.material!==glassMat||dist(p,q)<147;
-        world.add(mesh);
-      }
+      if(streaming&&dist(p,q)>limit-25)pending.push(q);
+      else build(q,p);
     }
+    pending.sort((a,b)=>dist(p,b)-dist(p,a));
+    if(pending.length)build(pending.pop(),p);
     nearby(p,quality,active);
   };
   change.ready=()=>nearby.ready;
@@ -185,7 +202,7 @@ export async function createCity(renderer,scene){
   const {facade:mat,ground:deck,uniforms:u}=makeSurfaces({
     atlas,hotelAtlas:toTex(hotel,true),vergeField,edgeAtlas:makeEdgeAtlas(),solarAxis:new T.Vector3(),sunrise:toTex(sunrise,true),noon:toTex(noon,true),stairwell:new T.Vector4(entry.x,entry.z,Math.cos(entry.yaw),-Math.sin(entry.yaw)),lightField:lighting,asphalt:toTex(asphalt,true),normalField:toTex(normal,false),asphaltARD:toTex(asphaltARD,false),paverNormal:toTex(paverNormal,false),paving:toTex(paving,true)
   },reflection,shadows.uniforms);
-  const movingLights=roadLighting(u),props=streetProps(world),spray=tireSpray(world);
+  const movingLights=roadLighting(u),props=streetProps(world),spray=tireSpray(world,u);
   const leaves=makeFoliage(toTex(tree,true),u);
   const ground=wheelGround(surfaces);
   const update=citySectors(world,mat,leaves,makeShopGlass(u),ground),showWires=utilityLines(world,streetSamples);
@@ -264,7 +281,7 @@ export async function createCity(renderer,scene){
       #include <colorspace_fragment>
     }`});
   const sky=new T.Mesh(new T.SphereGeometry(300,36,18),skyMat);world.add(sky);
-  const rain=makeRain(lighting);world.add(rain);
+  const rain=makeRain(lighting,u,ground);world.add(rain);
   const puddle=new T.Color('#172b39'),dawn=new T.Color('#c08772'),day=new T.Color('#89a1ae');
   const nightAxis=new T.Vector3(-10,22,-7).normalize();
   const high=new T.Color('#366b99'),dark=new T.Color('#061427');
@@ -299,8 +316,8 @@ export async function createCity(renderer,scene){
     ambient.intensity=.51+morning*1.31;sun.intensity=.71+daylight*(2.86-1.17*wet);rim.intensity=.76+morning*.28;
     scene.environmentIntensity=.38+daylight*.62;
     update(player,quality);showWires(player);lightPlayer(player,daylight);
-    rain.update(time,wet,daylight,quality,renderer.domElement.height);
-    movingLights(player,cars,quality);props(player,quality);spray(player.car,wet,time,daylight,quality);
+    rain.update(time,wet,daylight,quality,renderer.domElement.height,camera);
+    movingLights(player,cars,quality);props(player,quality);spray(player,cars,wet,time,quality);
     u.clock.value=time;u.wet.value=wet;
     u.head.value.set(player.x,player.z,player.car?Math.sin(player.yaw):0,player.car?Math.cos(player.yaw):0);
     if(police)u.blueLight.value.set(police.x,police.z,Math.sin(time*14)>.1?1:0,Math.sin(time*14)<-.1?1:0);
@@ -365,7 +382,7 @@ export async function createCity(renderer,scene){
     update(p,quality);props(p,quality);
     return Promise.race([Promise.all([update.ready(),props.ready()]),new Promise(resolve=>setTimeout(resolve,450))]);
   }
-  return {world,ground,render,atlas,mat,update,setInterior,roomLight,prepareStreet,streetView,
+  return {world,ground,footfall:makeFootfall(scene,u),render,atlas,mat,update,setInterior,roomLight,prepareStreet,streetView,
     setRoom(value){room=value;if(!room)roomLight.reset();}
   };
 }

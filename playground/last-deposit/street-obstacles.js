@@ -319,16 +319,22 @@ export function poseLoose(model,shadow,motion,baseY){
   const t=hit?Math.min(hit.t,1.8):0;
   const travel=hit?1-Math.exp(-3.9*t):0;
   const tip=hit?Math.min(1,t*hit.rate):0;
-  const support=hit&&motion.rest?.[hit.sign>0?1:0];
-  const rest=support?.angle??1.54;
+  const restSide=hit&&motion.rest?.[hit.sign>0?1:0];
+  const rest=restSide?.angle??1.54;
   const elapsed=hit?max(0,t-1/hit.rate):0;
-  const tilt=hit?hit.sign*(rest*tip*tip-.16*abs(sin(elapsed*28))*Math.exp(-6*elapsed)):0;
+  // While trapped between bumper and wall, rock on the stand and lean
+  // back into the bumper. Blend out that lean as the scooter is released.
+  const pressure=hit?.pressed?1-tip:0;
+  const rock=pressure?Math.exp(-6.3*hit.age)*sin(22*hit.age):0;
+  const lean=pressure?hit.pressed*pressure*(.31*rock-.126*(1-Math.exp(-9*hit.age))):0;
+  const tilt=hit?lean+hit.sign*(rest*tip*tip-.16*abs(sin(elapsed*28))*Math.exp(-6*elapsed)):0;
   const bounce=hit?max(0,hit.lift*t-4.905*t*t):0;
   const x=motion.x+(hit?hit.dx*travel:0),z=motion.z+(hit?hit.dz*travel:0);
-  const yaw=motion.yaw+(hit?hit.twist*travel:0);
+  const yaw=motion.yaw+(hit?hit.twist*travel+.063*rock*pressure:0);
   let lift=motion.depth*abs(sin(tilt));
-  if(support){
-    const k=Math.min(24,abs(tilt)*24/rest),i=Math.min(23,Math.floor(k));
+  const support=motion.rest?.[tilt>0?1:0];
+  if(hit&&support){
+    const k=Math.min(24,abs(tilt)*24/support.angle),i=Math.min(23,Math.floor(k));
     lift=support.heights[i]*(1-k+i)+support.heights[i+1]*(k-i);
   }
   model.position.set(x,baseY+lift+bounce,z);

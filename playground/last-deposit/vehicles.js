@@ -1526,6 +1526,7 @@ export function makeCar(type='sedan',color=0x415477) {
       spec.sport?new THREE.Vector4(.874,.486,1.182,.062):new THREE.Vector4(.815,.579,1.167,.065)}
   };
   group.userData.bulbs=uniforms.bulbs.value;
+  group.userData.tread={track:spec.W-(spec.sport?.118:.115),axle:spec.axle,width:spec.sport?.118:.107};
   const material = carMaterial(uniforms,spec.sport);
   const skin = new THREE.Mesh(body,material);
   skin.name='Coachwork';
@@ -1569,7 +1570,9 @@ export function groundCar(group,ground,car,dt){
   const turn=state.angle||0;
   const moved=car.x!==x||car.z!==z||car.yaw!==yaw||seat.turn!==turn;
   if(moved){
-    support(ground,car,car.yaw,spec.W-(spec.sport?.118:.115),spec.axle,spec.radius,seat,turn,spec.sport?.118:.107);
+    const tread=group.userData.tread;
+    support(ground,car,car.yaw,tread.track,tread.axle,spec.radius,seat,turn,tread.width);
+    tread.plane=seat;
     seat.turn=turn;
     seat.x=car.x;seat.z=car.z;seat.yaw=car.yaw;
     if(seat.twist!==twist)state.angle=NaN;

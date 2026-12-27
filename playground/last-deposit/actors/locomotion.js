@@ -141,7 +141,9 @@ function placeFoot(leg,phase,r,weight,jog,stance,reach,crouch,air,landing) {
   const desiredYaw=r.yaw+r.heading;
   const straight=weight*(.77+.19*jog);
   const planted=support&&!r.airborne;
-  if(planted&&leg.support===false&&r.striking)r.strike=true;
+  if(planted&&leg.support===false&&r.striking){
+    r.strike=true;r.strikeSide=leg.sign;
+  }
   if(planted&&leg.support&&!r.freeFoot&&!r.resetFeet) {
     // Keep the plant through steering. Release only the excess if collision
     // response, a reversal or a last-moment sprint would overextend the knee.
@@ -278,7 +280,7 @@ export function moveBody(group,r,step,target,pose) {
       r.cycle=(r.cycle+error*damp(8)*(1-air)+1)%1;
     }
   }
-  r.strike=touchdown;
+  r.strike=touchdown;r.strikeSide=0;
   r.striking=step>0&&target>.39&&wasMoving&&r.landed>.13&&!r.resetFeet;
   const phase=(r.cycle-stance*.5)*TAU;
   const weightShift=cos(phase)*amount,lead=-sin(phase)*amount;
@@ -300,6 +302,8 @@ export function moveBody(group,r,step,target,pose) {
   if(r.strike&&!seated&&!down) {
     if(time-(r.lastStrike??-10)>.142) {
       controls.footstrike=(controls.footstrike||0)+1;
+      controls.strikeSide=touchdown?0:r.strikeSide;
+      controls.strikeSpeed=touchdown?6.2:r.speed;
       r.lastStrike=time;
     }
   }
@@ -323,6 +327,16 @@ export function moveBody(group,r,step,target,pose) {
   neck.rotation.set(-.62*bow+.007*breath,-.069*armWave+look*.31-.21*(r.heading-counter),lean*.52);
   head.rotation.set(.016+.013*sin(time*1.56)-.29*bow,-.036*armWave+look*.69-.20*(r.heading-counter),
     .013*sin(time*1.33)+.02*weightShift+lean*.4);
+  if(r.role==='civilian'&&!seated&&!down){
+    // Follow the source of a horn or impact, then recoil at the shoulders.
+    const turn=controls.glance||0,brace=controls.flinch||0;
+    spine.rotation.x+=.109*brace;
+    chest.rotation.y+=turn*.13;
+    neck.rotation.y+=turn*.32;head.rotation.y+=turn*.55;
+    neck.rotation.x+=.145*brace;
+    head.rotation.x+=.072*brace;
+    head.rotation.z-=turn*.047;
+  }
   if(seated) {
     hips.position.set(0,.493,r.z);hips.rotation.set(-.075,0,0);
     spine.rotation.set(.131,0,0);chest.rotation.set(-.082,0,0);
@@ -346,6 +360,10 @@ export function moveBody(group,r,step,target,pose) {
     elbow.rotation.set(-.166-.231*amount-.809*jog+.273*pump-.12*air-.24*crouch,
       -d*(.046+.18*jog),-d*(.028+.053*jog));
     hand.rotation.set(.096+.087*amount+.043*cos(phase-.35)*d*amount,d*.104,d*.044);
+    if(controls.flinch&&!seated&&!down){
+      arm.rotation.z+=d*.251*controls.flinch;
+      elbow.rotation.x-=.65*controls.flinch;
+    }
     if(seated) {
       thigh.rotation.set(-1.46,-d*.047,d*.08);
       calf.rotation.set(1.32,0,0);foot.rotation.set(.202,0,0);

@@ -1,9 +1,10 @@
 import * as T from 'three';
 import {rng} from './map.js';
+import {makeImpacts} from './weather-impacts.js';
 
 // A fixed world-space distribution wraps beyond the view. Each streak has
 // independent speed and length, with a soft, pixel-sized cross section.
-export function makeRain(lightField) {
+export function makeRain(lightField,shared,ground) {
   const geometry=new T.InstancedBufferGeometry();
   geometry.setAttribute('position',new T.Float32BufferAttribute([-1,0,0, 1,0,0, 1,1,0, -1,1,0],3));
   geometry.setIndex([0,1,2,0,2,3]);
@@ -49,10 +50,13 @@ export function makeRain(lightField) {
   const object=new T.Mesh(geometry,material);
   object.frustumCulled=false;
   object.renderOrder=4;
-  object.update=(time,wet,sun,quality,h)=>{
+  const impacts=shared&&ground?makeImpacts(object,material.uniforms,shared,ground):null;
+  object.update=(time,wet,sun,quality,h,camera)=>{
     const u=material.uniforms;
     object.visible=wet>.45;geometry.instanceCount=[1650,3500,4650][quality];
-    u.elapsed.value=time;u.amount.value=wet;u.sun.value=sun;u.scale.value=.92/h;
+    u.elapsed.value=time;u.amount.value=wet*T.MathUtils.smoothstep(wet,.45,.66);
+    u.sun.value=sun;u.scale.value=.92/h;
+    impacts?.(time,wet,quality,camera);
   };
   return object;
 }

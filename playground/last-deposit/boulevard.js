@@ -77,6 +77,7 @@ function refuge(b,r,start,end,startCross,endCross){
     const strip=(l,u,a,v,cell)=>b.quad([x+l,y+a,z],[x+l,h+a,t],[x+u,h+v,t],[x+u,y+v,z],'#ffffff',cell);
     b.quad([x,.01,z],[x,.01,t],[x,h-.014,t],[x,y-.014,z],'#ffffff',tex.face);
     strip(0,.025,-.014,0,tex.cap);strip(.025,.237,0,0,tex.cap);
+    b.curb?.(r,(z+t)*.5,x+.131,.106,(t-z)*.5,y,h);
     b.quad([x+.237,.059,z],[x+.237,.059,t],[x+.237,h,t],[x+.237,y,z],'#a1a09e',tex.face);
     if((startCross&&z-start<3.56)||(endCross&&end-t<3.56)){
       b.quad([x+.38,.075,z],[x+.38,.075,t],[x+1.02,.075,t],[x+1.02,.075,z],'#ffffff',tex.warning);

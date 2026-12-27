@@ -32,15 +32,30 @@ const common=`
     a+=dot(a,a.yzx+19.19);
     return fract((a.xx+a.yz)*a.zy);
   }
+  // One short capillary packet, perturbed in reflected light, never a
+  // painted ring. The strike moves to a new point on every local cycle.
   vec2 drops(vec2 uv){
-    vec2 id=floor(uv),v=fract(uv)-.5;
-    vec2 j=hash2(id);
-    v-=(j-.5)*.54;
-    float r=length(v)+.001;
-    float age=fract(.88*clock+j.x*8.);
-    float band=age*.34-r;
-    float wave=cos(band*147.)*(1.-smoothstep(.0,.055,abs(band)))*(1.-age);
-    return v*wave/r;
+    vec2 id=floor(uv),seed=hash2(id);
+    float t=clock*(.86+.97*seed.y)+seed.x;
+    vec2 hit=fract(seed+floor(t)*vec2(.618,.414));
+    vec2 v=fract(uv)-.5-(hit-.5)*.458;
+    float age=fract(t),r=length(v);
+    float band=r-(.245+.12*hit.x)*age*(1.79-.79*age);
+    float x=clamp(band*14.,-1.,1.);
+    float crest=x*(1.-abs(x))*(1.-abs(x))*6.75;
+    float pulse=crest*(1.-smoothstep(.045,.94,age))*smoothstep(0.,.052,age);
+    return v*(pulse/max(.007,r));
+  }
+
+  // The local frame follows the curb. Crossfade two short stretches of
+  // advected water so the texture never snaps back at the end of a run.
+  vec2 current(vec2 p,vec2 tangent,float bank){
+    vec2 dir=tangent*inversesqrt(max(1e-22,dot(tangent,tangent)));
+    vec2 uv=p*.344+vec2(.783,-.622)*bank;
+    float a=fract(clock*.418);
+    vec2 first=texture2D(normalField,uv-.284*dir*a).rg;
+    vec2 next=texture2D(normalField,uv-.284*dir*fract(a+.5)).rg;
+    return mix(first,next,smoothstep(.02,.5,abs(a-.5)))-.5;
   }
   vec3 reflection(vec3 p,vec2 distortion,float blur){
     vec4 q=mirrorVP*vec4(p,1.);
@@ -130,8 +145,18 @@ const blockFS=common+`
       float damp=wet*(.48+.4*metal+.31*repair)*(1.-smoothstep(.16,.34,grit));
       c=base*lighting*shadowing*(.64+micro*1.24+grit*.56)*(1.-.24*damp);
       if(mirrorPass<.5&&N.y>.12){
-        vec3 r=reflection(wp,slope*vec2(.051,.131),.013-metal*.01);
-        c+=r*(.04+.42*skySpec+.068*metal)*damp*mix(1.,smoothstep(.003,.066,high),metal);
+        // Only the recessed gutter strip uses this atlas row. The underside
+        // of projecting signs and vertical curb faces never pick up flow.
+        float run=0.;
+        if(px.y>208.&&px.y<384.&&wp.y<.024&&wet>.52&&d<24.){
+          vec2 along=dFdx(wp.xz)*dFdy(px.y)-dFdy(wp.xz)*dFdx(px.y);
+          vec2 water=current(wp.xz,along,(px.y-208.)*.00314);
+          run=smoothstep(.52,.95,wet)*(1.-smoothstep(12.,24.,d));
+          slope=mix(slope,water*.69,run);
+          c*=1.-.42*run;
+        }
+        vec3 r=reflection(wp,slope*vec2(.051,.131),mix(.013-metal*.01,.002,run));
+        c+=r*((.04+.42*skySpec+.068*metal)*damp+.41*run)*mix(1.,smoothstep(.003,.066,high),metal);
       }
     }else if(painted){
       vec2 uv=wp.xz;
@@ -227,13 +252,22 @@ const deckFS=common+`
     vec3 ard=texture2D(asphaltARD,st).rgb;
     vec2 grain=texture2D(normalField,st).rg-.5;
     vec2 bumps=texture2D(normalField,p/21.9).rg-.5;
-    float closeUp=1.-smoothstep(8.,38.,d);
     float field=texture2D(asphalt,p/32.).r;
     float mottling=texture2D(asphalt,p/11.+.26).r;
     float gutter=1.-smoothstep(.006,.187,abs(plot.r-.469));
     float basin=.61*field+.39*mottling+.011*gutter;
     float poolMask=smoothstep(.109,.142,basin+.095*(wet-.79)+.052*(.51-ard.b));
     poolMask*=smoothstep(.04,.68,wet)*(.41+.59*shelter);
+    // Red is signed distance from the asphalt boundary in the street map.
+    // Differentiate its isolines to follow angled streets and curb returns.
+    vec2 along=dFdx(p)*dFdy(plot.r)-dFdy(p)*dFdx(plot.r);
+    float runoff=0.;
+    if(kind==0.&&wet>.45&&d<27.){
+      float edge=abs(plot.r-.478+.016*(mottling-.085)+.007*grain.x);
+      runoff=(1.-smoothstep(.012,.052,edge))*smoothstep(.45,.93,wet)*
+             (1.-smoothstep(14.,27.,d))*smoothstep(.056,.137,field+.032);
+      poolMask=max(poolMask,.87*runoff);
+    }
     float dryRough=smoothstep(.58,.874,ard.g);
     float filmRough=mix(dryRough,.06,poolMask*wet);
     float varnish=mix(.08,.66+.34*poolMask,wet);
@@ -281,7 +315,16 @@ const deckFS=common+`
       base=vec3(.008,.034,.043);varnish=.96;
       n=(texture2D(normalField,p*vec2(.065,.31)+clock*.018).rg-.5)*.17;
     }
-    if(closeUp>.0&&wet>.53&&kind!=2.)n+=.0048*wet*closeUp*drops(p*1.9)*poolMask;
+    if(runoff>.014){
+      vec2 flow=current(p,along,(plot.r-.5)*34.);
+      n=mix(n,.081*flow+.016*grain,runoff*.9);
+    }
+    if(d<21.&&wet>.45&&kind!=2.){
+      float depth=.08+.67*poolMask+.22*runoff;
+      float rain=smoothstep(.45,.903,wet)*(1.-smoothstep(6.,21.,d));
+      vec2 ripple=drops(mat2(1.71,.94,-.94,1.71)*p);
+      n+=ripple*(.019*depth*rain*(.25+.75*shelter));
+    }
     if(mirrorPass<.5&&kind!=2.)reflected=reflection(wp,n*vec2(.58,1.42),rough);
     float spec=varnish*(.07+grazing*.78+.52*poolMask)*(.76+.24*shelter);
     if(kind==0.)spec*=1.16-.45*filmRough;
