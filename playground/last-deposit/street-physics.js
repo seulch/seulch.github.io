@@ -347,6 +347,9 @@ function fixedContact(a,car,onProp,cars){
     if(h&&!hit&&q.motion&&car&&displace(car,q.motion,h,onProp))continue;
     if(h&&(!best||h.depth>best.depth)){
       best=h;h.kind=q.kind;if(q.r)h.post=true;
+      // A grazing hit on a cylindrical fixture can rotate its normal by
+      // 90 degrees in one slice. Flat walls are already solved analytically.
+      if(car&&q.r&&!q.motion)h.surface=q;
     }
   }
   if(best)return best;
@@ -587,6 +590,28 @@ export function advanceStrike(p,dt,cars,props){
   if(h.age>=1.35)p.struck=null;
 }
 
+// The normal at the far end of a 16 cm sweep can be a full quarter
+// turn away from the first one on a thin post. Refine only a *confirmed*
+// impact. Testing just the original pair keeps the search side-effect free
+// (no double shoves, damage, or repeated street index queries).
+function firstTouch(c,oldYaw,dx,dz,surface,vehicle){
+  const pose={type:c.type,model:c.model},box={};
+  function contact(t){
+    pose.x=c.x+t*dx;pose.z=c.z+t*dz;
+    pose.yaw=oldYaw+t*(c.yaw-oldYaw);
+    carBox(pose,box);
+    return vehicle?vehicleHit(box,surface):bodyHit(box,surface)||bumperHit(box,surface);
+  }
+  if(contact(0))return;
+  let lo=0,hi=1;
+  // Keep the final error below 0.08 mm, also on bent bumper profiles.
+  for(let i=0;i<11;i++){
+    const middle=(lo+hi)*.5;
+    if(contact(middle))hi=middle;else lo=middle;
+  }
+  return hi;
+}
+
 // Integrate the whole rotating body in bounded increments. At 170 km/h
 // this still tests each 16 cm of travel, including the outer bumper arc.
 // Positional projection removes overlap separately from the velocity
@@ -596,7 +621,8 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestri
   const angular=yawRate+(c.spin||0);
   const speed=hypot(c.speed,c.slip||0);
   const steps=max(1,ceil((speed+abs(angular)*2.72)*dt/.16));
-  const slice=dt/steps,a={},otherBox={};
+  const interval=dt/steps,a={},otherBox={};
+  let slice,remaining=0,refinements=0;
   const driver=street?.p.car===c?street:null;
   const nearby=street&&nearbyPeople(street,c,3.55+speed*dt,!!driver);
   let strongest,blocked;
@@ -613,6 +639,8 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestri
     }
   }
   for(let i=0;i<steps;i++){
+    if(!remaining)refinements=0;
+    slice=remaining||interval;remaining=0;
     const ox=c.x,oz=c.z,oldYaw=c.yaw;
     // Rotate the chassis under its momentum. The driver's front wheels
     // must earn a change of direction from tire grip, including on release
@@ -628,16 +656,35 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestri
     a.x+=dx;a.z+=dz;
     let clear=false;
     for(let j=0;j<6;j++){
-      const h=fixedContact(a,c,onProp,cars);
-      if(h){resolve(h);continue;}
-      let hit=false;
-      for(const other of cars){
+      let hit=fixedContact(a,c,onProp,cars),target;
+      if(!hit)for(const other of cars){
         if(other===c||!other.active||abs(a.x-other.x)>5.5||abs(a.z-other.z)>5.5)continue;
-        const q=vehicleHit(a,carBox(other,otherBox));
-        if(!q)continue;
-        q.kind='vehicle';resolve(q,other);hit=true;break;
+        hit=vehicleHit(a,carBox(other,otherBox));
+        if(!hit)continue;
+        hit.kind='vehicle';target=other;break;
       }
-      if(hit)continue;
+      if(hit){
+        const surface=target?otherBox:hit.surface;
+        // Only the unprojected path describes actual motion. Once another
+        // constraint has shifted the pose, resolve the remaining pile-up
+        // in place. Cap splits so resting contact cannot stall a tick.
+        if(j===0&&surface&&refinements<2&&(abs(dx)+abs(dz)+abs(spin)*2.72)>.012){
+          const t=firstTouch(c,oldYaw,dx,dz,surface,!!target);
+          if(t<1){
+            remaining=slice*(1-t);slice*=t;refinements++;
+            c.x=ox+t*dx;c.z=oz+t*dz;c.yaw=oldYaw+t*(c.yaw-oldYaw);
+            if(spin){
+              const back=spin*(t-1),f=c.speed,l=c.slip||0;
+              c.speed=f*cos(back)+l*sin(back);c.slip=l*cos(back)-f*sin(back);
+            }
+            carBox(c,a);
+            const first=target?vehicleHit(a,surface):bodyHit(a,surface)||bumperHit(a,surface);
+            first.kind=hit.kind;first.post=hit.post;
+            hit=first;
+          }
+        }
+        resolve(hit,target);continue;
+      }
       for(const o of props){
         const h=pushProp(a,c,o,cars,props,propObstruction,onProp);
         if(h){resolve(h);hit=true;break;}
@@ -645,7 +692,7 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestri
       if(!hit){clear=true;break;}
     }
     if(!clear||wet(a)){
-      c.yaw=oldYaw;
+      c.x=ox;c.z=oz;c.yaw=oldYaw;
       if(clear&&hypot(dx,dz)>0){
         const len=hypot(dx,dz);
         resolve({x:ox+dx/len*a.L,z:oz+dz/len*a.L,nx:-dx/len,nz:-dz/len,depth:0,kind:'water'});
@@ -667,6 +714,9 @@ export function travel(c,dt,yawRate,cars=none,props=none,onProp,onCrash,pedestri
     }
     c.folded|=wings(a,c,cars,c,true);
     tireGrip(c,slice,pedestrian?.struck?.car===c);
+    // Spend the remainder of this same interval with the post-impact
+    // velocity. No time is lost when the first touch is near the start.
+    if(remaining)i--;
   }
   return {event:strongest,blocked};
 }

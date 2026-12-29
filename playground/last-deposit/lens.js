@@ -32,9 +32,37 @@ const blur=`
     c+=(texture2D(src,tex+stepSize*3.230769).rgb+texture2D(src,tex-stepSize*3.230769).rgb)*.070270;
     gl_FragColor=vec4(c,1.);
   }`;
+// A six-blade aperture redistributes only intense, visible light. Work on
+// the first HDR reduction before the gaussian removes the peaks. Each pair
+// of opposing blades follows the same compact, tapered point spread.
+const diffraction=`
+  varying vec2 tex;
+  uniform sampler2D src;
+  uniform vec2 pitch;
+  vec3 peak(vec2 p){
+    vec3 e=texture2D(src,p).rgb;
+    float level=dot(e,vec3(.26,.59,.15));
+    float edge=min(min(p.x,p.y),min(1.-p.x,1.-p.y));
+    return e*(smoothstep(1.37,3.54,level)*smoothstep(0.,.009,edge));
+  }
+  vec3 pairOfRays(vec2 axis){
+    vec3 c=vec3(0.);
+    for(int i=1;i<=7;i++){
+      float r=float(i);
+      vec2 d=axis*pitch*r;
+      float w=1.-r*.121;
+      c+=(peak(tex+d)+peak(tex-d))*(w*w);
+    }
+    return c;
+  }
+  void main(){
+    vec3 spread=pairOfRays(vec2(.998,.062))+pairOfRays(vec2(.445,.895))+pairOfRays(vec2(-.553,.833));
+    gl_FragColor=vec4(spread*.018,1.);
+  }`;
 const grade=`
   varying vec2 tex;
-  uniform sampler2D src,nearGlow,farGlow,depthImage;
+  uniform sampler2D src,nearGlow,farGlow,depthImage,aperture;
+  uniform float spikes;
   uniform vec2 pixel,invProj;
   uniform float cameraNear,cameraFar,exposure,ao,grain,indoor,sun,atmosphere;
   uniform vec4 airLights[6];
@@ -106,7 +134,9 @@ const grade=`
     vec3 p=viewPosition(tex);
     vec3 color=texture2D(src,tex).rgb;
     if(shutter>0.)color=expose(color,p);
-    vec3 bloom=texture2D(nearGlow,tex).rgb*.118+texture2D(farGlow,tex).rgb*.162;
+    vec3 veil=texture2D(farGlow,tex).rgb;
+    vec3 bloom=texture2D(nearGlow,tex).rgb*(.116-.031*sun)+veil*(.15-.06*sun);
+    if(spikes>.0)bloom+=texture2D(aperture,tex).rgb*spikes;
     if(ao>.0){
       vec4 incident=localLight(-p.z);
       color=color*mix(1.,incident.a,ao)+incident.rgb;
@@ -114,7 +144,7 @@ const grade=`
     if(atmosphere>.0001)color+=inScatter(p);
     if(workshop>.0)color+=workshopAir(p);
     // Local adaptation and restrained halation around overexposed emitters.
-    float avg=dot(texture2D(farGlow,tex).rgb,vec3(.22,.66,.12));
+    float avg=dot(veil,vec3(.22,.66,.12));
     color=(color+bloom)*(exposure/(1.+.2*min(avg,1.7)));
     vec2 d=tex*2.-1.;
     color*=1.-.215*smoothstep(.2,1.85,dot(d,d));
@@ -147,7 +177,8 @@ export function makeLens(renderer,street){
     uniforms:Object.fromEntries(Object.entries(data).map(([name,value])=>[name,{value}])),depthTest:false,depthWrite:false});
   const down=pass(shrink,{src:null,radius:new T.Vector2(),threshold:1});
   const gaussian=pass(blur,{src:null,stepSize:new T.Vector2()});
-  const finish=pass(grade,{src:beauty.texture,fieldSize:new T.Vector2(),irradianceImage:field.texture,nearGlow:levels[0].texture,farGlow:levels[1].texture,depthImage:beauty.depthTexture,
+  const aperture=target(type),rays=pass(diffraction,{src:levels[0].texture,pitch:new T.Vector2()});
+  const finish=pass(grade,{aperture:aperture.texture,spikes:0,src:beauty.texture,fieldSize:new T.Vector2(),irradianceImage:field.texture,nearGlow:levels[0].texture,farGlow:levels[1].texture,depthImage:beauty.depthTexture,
     pixel:new T.Vector2(),invProj:new T.Vector2(),cameraNear:.06,cameraFar:600,exposure:1,ao:1,grain:.011,indoor:0,sun:0,
     shutter:0,previousFromEye:new T.Matrix4(),subject:new T.Vector4(),
     eye:new T.Matrix4(),airLights:Array.from({length:6},()=>new T.Vector4()),atmosphere:0,workshop:0});
@@ -177,6 +208,10 @@ export function makeLens(renderer,street){
       finish.uniforms.fieldSize.value.set(field.width,field.height);
       indirect.uniforms.rays.value=quality===2?18:12;
       for(let i=0;i<2;i++)for(const rt of [temp[i],levels[i]])rt.setSize(Math.ceil(w/(i?12:4)),Math.ceil(h/(i?12:4)));
+      const active=hdr&&quality>0;
+      aperture.setSize(active?levels[0].width:1,active?levels[0].height:1);
+      rays.uniforms.pitch.value.set(1.29/aperture.width,1.29/aperture.height);
+      finish.uniforms.spikes.value=active?1:0;
     }
     renderer.setRenderTarget(beauty);renderer.render(world,camera);
     for(let i=0;i<2;i++){
@@ -185,6 +220,7 @@ export function makeLens(renderer,street){
       down.uniforms.threshold.value=i?0:hdr?.72:.53;
       down.uniforms.radius.value.set(.245/dst.width,.245/dst.height);
       draw(down,dst);
+      if(!i&&finish.uniforms.spikes.value)draw(rays,aperture);
       gaussian.uniforms.src.value=dst.texture;gaussian.uniforms.stepSize.value.set(1.4/dst.width,0);
       draw(gaussian,t);
       gaussian.uniforms.src.value=t.texture;gaussian.uniforms.stepSize.value.set(0,1.4/dst.height);

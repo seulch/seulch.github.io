@@ -199,6 +199,39 @@ const blockFS=common+skylineGLSL+`
       #include <colorspace_fragment>
       return;
     }
+    if(coord.x<-.5){
+      if(mirrorPass==1.)discard;
+      // Cast iron tree well. Use dimensions in metres so the two halves,
+      // concentric ribs and drain slots meet at the same radius.
+      vec2 p=(coord+vec2(1.5,-.5))*vec2(.91,1.49);
+      vec2 f=abs(p);
+      float r=length(p),rim=min(.455-f.x,.745-f.y);
+      float footprint=fwidth(r),aa=clamp(footprint,.0008,.019);
+      float resolved=1.-smoothstep(.008,.026,footprint);
+      float slot=abs(fract(r*22.2)-.5)*.045;
+      float bar=abs(fract(atan(f.x,max(f.y,.0001))*10.186)-.5)*.098*r;
+      float groove=min(min(slot,bar)-.008,min(rim-.021,abs(r-.319)-.018));
+      float cut=smoothstep(-aa,aa,groove);
+      float edge=(1.-smoothstep(.001,.004+aa,abs(groove)))*resolved;
+      float gap=smoothstep(.0002,.003+aa,f.x);
+      float iron=smoothstep(.292-aa,.299+aa,r)*gap;
+      float dirt=texture2D(asphalt,wp.xz*.84).r;
+      float grain=texture2D(asphalt,wp.xz*3.3).r;
+      vec3 soil=vec3(.076,.044,.021)*(.23+3.41*dirt)*(.36+.64*smoothstep(.13,.322,r));
+      vec3 metal=tint*(.76+.7*dirt+1.6*grain)*(1.-.4*wet);
+      vec3 base=mix(soil,metal*(1.-.91*mix(.37,cut,resolved))+edge*.062,iron);
+      vec4 field=irradiance(wp.xz);
+      vec3 sky=vec3(.129,.187,.252)+day*vec3(.69,.82,1.12);
+      vec3 light=sky*(.41+.73*field.a)+field.rgb*(.8-.78*day)+headlights(wp);
+      float sh=shadeAt(wp,vec3(0.,1.,0.));
+      light+=solarColor*max(0.,solarAxis.y)*day*2.21*(1.-.84*overcast);
+      vec3 lid=base*light*(.18+.82*sh);
+      float glint=pow(1.-abs(V.y),3.)*(.22+wet*.65)*iron*resolved;
+      if(glint>.018)lid+=glazing(vec3(0.,1.,0.),V,d,1.8)*glint*(1.-cut);
+      gl_FragColor=vec4(atmosphere(lid,d),1.);
+      #include <colorspace_fragment>
+      return;
+    }
     if(coord.x>3.){
       vec3 light=citySign(coord,V,N);
       float fade=smoothstep(lodDistance-93.,lodDistance-10.,d);
@@ -585,14 +618,16 @@ const deckFS=common+`
     base*=1.-.185*polished-.25*rubber-.122*shoulder;
     varnish*=1.-.22*polished+.19*shoulder;
     vec3 light=(.132+.39*L.a)*vec3(.44,.62,.94)+L.rgb*(.91-.857*day);
-    light+=day*((.79+1.54*L.a)*vec3(.76,.887,1.14)+vec3(1.,.88,.734)*solarColor*solarAxis.y*(2.68-1.62*wet)*(1.-.84*overcast));
+    // Separate skylight from the direct beam. A tower blocking the sun
+    // leaves cool light from the strip of open sky and reflected buildings.
+    vec3 skylight=day*(.72+1.53*L.a)*vec3(.65,.838,1.17);
+    vec3 beam=day*vec3(1.,.882,.727)*solarColor*(3.01-1.77*wet)*(1.-.84*overcast);
     vec3 carLight=headlights(wp);
     light+=carLight*(1.-.83*day)+emergency(wp);
     float sh=shadeAt(wp,vec3(0.,1.,0.));
-    // Sun occlusion leaves diffuse skylight. It matters most when the
-    // direct light is nearly parallel to a road at dawn or sunset.
-    float skyFill=solarWeight*(.10+.28*(1.-smoothstep(.13,.56,solarAxis.y))+.09*smoothstep(19.,67.,d));
-    sh=mix(sh,1.,skyFill);
+    float cover=clamp((1.-sh)/max(.02,solarWeight),0.,1.)*smoothstep(.001,.14,solarWeight);
+    float indirect=1.-cover*(.40-.26*overcast);
+    float bounce=1.-cover*(.26-.14*wet);
     vec2 n=grain*mix(.109,.012,poolMask)*(1.-.32*polished)+bumps*.021;
     vec3 reflected=vec3(0.);
     float rough=.001+.016*filmRough;
@@ -643,19 +678,23 @@ const deckFS=common+`
     if(mirrorPass<.5&&kind!=2.)reflected=reflection(wp,n*vec2(.58,1.42),rough);
     float spec=varnish*(.07+grazing*.78+.52*poolMask)*(.76+.24*shelter);
     if(kind==0.)spec*=(1.16-.45*filmRough)*(1.-.33*day*wet);
+    // The measured normal field modulates the direct beam independently
+    // of sky illumination. Fade fine relief toward the pixel footprint.
+    vec3 microN=normalize(vec3(-n.x*4.5,1.,n.y*4.5));
+    float cosine=mix(max(0.,solarAxis.y),max(0.,dot(microN,solarAxis)),.76*(1.-smoothstep(5.,29.,d)));
+    light=light*sh+skylight*indirect+beam*cosine*(1.-cover);
     vec3 diffuse=base*(.39+.54*mottling)*light*(1.-.44*poolMask*wet);
     // Between streetlights the soaked stone reads darker than dry paving.
     if(kind==0.&&court<=.01)diffuse*=vec3(.46,.50,.551)*(1.-gutter*.23);
     diffuse*=contact;
-    vec3 c=(diffuse+.005*L.rgb*wet)*sh+reflected*spec*(.28+sh*.72);
+    vec3 c=diffuse+.005*L.rgb*wet*sh+reflected*spec*mix(.28+sh*.72,bounce,day);
     c+=carLight*(.006+.007*wet)*(1.-.86*day);
     if(kind<1.1&&d<58.&&occluders>.001){
-      vec3 microN=normalize(vec3(-n.x*4.5,1.,n.y*4.5));
       float alpha=mix(.31+.22*filmRough,.055+.089*filmRough,wet);
       vec3 lights=lampSpec(lampA,V,microN,wp,alpha)+lampSpec(lampB,V,microN,wp,alpha);
       vec3 sunGlint=solarColor*vec3(1.,.886,.739)*lobe(microN,V,solarAxis,alpha);
-      vec3 sparkle=lights*(1.-day)*1.16+sunGlint*day*(1.82-.75*wet)*(1.-.961*overcast);
-      c+=min(vec3(3.2),sparkle)*sh*(.48+.75*wet)*(1.-smoothstep(26.,58.,d));
+      vec3 sparkle=lights*(1.-day)*1.16*sh+sunGlint*day*(2.41-.91*wet)*(1.-.961*overcast)*(1.-cover);
+      c+=min(vec3(4.5),sparkle)*(.48+.75*wet)*(1.-smoothstep(26.,58.,d));
     }
     if(kind<1.1&&wet>.12&&d<43.){
       vec2 breakup=n*vec2(5.2,24.);

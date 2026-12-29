@@ -28,7 +28,8 @@ export function articulate(geo,model){
     let index=sides.get(id);if(index!==undefined)return index;
     const t=signed(a)/(signed(a)-signed(b));
     index=count+cuts.length*6;
-    cuts.push([a,b,t]);sides.set(id,index);return index;
+    const x=position.getX(a)*(1-t)+position.getX(b)*t;
+    cuts.push([a,b,t,x]);sides.set(id,index);return index;
   }
   const tri=(a,b,c)=>indices.push(a,b,c);
   for(let i=0;i<faces.length;i+=3){
@@ -40,12 +41,30 @@ export function articulate(geo,model){
     if(u===v&&v===w){tri(a,b,c);continue;}
     const [single,left,right,top]=u===v?[c,a,b,w]:v===w?[a,b,c,u]:[b,c,a,v];
     const l=split(single,left),r=split(single,right),side=top?0:1;
-    tri(single,l+side,r+side);
-    tri(l+1-side,left,right);tri(l+1-side,right,r+1-side);
-    // The inside band curves inward just behind the wet lip margin.
-    const j=top?l:r,k=top?r:l;
-    for(let a=2;a<5;a++){
-      tri(j+a,j+a+1,k+a);tri(k+a,j+a+1,k+a+1);
+    // A source triangle can span from a moving lip straight to the
+    // cheek (17 mm on Mina). End the recessed band at the real mouth
+    // corner, not at that triangle's next vertex. Short spans also let
+    // the lips round independently during speech.
+    const x0=cuts[(l-count)/6][3],x1=cuts[(r-count)/6][3];
+    const lo=max(-1,(min(x0,x1)-mx)/radius),hi=min(1,(max(x0,x1)-mx)/radius);
+    const row=[l];
+    if(hi>lo)for(let i=-6;i<=6;i++){
+      const x=mx+(x0<x1?i:-i)*radius/6;
+      const t=(x-x0)/(x1-x0);
+      if(t<.0001||t>.9999)continue;
+      row.push(count+cuts.length*6);
+      cuts.push([l,r,t,x]);
+    }
+    row.push(r);
+    tri(l+1-side,left,right);
+    for(let i=1;i<row.length;i++){
+      const from=row[i-1],to=row[i];
+      tri(single,from+side,to+side);tri(from+1-side,right,to+1-side);
+      const j=top?from:to,k=top?to:from;
+      if(abs((cuts[(j-count)/6][3]+cuts[(k-count)/6][3])*.5-mx)>=radius)continue;
+      for(let a=2;a<5;a++){
+        tri(j+a,j+a+1,k+a);tri(k+a,j+a+1,k+a+1);
+      }
     }
   }
   for(const [key,src] of attributes){
@@ -149,6 +168,19 @@ export const faceVertex=`
     p.z+=press*(.0023*jaw.y+.0011*jaw.x);
     p.x-=uv.x*jaw.y*zone*.179*front*(1.-smoothstep(.02,.058,abs(uv.x)));
     if(lipEdge==3.||lipEdge==4.)p.z-=.0041*jaw.x*edge;
+    // Speech pulls on both sides of the face, not just the split lip
+    // seam. Lift the cheek pads on spread vowels, hollow them a little
+    // when rounding, and let a tight lower lid engage the same tissue.
+    if(portrait.y>0.&&p.y>mouth.y-.026&&p.y<portrait.z+.006){
+      float s=sign(uv.x);
+      float pull=clamp(-jaw.y+.42*eyelids.w+.21*s*response.y,-1.,1.);
+      vec2 cheek=(vec2(abs(uv.x),uv.y)-vec2(.038,.034))/vec2(.029,.026);
+      float pad=front*exp(-dot(cheek,cheek));
+      float corner=front*(1.-smoothstep(.002,.023,length(vec2(abs(uv.x)-mouth.z,uv.y))));
+      p.y+=.0046*pad*pull+corner*(.0027*pull+.0014*s*response.y-.0018*jaw.x);
+      p.z+=pad*(.0031*pull-.0012*jaw.x);
+      p.x+=s*pad*(.0016*pull+.0011*jaw.x);
+    }
     // Inner brow rises from the orbital ridge while the outer tail follows.
     vec2 brow=vec2((abs(p.x)-portrait.w)/.033,(p.y-portrait.z-.022)/.018);
     float tension=exp(-dot(brow,brow)*1.56)*front;
@@ -256,8 +288,17 @@ export const faceFragment=`
       skin=mix(skin,globe,eye*(1.-.87*corner));
       // A soft lash root sits above the moving rim. Its narrow shadow
       // falls toward the outside corner and is filtered in wider views.
+      // Show the flesh of the lower rim in front of the wet globe.
+      // The narrow band goes into shadow as the upper lid closes.
+      float ledge=(1.-smoothstep(.00014,.00118+.3*px,abs(dy-lower+.00039)))*
+        arc*detail*(1.-eyelids.z);
+      skin=mix(skin,cheek*vec3(1.04,.74,.68),ledge*.71);
       float line=dy-aperture;
       float curl=(1.-smoothstep(.0001,.00132+.21*px,abs(line-.00033)));
+      float orbitFold=line-.00355-.00124*arc+.00137*u;
+      float foldEdge=1.-smoothstep(.00015,.00136+.2*px,abs(orbitFold));
+      float padLight=1.-smoothstep(.0001,.0011+.2*px,abs(orbitFold+.00152));
+      skin*=1.+arc*detail*(1.-eyelids.z)*(.083*padLight-.239*foldEdge);
       float angle=u-line*(45.+34.*u);
       float hairs=sin(angle*77.+cos(angle*22.))*sin(angle*46.)*.5+.5;
       float tips=smoothstep(-.0006,.00045,line)*(1.-smoothstep(.00049,.00295,line));
@@ -276,7 +317,15 @@ export const faceFragment=`
       float height=p.y-mouth.y+.00129*x*x;
       float lip=1.-smoothstep(.63,1.06,length(vec2(x,height/.0092)));
       wetLip=lip*detail;
-      skin*=vec3(1.,1.-.048*lip,1.-.021*lip);
+      // Feather the photographed lip corners into the skin as the mouth
+      // stretches. Preserve the middle seam and the live inner mouth.
+      float blendEnd=smoothstep(.685,.99,abs(x))*(1.-smoothstep(.99,1.15,abs(x)))*
+        (1.-smoothstep(.001,.0054,abs(height)))*detail;
+      vec3 lipSkin=pigment(uv+vec2(0.,(.0052-height)/.312));
+      skin=mix(skin,lipSkin,blendEnd*.56);
+      float rimShade=1.-smoothstep(.0002,.0017+.19*px,abs(height));
+      float rimLight=1.-smoothstep(.00021,.0021+.18*px,abs(height+.0044));
+      skin*=vec3(1.,1.-.066*lip,1.-.037*lip)*(1.+lip*detail*(.153*rimLight-.19*rimShade));
       if(oral.x>.5){
         float band=oral.y;
         float inside=1.-smoothstep(.52,1.,abs(x));

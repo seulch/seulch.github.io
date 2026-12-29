@@ -301,6 +301,14 @@ export function freightPiers(emit){
   }
 }
 
+// Narrow full-height concrete returns along the two side streets. The
+// structural grid here follows the 6.94 m window bays, not the loading doors.
+export function freightSidePiers(emit){
+  for(const side of [-1,1])for(let i=0;i<17;i++){
+    emit(83*side,-23.47-i*6.94-3.41,.30,.145,.06,23.64);
+  }
+}
+
 // The main landmark shells, COEX planters, station opening and bridge ramps
 // are already registered in the map. Use only their exposed furniture here.
 function landmarks({places,solids},plan,box){
@@ -325,6 +333,7 @@ function landmarks({places,solids},plan,box){
   box(coex,-10.6,-2.2,3.7,2.99,.64,'sculpture plinth');
   coexDoorFrames((u,v,w,l,y,h)=>box(coex,u,v,w,l,y+h,'lobby frame'));
   freightPiers((u,v,w,l,y,h)=>box(loading,u,v,w,l,y+h,'hall pier'));
+  freightSidePiers((u,v,w,l,y,h)=>box(loading,u,v,w,l,y+h,'hall side pier'));
   box(river,4.1,-.08,.15,.18,3.65,'river sign');
   for(const site of [loading,parking]){
     const x=site===loading?0:.48,w=site===loading?16.8:13.9;

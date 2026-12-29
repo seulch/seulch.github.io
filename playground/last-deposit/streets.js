@@ -5,7 +5,7 @@ import {places,rng} from './map.js';
 import * as streetMap from './map.js';
 import {mountScooter} from './scooter-fall.js';
 import {binDeformer} from './bin-damage.js';
-import {streetPlan,poseLoose,coexDoorFrames,freightPiers} from './street-obstacles.js';
+import {streetPlan,poseLoose,coexDoorFrames,freightPiers,freightSidePiers} from './street-obstacles.js';
 
 // All the printed surfaces, from street blades to the wraparound media wall,
 // share one small atlas. Keep a margin around each cell for mip filtering.
@@ -648,6 +648,7 @@ function freightHall(b,lights){
     b.wall(x,front+s*.003,s*w,0,1.354,.033,'#34393c');
     b.wall(x,front+s*.003,s*w,0,1.39,.042,'#909189');
   });
+  freightSidePiers((x,z,w,d,y,h)=>b.box(x,z,w,d,y,h,'#607583',metal));
   b.box(0,-79,166,118,.025,23.84,shell,'#354858','#354856');
   b.box(0,-79,166.8,118.8,23.8,.62,steel,metal,'#172533');
   b.box(0,-79,166.8,118.8,8.2,.56,'#192a38',dark);
@@ -686,7 +687,6 @@ function freightHall(b,lights){
       const z=-23.47-i*6.94;
       b.wall(83.025*s,z,0,-6.86*s,8.97,10.8,'#203847');
       b.wall(83.04*s,z,0,-6.81*s,14.8,4.4,i%6?'#425e6f':'#6c8286');
-      b.box(83*s,z-3.41,.30,.145,.06,23.64,'#607583',metal);
       // The side overlooking Yeongdong-daero has a high public gallery
       // behind the mullions, broken by the cores of two service stairs.
       const core=i===3||i===9||i===14;

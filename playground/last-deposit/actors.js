@@ -326,6 +326,17 @@ function clothing(model, role, index,face,look=null) {
         vec2 profileUV=(vec2(p.z,y-1.638)/.312+.5+portrait.xy)/vec2(3.,2.);
         vec3 profilePigment=texture2D(profileMap,profileUV).rgb;
         facePigment=mix(facePigment,profilePigment,sideArea);
+        if(portrait.x==1.&&portrait.y==1.){
+          // The front scan contains a visible ear that is covered by the
+          // side-swept hair in profile. Keep that lock continuous instead
+          // of projecting the ear onto hair and stretching it over the jaw.
+          float line=.018+clamp((y-1.588)*.368,-.02,.042);
+          float curtain=smoothstep(.044,.070,abs(p.x))*(1.-smoothstep(line-.006,line+.009,p.z));
+          vec2 wave=vec2(p.z*.71-.006+.023*(y-1.643),y-1.638);
+          vec3 temple=texture2D(profileMap,((wave/.312+.5)+portrait.xy)/vec2(3.,2.)).rgb;
+          facePigment=mix(facePigment,temple,curtain);
+          sideArea=max(sideArea,curtain);
+        }
         float surfaceY=smoothstep(1.492,1.537,y);
         float side=smoothstep(.004,.042,abs(p.z+.024));
         float facing=smoothstep(.09,.52,abs(restNormal.z));
@@ -993,7 +1004,7 @@ function carry(group,rig,pose,dt) {
 // Dialogue uses its own instance of each actor, leaving the player's pose,
 // equipment and locomotion untouched. The right wrist follows the handset
 // in head space while the elbow solves against the breathing chest.
-const phoneGrip=new THREE.Vector3(),phoneAngle=new THREE.Quaternion();
+const phoneGrip=new THREE.Vector3(),phoneAngle=new THREE.Quaternion(),phoneRoll=new THREE.Quaternion();
 export function storyPose(group,play,phone){
   const rig=rigs.get(group),{Head,Neck,Chest,Spine}=rig.bones;
   const {nod,turn,lean,gesture,press}=play,mina=rig.role==='mina';
@@ -1025,8 +1036,14 @@ export function storyPose(group,play,phone){
   if(phone.parent!==Head)Head.add(phone);
   phone.position.set(-.096+.003*press,.051+.008*press,.014-.005*press);
   phone.rotation.set(-.371+.059*press,-1.238-.048*press,-.019,'YXZ');
-  phoneGrip.set(-.132+.004*press,-.028+.009*press,.055-.009*press);
-  Head.localToWorld(phoneGrip);Chest.worldToLocal(phoneGrip);
   phoneAngle.copy(Neck.quaternion).multiply(Head.quaternion);
+  // Rotate the palm around the back plate. This keeps the elbow down
+  // and the thumb opposed while the four fingers spread across the case.
+  phoneAngle.multiply(phone.quaternion);
+  phoneAngle.multiply(phoneRoll.setFromEuler(order.set(0,0,.61-.02*press,'YXZ')));
+  phoneAngle.multiply(phoneRoll.copy(phone.quaternion).invert());
+  // Express the wrist position in the receiver's moving frame.
+  phoneGrip.set(.027,-.088+.003*press,.015+.002*press);
+  phone.localToWorld(phoneGrip);Chest.worldToLocal(phoneGrip);
   reachHand(rig.sides[1],phoneGrip.x,phoneGrip.y,phoneGrip.z,-2.733-.054*press,phoneAngle);
 }

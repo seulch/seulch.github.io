@@ -6,7 +6,8 @@ import {renderRearView} from './vehicles/cockpit.js';
 import {makeFootfall} from './actors/footfall.js';
 import {wheelGround} from './vehicles/ground.js';
 import {garden,hotelExterior} from './concourse.js';
-import {exteriorShadows} from './street-shadows.js';
+import {streetLeaves} from './street-leaves.js';
+import {visibilityGLSL,exteriorShadows} from './street-shadows.js';
 import {makeEdgeAtlas} from './street-edges.js';
 import {setActorEnvironment} from './actors.js';
 import {tireSpray} from './splash.js';
@@ -273,6 +274,7 @@ export async function createCity(renderer,scene,assets){
   const landGroup=new T.Group();world.add(landGroup);
   land(landGroup,surfaces,deck);
   const tallGrass=meadow(landGroup,u);
+  const litter=streetLeaves(T,landGroup,streetPlan(streetMap),ground,u,visibilityGLSL);
   const street=new T.Mesh(new T.PlaneGeometry(6800,5400),deck(0));street.rotation.x=-Math.PI/2;world.add(street);
   const shopLight=new T.PointLight(0x89ceff,28,11);scene.add(shopLight);
   const nightLamp=new T.Color(0xffb561),whiteLamp=new T.Color(0xb1e4ff);
@@ -427,6 +429,7 @@ export async function createCity(renderer,scene,assets){
     u.displayCount.value=media.update(player,time,u.day.value);
     rain.update(time,wet,daylight,quality,renderer.domElement.height,camera);
     movingLights(player,cars,quality);props(player,quality);spray(player,cars,wet,time,quality);
+    litter(player,cars,wet,time,quality);
     u.clock.value=time;u.wet.value=wet;u.lodDistance.value=[201,266,334][quality];
     u.head.value.set(player.x,player.z,player.car?Math.sin(player.yaw):0,player.car?Math.cos(player.yaw):0);
     if(police)u.blueLight.value.set(police.x,police.z,Math.sin(time*14)>.1?1:0,Math.sin(time*14)<-.1?1:0);

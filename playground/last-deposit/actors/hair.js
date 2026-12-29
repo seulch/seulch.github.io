@@ -167,6 +167,36 @@ export function groom(source,model,head,emit,indices,start,random){
       if(random()<.62)lock(9,path,.00014+.00019*random(),lift+.0013+.0035*random(),tint*1.07,true);
     }
   }
+  // Run the front section from the actual part, back over the crown.
+  // Its roots tuck into the silhouette. Separate tapers break up the
+  // hard corner of the scan where the front and profile maps overlap.
+  if(hero||model==='tae'||long)for(const side of [-1,1]){
+    const count=long?28:hero?29:21;
+    for(let i=0;i<count;i++){
+      const u=(i+random()*.85)/count;
+      const root=long?.003:hero?.012:.021;
+      const bend=random()-.5;
+      const path=(a,d)=>{
+        const bow=sin(PI*a),v=a*a;
+        if(long){
+          // The temple section runs past the part and sweeps back over
+          // the ear. Stop at the jaw so all strands share the head bone.
+          d.set(root+side*(.019+.066*a+.015*u+.028*bow),
+            .096-.182*a+.019*bow+.023*u,
+            .119-.094*a-.068*u+.007*bow*bend);
+        }else{
+          const sweep=hero?.044:.019;
+          d.set(root+side*(.066*u+.016*a)+sweep*bow*(1-u)+.018*bend-.024*v,
+            (hero?.084:.073)+.059*a+.022*bow-.018*u+.038*bend,
+            .107-.158*v-.058*u+.027*bend);
+        }
+      };
+      const rise=(long?.0065:hero?.0064:.0058)*(.65+.72*random());
+      const tone=(long?.72:.83)+random()*.49;
+      lock(11,path,(long?.00125:.00047)+.00108*random(),rise,tone);
+      if(i%2===0)lock(10,path,.00016+.00018*random(),rise+.0015,tone*1.05,true);
+    }
+  }
   return {flow,fiber};
 }
 

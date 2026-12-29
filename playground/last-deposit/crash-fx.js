@@ -80,111 +80,184 @@ export function impactSound(sound,severity=.46,kind='vehicle',slide=0){
   if(speed>0&&!muffled)play(scrape,.012,sqrt(speed)*(.15+.31*s),steel?1.16:wood.has(kind)?.53:.81);
 }
 
-// The active street owns a single batch. Only the launch attributes change
-// on contact. Drag, gravity, the first bounce and cooling run in the shader.
+// The active street owns one batch. Origin, velocity and tint are uploaded
+// only on contact. Fine spray, body chips and hot grains have distinct drag,
+// exposed area and lifetimes. Permanent pieces use the separate street solver.
 export function makeFragments(T){
-  const n=40,geo=new T.InstancedBufferGeometry();
+  const capacity=80,geo=new T.InstancedBufferGeometry();
   geo.setAttribute('position',new T.Float32BufferAttribute([-.5,-.5,0,.5,-.5,0,-.5,.5,0,.5,.5,0],3));
   geo.setIndex([0,1,2,2,1,3]);
   const attr=name=>{
-    const a=new T.InstancedBufferAttribute(new Float32Array(n*4),4).setUsage(T.DynamicDrawUsage);
+    const a=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4).setUsage(T.DynamicDrawUsage);
     geo.setAttribute(name,a);return a;
   };
-  const origin=attr('origin'),velocity=attr('velocity'),color=attr('tint');
+  const origin=attr('origin'),velocity=attr('velocity'),color=attr('tint'),shape=attr('shape');
   const age={value:0};
   const material=new T.ShaderMaterial({
     uniforms:{age},transparent:true,depthWrite:false,toneMapped:false,
     vertexShader:`
       uniform float age;
-      attribute vec4 origin,velocity,tint;
+      attribute vec4 origin,velocity,tint,shape;
       varying vec4 shade;
       varying vec2 local;
+      varying vec3 fragmentType;
       void main(){
-        float t=max(0.,age-origin.w),duration=velocity.w;
-        float phase=t/duration;
-        bool hot=tint.w<0.;
+        float t=max(0.,age-origin.w),phase=t/velocity.w;
+        float id=shape.x,seed=shape.y;
+        bool powder=id>2.5,hot=id<.5;
         float vy=velocity.y;
         float contact=sqrt(vy*vy+19.62*origin.y);
         float rebound=max(0.,t-(vy+contact)/9.81);
-        vec3 p=origin.xyz+velocity.xyz*(t-.59*rebound);
-        p.y=rebound>0.?max(0.,rebound*(contact*.29-4.905*rebound)):p.y-4.905*t*t;
+        float travel=t-.64*rebound;
+        float drag=shape.z;
+        vec3 p=origin.xyz+velocity.xyz*((1.-exp(-drag*travel))/drag);
+        if(powder){
+          p.y=max(.105,p.y-.38*t*t);
+        }else{
+          p.y=rebound>0.?max(.005,rebound*(contact*.286-4.905*rebound)):origin.y+vy*t-4.905*t*t;
+        }
         vec4 at=modelViewMatrix*vec4(p,1.);
-        vec3 v=mat3(modelViewMatrix)*vec3(velocity.x,rebound>0.?contact*.29-9.81*rebound:vy-9.81*t,velocity.z);
+        vec3 v=velocity.xyz*exp(-drag*travel)*(rebound>0.?.36:1.);
+        v.y=rebound>0.?contact*.286-9.81*rebound:vy-9.81*t;
+        v=mat3(modelViewMatrix)*v;
         vec2 along=normalize(v.xy+vec2(.0001));
-        if(!hot){
-          float a=(24.+velocity.x*4.)*t+velocity.z*3.;
+        float width=tint.w,span,glint=1.;
+        float fade=step(origin.w,age)*(1.-smoothstep(.42,1.,phase));
+        if(powder){
+          width*=.34+.93*smoothstep(0.,1.,phase);
+          span=width*(1.29+.47*seed);
+          along=vec2(cos(seed*3.14+.47*t),sin(seed*3.14+.47*t));
+          fade*=shape.w*(.26+.74*smoothstep(0.,.119,phase));
+        }else if(hot){
+          span=min(.236,.009+length(v.xy)*.019);
+          glint=1.-.81*phase;
+          fade*=1.-smoothstep(.0,.15,rebound);
+        }else{
+          // An edge-on fragment foreshortens during its tumble and briefly
+          // flashes the sky. It lies still after its rebound has decayed.
+          float spin=min(t,(vy+1.5*contact)/9.81);
+          float a=seed*16.37+shape.w*spin;
+          float plane=sin(1.29*a+seed);
+          glint=.36+.31*abs(plane)+(id>1.5?1.36:.4)*pow(abs(plane),16.);
           along=vec2(cos(a),sin(a));
+          span=width*(1.23+1.2*seed);
+          width*=.16+.84*abs(plane);
+          fade*=1.-smoothstep(.086,.255,rebound);
         }
         vec2 across=vec2(-along.y,along.x);
-        float width=abs(tint.w),span=hot?min(.196,.039+length(v.xy)*.020):width*1.75;
         at.xy+=along*position.x*span+across*position.y*width;
         gl_Position=projectionMatrix*at;
-        local=position.xy;
-        float fade=step(origin.w,age)*(1.-smoothstep(.46,1.,phase));
-        shade=vec4(tint.rgb*(hot?1.-.53*phase:.69+.31*sin(t*40.+velocity.x)),fade);
+        local=position.xy;fragmentType=vec3(id,seed,phase);
+        shade=vec4(tint.rgb*glint,fade);
       }`,
     fragmentShader:`
       varying vec4 shade;
       varying vec2 local;
+      varying vec3 fragmentType;
+      float hash(vec2 p){
+        vec3 j=fract(vec3(p.xyx)*vec3(.1251,.1137,.1397));
+        j+=dot(j,j.yzx+15.43);
+        return fract((j.x+j.y)*j.z);
+      }
+      float cloudNoise(vec2 p){
+        vec2 a=floor(p),b=fract(p);b*=b*(3.-2.*b);
+        return mix(mix(hash(a),hash(a+vec2(1.,0.)),b.x),
+          mix(hash(a+vec2(0.,1.)),hash(a+1.),b.x),b.y);
+      }
       void main(){
-        float x=.5+local.x;
-        bool hot=shade.r>1.25;
-        float edge=hot?abs(local.y)*(1.8-1.11*x):abs(local.y+.12*local.x)+.58*abs(local.x);
-        float taper=1.-smoothstep(.21,.5,edge);
-        vec3 color=hot?shade.rgb*vec3(.62+x*.61,.19+x*.99,.09+x*x):shade.rgb;
-        gl_FragColor=vec4(color,shade.a*taper*(hot?.17+x*.83:1.));
+        float id=fragmentType.x,seed=fragmentType.y,phase=fragmentType.z;
+        float x=local.x+.5;
+        float alpha=shade.a;
+        vec3 color=shade.rgb;
+        if(id>2.5){
+          vec2 p=local*(5.2-phase*1.3)+vec2(17.*seed,phase*.56);
+          float curl=cloudNoise(p)*.71+cloudNoise(p*2.53+seed)*.34;
+          float r=length(local);
+          alpha*=(1.-smoothstep(.07,.49,r))*(.19+.98*curl)*smoothstep(.055,.53,curl);
+        }else if(id<.5){
+          float taper=1.-smoothstep(.09,.47,abs(local.y)*(1.65-.89*x));
+          color*=vec3(.46+x*.68,.22+x*.89,.11+x*x);
+          alpha*=taper*(.15+x*.85);
+        }else{
+          float edge=abs(local.y+(.47*seed-.21)*local.x)+.51*abs(local.x-.18*seed);
+          alpha*=1.-smoothstep(.27,.45,edge);
+        }
+        gl_FragColor=vec4(color,alpha);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`
   });
   const mesh=new T.Mesh(geo,material);
-  // Prepare the HDR program in the loading render without drawing sparks.
   geo.instanceCount=0;
   mesh.name='Contact fragments';mesh.frustumCulled=false;
   mesh.onAfterRender=()=>{
     if(!geo.instanceCount)mesh.visible=false;
     delete mesh.onAfterRender;
   };
-  const rand=Math.random;
+  // Keep visual detail independent of the random stream used by traffic.
+  let seedState=2903;
+  const rand=()=>((seedState=Math.imul(seedState,1664525)+1013904223>>>0)/4294967296);
   return {
     mesh,owner:null,
-    emit(group,hit,speed){
-      const s=sat(hit.severity),drag=sat((hit.slide-2)/14),kind=hit.material;
+    emit(group,hit,speed,wetness=0,daylight=1){
+      const s=sat(hit.severity),drag=sat(((hit.slide||0)-2)/14),kind=hit.material;
       if(soft.has(kind)||s<.19&&drag<.2||!Number.isFinite(hit.x+hit.z))return;
       const yaw=group.rotation.y,c=cos(yaw),d=sin(yaw);
-      const norm=max(.01,Math.hypot(hit.side,hit.forward));
-      const nx=(hit.side*c+hit.forward*d)/norm,nz=(hit.forward*c-hit.side*d)/norm;
-      const along=Math.sign((nx*c-nz*d)*speed)||1;
-      const steel=metal.has(kind),glass=isGlass(kind,s);
-      const sparks=steel?Math.floor(4*s+12*drag+7*s*drag):0;
-      const chips=Math.floor(10*s+(glass?6:0)+3*drag);
-      const count=min(n,sparks+chips);
+      // across/along point from the moving body towards the obstacle.
+      // side/forward are the *position* of the hit on that body. Using
+      // them as a normal sends an oblique burst through the struck wall.
+      const across=hit.across??hit.side,along=hit.along??hit.forward;
+      const norm=max(.01,Math.hypot(across,along));
+      const nx=(across*c+along*d)/norm,nz=(along*c-across*d)/norm;
+      const skim=Math.sign(across*speed)||1;
+      const steel=metal.has(kind),glass=isGlass(kind,s),car=kind==='vehicle';
+      const wet=sat(wetness),sun=sat(daylight);
+      const spray=Math.floor(17*sat((s-.31)/.62)+drag*3);
+      const sparks=steel?Math.floor((14*s*s+15*drag+7*s*drag)*(1-.29*wet)):0;
+      const chips=Math.floor(18*s+(glass?10:0)+4*drag+8*s*wet);
+      const count=min(capacity,spray+sparks+chips);
       if(!count)return;
-      this.owner=group;mesh.visible=true;age.value=0;this.duration=0;
+      // A moving collision plane carries both windscreens' fragments
+      // forward. Static impacts rebound wholly on the free side.
+      const carry=car?max(-8,min(8,speed*along)):0;
+      const dust=wood.has(kind)?[.274,.178,.086]:car?[.198,.213,.216]:[.396,.341,.272];
+      this.owner=group;mesh.visible=true;this.duration=0;
+      age.value=min(.05,max(.012,hit.age||0));
       mesh.position.set(hit.x,group.position.y+.018,hit.z);
       geo.instanceCount=count;
       for(let i=0;i<count;i++){
-        const hot=i<sparks,light=glass&&(i-sparks)%2===0;
-        const offset=(rand()-.5)*(.12+.44*s),lift=light?.64:.28+rand()*.21;
-        const push=.08+rand()*(.22+.64*s);
-        const tangent=(rand()-.5)*(1.9+10.8*s)+along*drag*(1.4+3.7*rand());
-        const delay=rand()*(.024+drag*.065),lifetime=hot?.145+.22*rand():.39+.44*rand();
-        this.duration=max(this.duration,delay+lifetime);
-        origin.setXYZW(i,-nz*offset+.024*nx,lift,nx*offset+.024*nz,delay);
-        velocity.setXYZW(i,nx*push-nz*tangent,(rand()-.23)*(1.32+s*3.4),nz*push+nx*tangent,lifetime);
-        if(hot)color.setXYZW(i,3.4+rand()*1.2,.51+rand()*.85,.057+rand()*.21,-.009-.011*rand());
-        else if(light)color.setXYZW(i,.68,1.05,1.45,.014+.021*rand());
+        const powder=i<spray,hot=!powder&&i<spray+sparks;
+        const light=!hot&&!powder&&(glass&&i%2===0||wet>.4&&i%3===0);
+        const wing=i%2?1:-1,seed=rand();
+        const offset=wing*(.062+(.17+.28*s)*rand());
+        const lift=powder?.18+rand()*.438:light?.53+rand()*.205:.19+rand()*.275;
+        const push=carry-(.34+rand()*(.51+2.27*s));
+        const tangent=wing*(.45+s*(1.96+rand()*(hot?14.2:powder?8.9:9.25)))+skim*drag*(2.54+5.78*rand());
+        const delay=i<2?0:rand()*(.028+drag*.061);
+        const life=powder?.419+rand()*.362:hot?.162+.221*rand():.349+.431*rand();
+        const vy=powder?.26+rand()*(1.65+s*2.7):(rand()-(hot?.37:.29))*(1.45+s*4.6);
+        const dragRate=powder?4.48+rand()*1.51:hot?1.43:.548;
+        this.duration=max(this.duration,delay+life);
+        origin.setXYZW(i,-nz*offset-.086*nx,lift,nx*offset-.086*nz,delay);
+        velocity.setXYZW(i,nx*push-nz*tangent,vy,nz*push+nx*tangent,life);
+        if(powder){
+          const tint=(.31+.69*sun)*(.74+rand()*.44);
+          color.setXYZW(i,(dust[0]*(1.-wet)+.41*wet)*tint,(dust[1]*(1.-wet)+.502*wet)*tint,
+            (dust[2]*(1.-wet)+.56*wet)*tint,.51+rand()*.87);
+        }else if(hot)color.setXYZW(i,4.7+rand()*1.8,.94+rand()*.87,.084+rand()*.29,.011+.014*rand());
+        else if(light)color.setXYZW(i,.526,.777,.984,.014+.031*rand());
         else {
-          const grey=.07+rand()*.3;
-          color.setXYZW(i,grey,grey*(wood.has(kind)?.61:1.06),grey*(wood.has(kind)?.28:1.12),.014+.022*rand());
+          const grey=.079+rand()*.253;
+          color.setXYZW(i,grey,grey*(wood.has(kind)?.61:1.06),grey*(wood.has(kind)?.28:1.12),.016+.033*rand());
         }
+        shape.setXYZW(i,powder?3:hot?0:light?2:1,seed,dragRate,powder?.268*s:(rand()-.44)*67);
       }
-      origin.needsUpdate=velocity.needsUpdate=color.needsUpdate=true;
+      origin.needsUpdate=velocity.needsUpdate=color.needsUpdate=shape.needsUpdate=true;
     },
     tick(group,dt){
       if(this.owner!==group)return;
       age.value+=dt;
-      if(!dt||age.value>=this.duration){mesh.visible=false;this.owner=null;}
+      if(!dt||age.value>=this.duration){mesh.visible=false;this.owner=null;geo.instanceCount=0;}
     }
   };
 }

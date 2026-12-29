@@ -2260,6 +2260,7 @@ export function groundCar(group,ground,car,dt){
 
 export function setCarDamage(group,marks){
   const state=motion.get(group);
+  if(!marks.length&&state.cloud?.owner===group)state.cloud.tick(group,0);
   if(state.boarding)state.pendingDamage=marks;
   else setBodywork(state,marks);
 }
@@ -2325,7 +2326,7 @@ export function updateCar(group,dt,speed,steer,braking,siren=false,collision=nul
     state.pitchRate=trim(state.pitchRate+.071*shock*forward,-1.12,1.12);
     state.leanRate=trim(state.leanRate-.099*shock*side,-1.49,1.49);
     state.heaveRate=trim(state.heaveRate-.034*shock,-.54,.4);
-    if(state.role==='player')state.cloud?.emit(group,collision,state.lastSpeed);
+    if(state.role==='player')state.cloud?.emit(group,collision,speed,rainFilm.value,vehicleDay.value);
   }
   state.contact=collision;
   state.lastSpeed=speed;

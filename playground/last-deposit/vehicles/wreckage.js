@@ -102,6 +102,10 @@ export function makeWreckage(parent,ground){
     const s=min(1,hit.loss/22),slip=min(11,hit.slide);
     const {paint}=c.model.userData.finish;
     const deflect=Math.sign((nz*sn-nx*cs)*c.speed+(nz*cs+nx*sn)*(c.slip||0));
+    // The solver has already applied both impulses. Keep the velocity
+    // of the moving contact plane on a car-to-car strike. At a wall,
+    // everything is released towards free space or along the surface.
+    const carry=hit.material==='vehicle'?max(-8,min(8,c.speed*along+(c.slip||0)*across)):0;
     const broad=abs(forward)>.75;
     if(missing){
       const dir=missing&1?1:-1,depth=dimensions(c.type).L;
@@ -110,7 +114,7 @@ export function makeWreckage(parent,ground){
       add({batch:registration(c),plate:true,life:82,w:.524,d:.126,
         x:c.x+sn*dir*depth,z:c.z+cs*dir*depth,
         y:(dir<0?.494:c.type==='van'?.483:.397)+c.model.position.y,
-        vx:cs*v-sn*.53*dir,vy:.45+random()*.67,vz:-sn*v-cs*.53*dir,
+        vx:cs*v-sn*.53*dir+nx*carry,vy:.45+random()*.67,vz:-sn*v-cs*.53*dir+nz*carry,
         yaw:c.yaw+(dir<0?PI:0),tilt:PI*.5,spin:fling*(1.77+random()*4),tumble:-2.6-random()*2.9});
     }
     const count=Math.floor((broad?17:9)*s*s+4*s+slip*.46);
@@ -118,7 +122,7 @@ export function makeWreckage(parent,ground){
     for(let i=0;i<count;i++){
       const glass=lamps&&i%3===0;
       const tang=(random()-.5)*(3.8+12.1*s)+slip*deflect*(.17+random()*.49);
-      const outward=(random()-.56)*(hit.material==='vehicle'?3.06:1.04);
+      const outward=carry-(.19+random()*(.49+1.86*s));
       const offset=(glass?.31:.24)*Math.sign(tang)+.22*(random()-.5);
       const w=glass?.021+random()*.07:.031+random()**2*(broad?.242:.123)*s;
       const tone=glass?(forward<0?0xc21e19:random()<.64?0x96adba:0xe1e7e8):

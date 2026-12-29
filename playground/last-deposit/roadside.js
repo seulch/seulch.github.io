@@ -230,13 +230,9 @@ export function streetlamp(b,p,side,transformer){
   return {start,arm,bulb,end:b.v.length};
 }
 export function treeWell(b,p,x){
-  const z=4.2;
-  b.flat(x,z,.074,.91,1.49,'#242923');
-  for(let k=-6;k<=6;k++){
-    if(Math.abs(k)<2)continue;
-    b.flat(x,z+k*.105,.079,.87,.024,'#424944');
-  }
-  for(const n of [-1,1])b.flat(x+n*.44,z,.087,.036,1.49,'#485553');
+  // Negative U selects the cast-iron grate. Keep the aperture, rim and
+  // slots on one flush plane, with no coplanar top faces or raised rails.
+  b.flat(x,4.2,.072,.91,1.49,'#505954',[-4096,0,2048,2048]);
 }
 // Group wires in short, culled spans. Attach endpoints to actual poles,
 // with a separate service drop over each narrow cross street.
