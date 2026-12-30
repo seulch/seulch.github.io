@@ -86,6 +86,35 @@ export function fleetBody(spec,style){
   return spec;
 }
 
+// Use the same lens coordinates on both sides of the street LOD switch.
+// z is added by the body builder so all these surfaces follow the curved
+// bumper and continue deforming with the grille and light mountings.
+export function fleetNose(spec){
+  const {estate,cab,van,hatch,liftback,crossover,sport}=spec;
+  const h=van?.758:.633;
+  const corners=van?[[.415,h-.114],[.797,h-.118],[.805,h+.063],[.424,h+.064]]:
+    estate?[[.347,h-.097],[.788,h-.042],[.798,h+.047],[.296,h+.05]]:
+    hatch?[[.307,h-.058],[.731,h-.12],[.789,h+.041],[.44,h+.056]]:
+    cab?[[.393,h-.067],[.783,h-.07],[.766,h+.056],[.364,h+.044]]:
+    [[.30,h-.046],[.725,h-.072],[.793,h+.047],[.399,h+.043]];
+  const path=van?[[.445,h+.04],[.771,h+.038],[.77,h-.093],[.694,h-.093]]:
+    estate?[[.342,h+.03],[.514,h+.026],[.583,h+.017],[.757,h+.017],[.682,h-.028]]:
+    hatch?[[.437,h+.035],[.362,h-.027],[.502,h-.041],[.712,h-.077]]:
+    cab?[[.406,h-.048],[.754,h-.045],[.747,h+.04]]:
+    crossover?[[.346,h+.035],[.765,h+.044],[.767,h-.081],[.71,h-.081]]:
+    liftback?[[.324,h+.041],[.642,h+.041],[.755,h+.04],[.784,h+.023]]:
+    [[.346,h-.023],[.539,h-.034],[.697,h-.039],[.727,h-.03],[.765,h+.024]];
+  const g=van?.424:estate?.455:cab?.39:sport?.572:crossover?.613:liftback?.479:.521;
+  const top=van?.781:estate?.658:cab?.676:sport?.521:crossover?.568:liftback?.363:.56;
+  const base=van?.402:estate?.366:cab?.28:spec.sill+.092;
+  const bulbs=van?[[.501,h-.029],[.624,h-.029]]:
+    estate?[[.424,h-.032],[.534,h-.022]]:
+    hatch?[[.479,h+.002],[.651,h-.017]]:
+    cab?[[.46,h+.003],[.568,h+.003],[.675,h+.003]]:
+    [[.459,h+.009],[.56,h+.008],[.661,h+.007]];
+  return {h,corners,path,base,g,top,bulbs};
+}
+
 // Reuse the body builder, so both the trim and vinyl stay attached to a
 // hinged or crushed panel. All details share the original opaque draw.
 export function fleetTrim(b,spec,materials){

@@ -9,8 +9,8 @@ import {captureFall,animateFall} from './actors/fall-pose.js';
 import {impactMotion} from './actors/impact-pose.js';
 import {updatePresence,doorReach,doorLook} from './actors/presence.js';
 import {streetShape,streetPigment,streetPortrait,witnessPose} from './actors/pedestrians.js';
-import {wearStreet,streetActivity} from './actors/streetwear.js';
-import {carryUmbrella} from './actors/umbrella.js';
+import {wearStreet,streetActivity,carryParcel} from './actors/streetwear.js';
+import {carryUmbrella,curl} from './actors/umbrella.js';
 import { moveBody, measureLeg, boardBody } from './actors/locomotion.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
@@ -638,7 +638,7 @@ export function animateActor(group, dt, speed, pose = 'walk') {
   const look=group.userData.pedestrian;
   if(look){
     if(look!==r.look){
-      r.look=look;r.resetFeet=true;
+      r.look=look;r.resetFeet=true;r.sway=undefined;r.strap=0;
       r.scale=look.height;r.width=look.height*look.width;
       r.body.parent.scale.set(r.width,look.height,look.height*look.depth);
       r.body.material=clothing(r.model,r.role,r.index,r.face,look);
@@ -706,10 +706,14 @@ export function animateActor(group, dt, speed, pose = 'walk') {
     grip[0]=max(grip[0],.135+.044*sin(1.17*r.time)+.184*r.presence.cuff);
   }
   if(r.role==='player')dressActor(r,group.userData.lowDetail,surfaceGrain,garmentStyle);
+  if(r.restHands)r.details.mesh.geometry=r.restHands;
   if(look)streetActivity(r,group.userData,step,reachHand);
   if(r.witness)protectFace(r,group.userData);
+  if(r.carryHand>=0)carryParcel(r,step,reachHand);
   if(r.role==='civilian'&&(group.userData.umbrella||r.rainGear))
     carryUmbrella(group,r,step,reachHand,wristPose,surfaceGrain,streetReflection,rainFilm);
+  if(r.carryHand>=0&&!r.rainGear?.open)curl(r,r.carryHand,1);
+  else if(r.strap>.015&&!r.witness)curl(r,r.look.drift<0?0:1,.63*r.strap);
 }
 
 const gripOrigin=new THREE.Vector3(),gripHere=new THREE.Vector3();
@@ -885,9 +889,9 @@ function protectFace(r,data){
   if(shield<.001)return;
   const rain=data.umbrella,grip=rain?(r.rainGear?.side??(r.style>.73?0:1)):-1;
   for(const [i,s] of r.sides.entries()){
-    if(i===grip)continue;
+    if(i===grip||i===r.carryHand)continue;
     const {sign:d,arm,elbow,hand,armRest}=s;
-    const leading=rain||d===high;
+    const leading=rain||r.carryHand>=0||d===high;
     const w=shield*(leading?1:palms?.96:.49+.28*variation);
     armRest[0].copy(arm.quaternion);armRest[1].copy(elbow.quaternion);armRest[2].copy(hand.quaternion);
     const spread=palms?.221+.034*variation:leading?.111+.064*variation:.19;

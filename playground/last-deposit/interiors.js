@@ -1134,7 +1134,7 @@ export async function createInteriors(scene,city,[fixtures,finishes]) {
   const baked={value:0};
   function fetchBake(id){
     if(!bakes.has(id)){
-      const texture=loader.load(new URL('./interiors/'+id+'-light.webp?v=22',import.meta.url).href);
+      const texture=loader.load(new URL('./interiors/'+id+'-light.webp?v=23',import.meta.url).href);
       texture.flipY=false;
       texture.generateMipmaps=false;
       texture.minFilter=T.LinearFilter;

@@ -145,10 +145,31 @@ function makeTrim(r){
     for(const d of [-1,1])pipe([[d*.087,1.477,.051],[d*.085,1.418,.087],[d*.073,1.281,.143]],.0035,ink,'Chest',6);
   }
   if(code.includes('S')||code.includes('L')){
-    shell([[1.356,.121,.127,-.028,.56],[1.395,.146,.158,-.036,1.01],[1.433,.131,.154,-.034,.86],
-      [1.455,.138,.152,-.028,1.13],[1.49,.102,.139,-.031,.94],[1.488,.068,.093,-.031,.69]],trim,'Chest',.87,20,.019);
-    shell([[1.052,.048,.011,.192,.8,.057],[1.071,.05,.013,.192,1,.055],[1.273,.048,.019,.176,1,.057],
-      [1.392,.052,.018,.135,.87,.042],[1.444,.046,.023,.111,1,.046]],trim,'Coat',.67,12,.005);
+    // A wrapped scarf crosses itself under the chin. The shorter end
+    // sits against the coat. The hanging end has a folded selvedge and
+    // a few loose tassels rather than a rigid square cut.
+    const d=look.drift<0?-1:1,deep=code.includes('L');
+    const bottom=1.003+.167*look.hair,width=.046+.015*look.build;
+    const tip=d*(.043+.038*look.build),depth=deep?.192:.179;
+    shell([[1.358,.094,.12,-.026,.54],[1.382,.141,.164,-.039,.75],
+      [1.402,.149,.17,-.038,1.08],[1.421,.15,.164,-.036,.93],
+      [1.438,.136,.15,-.032,.76],[1.45,.11,.122,-.03,.57]],trim,'Chest',.9,20,-d*.025);
+    shell([[1.399,.137,.15,-.032,.57],[1.429,.141,.166,-.025,.86],
+      [1.448,.135,.16,-.028,1.19],[1.462,.132,.141,-.029,.98],
+      [1.475,.107,.125,-.032,.81],[1.469,.069,.097,-.037,.61]],trim,'Chest',.91,20,d*.026);
+    if(look.id%3!==0)shell([[bottom+.084,.049,.012,depth-.01,.74,-.043*d],
+      [bottom+.117,.053,.016,depth-.012,.98,-.046*d],[1.297,.053,.02,depth-.01,.91,-.021*d],
+      [1.409,.044,.018,.126,.76,.019*d]],trim,'Coat',.62,12,-.009*d);
+    const rows=[[0,.94,.61],[.009,.97,1.04],[.019,1,.91],[.03,1,.56],[.039,.99,.99],
+      [.046,.985,.72],[.053,.99,1.13],[.082,.98,.9],[.13,.99,1.04]];
+    shell([...rows.map(([v,w,t])=>[bottom+v,width*w,.016,depth+.014-.05*v,t,tip-.04*d*v]),
+      [1.315,width,.021,depth+.004,.94,.059*d],[1.371,.054,.023,.157,.81,.048*d],
+      [1.414,.05,.022,.14,1.11,.025*d],[1.449,.045,.018,.098,.64,.012*d]],
+      trim,'Coat',.68,14,.012*d);
+    for(let k=-4;k<=4;k++){
+      const a=tip+k*width*.192,b=bottom+.002+d*k*.0023;
+      pipe([[a,b+.006,depth+.014],[a+.004*sin(k),b-.024-.008*cos(13*k),depth+.013]],.0037,trim,'Coat',1,.63);
+    }
   }
   if(code.includes('T')){
     shell([[1.125,0,0,.17],[1.164,.022,.006,.168],[1.265,.017,.007,.147],[1.409,.012,.008,.105],
@@ -169,6 +190,44 @@ function makeTrim(r){
     pipe([[-.052,1.378,-.206],[0,1.449,-.213],[.052,1.378,-.206]],.009,ink,'Chest',9);
     pipe([[-.021,1.238,-.317],[.021,1.238,-.317]],.011,metal,'Chest',2,.37);
   }
+  // Keep both arched handles and the bag in the existing clothing
+  // mesh. All points are in the wrist's bind frame, including the grip.
+  if(r.carryHand>=0){
+    const arm=r.sides[r.carryHand],bone=arm.hand.name,d=arm.sign;
+    const wrist=new V().setFromMatrixPosition(body.skeleton.boneInverses[bind(bone)].clone().invert());
+    const size=long?.89:1;
+    const x=wrist.x-d*.027*size,y=wrist.y-.063*size/.94,z=wrist.z+.004;
+    const work=look.parcel==='case',canvas=look.parcel==='canvas';
+    const tan=look.id%2?0xb89364:0xc9b48f;
+    const cloth=work?(look.id%2?0x332825:0x232a34):canvas?(look.id%2?0x728070:0xd6cdb4):tan;
+    const edge=work?0x1d1816:canvas?trim:0x715037;
+    const top=y-(work?.085:canvas?.142:.118),h=work?.289:canvas?.309:.278;
+    const w=work?.059:canvas?.084:.077,l=work?.202:canvas?.169:.152;
+    const panel=(rows,c,shape=.32,n=16)=>shell(rows.map(([b,u,v,t,dx=0,dz=0])=>
+      [top-b,w*u,l*v,z+dz,t,x+d*dx]),c,bone,shape,n);
+    panel([[h+.002,0,0,.4],[h,.89,.938,.62],[h-.014,1,1,.94],[h*.48,canvas?1.09:1,1,1.06],
+      [.017,work?1:canvas?.66:.87,.99,.83],[.003,work?.92:canvas?.56:.84,.98,1.03],
+      [0,work?.83:canvas?.47:.76,.945,.76],[.032,.66,.932,.33],[.04,0,0,.21]],cloth,canvas?.56:.25);
+    // Looped tape straps, or rolled leather handles with brass keepers.
+    for(const side of [-1,1]){
+      const at=x+side*w*(work?.79:canvas?.69:.87);
+      for(const end of [-1,1]){
+        const v=z+end*l*.53;
+        pipe([[at,top-.034,v],[at,top+.01,v],[x+side*.02,y-.021,z+end*.057],
+          [x+side*.005,y,z+end*.031],[x+side*.004,y,z]],work?.0076:canvas?.008:.0043,edge,bone,7,canvas?.43:1);
+        if(work)pipe([[at,top-.014,v],[at,top-.025,v]],.009,metal,bone,1);
+      }
+    }
+    if(work){
+      panel([[.179,.02,.81,.5,w+.005],[.167,.112,.88,.9,w+.005],[.071,.078,.87,1.18,w+.005],
+        [.062,.02,.81,.75,w+.005]],cloth);
+      pipe([[x+d*(w+.013),top-.112,z-.019],[x+d*(w+.013),top-.112,z+.019]],.009,metal,bone,2);
+    }else{
+      // Folded base and contrasting sewn strip break up the flat panels.
+      panel([[h-.061,canvas?1.056:1.018,1.013,.94],[h-.018,1.027,1.013,.73]],edge,canvas?.56:.25);
+      if(canvas)panel([[.073,.035,.154,1,w*.885],[.044,.035,.154,.89,w*.806]],0xe0d1b6);
+    }
+  }
   if(!ix.length)return null;
   const g=new T.BufferGeometry();
   g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
@@ -183,8 +242,11 @@ export function wearStreet(r,data,pose,surfaceGrain){
   const near=data.streetDistance<32||data.streetDistance===undefined;
   let mesh=r.streetMesh;
   if(mesh)mesh.visible=false;
+  r.carryHand=-1;
   if(!near||pose==='sit')return;
-  const key=r.look.id;
+  // The canopy uses the other hand, even as it opens or folds.
+  if(r.look.parcel&&pose==='walk')r.carryHand=data.rainSide>0?1:0;
+  const key=3*r.look.id+r.carryHand+1;
   if(!cache.has(key))cache.set(key,makeTrim(r));
   const geo=cache.get(key);
   if(!geo){mesh?.removeFromParent();return;}
@@ -218,7 +280,42 @@ function handset(){
   return phone.clone();
 }
 
+const bodyQ=new T.Quaternion(),swingQ=new T.Quaternion(),turn=new T.Euler();
+export function carryParcel(r,dt,reachHand){
+  const side=r.sides[r.carryHand],d=side.sign;
+  const stride=Math.min(1,r.speed/1.3),work=r.look.parcel==='case';
+  const phase=r.cycle*PI*2-1.7;
+  const swing=d*sin(phase)*stride;
+  // Weight shortens the swing. The bag lags the direction change rather
+  // than following the elbow's rotation above the waist.
+  const goal=swing*(work?.135:.231)-.066*r.accel;
+  r.sway=T.MathUtils.lerp(r.sway??goal,goal,dt?1-Math.exp(-dt*9):1);
+  const {Pelvis,Spine,Chest}=r.bones;
+  Chest.rotation.z-=d*.031;
+  reachHand(side,d*(work?.323:.354),-.349+.023*swing*swing,.025+.104*swing,0,null,.32);
+  bodyQ.copy(Pelvis.quaternion).multiply(Spine.quaternion).multiply(Chest.quaternion)
+    .multiply(side.arm.quaternion).multiply(side.elbow.quaternion).invert();
+  swingQ.setFromEuler(turn.set(r.sway,-.086*d,d*(.049+.032*stride*cos(phase-.45)),'YXZ'));
+  side.hand.quaternion.copy(bodyQ).multiply(swingQ);
+}
 export function streetActivity(r,data,step,reachHand){
+  // A hand occasionally catches the backpack strap on a walking beat.
+  // Release it before a startle or sprint so the protective pose can lead.
+  const backpack=r.look.code.includes('B')&&!data.umbrella&&!r.rainGear?.open&&r.pose==='walk';
+  if(backpack){
+    const ease=T.MathUtils.smoothstep;
+    const t=r.time+r.look.gesture,hold=ease(sin(t*.64),-.41,.095);
+    const room=(1-ease(data.streetDistance||0,21,29))*(1-ease(r.speed,1.9,3.3));
+    const goal=hold*room*(1-min(1,(data.flinch||0)+abs(data.glance||0)));
+    const up=r.strap=T.MathUtils.lerp(r.strap??goal,goal,step?1-Math.exp(-step*(goal>0?11:23)):1);
+    if(up>.002){
+      const side=r.sides[r.look.drift<0?0:1],{arm,elbow,hand,armRest}=side;
+      armRest[0].copy(arm.quaternion);armRest[1].copy(elbow.quaternion);armRest[2].copy(hand.quaternion);
+      reachHand(side,side.sign*.162,.001+.011*sin(t*2.1),.152,-3.32,null,.89);
+      arm.quaternion.slerp(armRest[0],1-up);elbow.quaternion.slerp(armRest[1],1-up);
+      hand.quaternion.slerp(armRest[2],1-up);
+    }
+  }else r.strap=0;
   const use=r.look.code.includes('P')&&!data.umbrella&&!data.fallPose&&r.pose==='walk'&&
     (data.streetDistance??0)<32;
   if(r.phone)r.phone.visible=false;

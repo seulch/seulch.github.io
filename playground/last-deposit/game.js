@@ -13,6 +13,8 @@ import {chapters,endings} from './story.js';
 import {save,mission,nightTime,wetness,money,weapons,wallClock,names} from './session.js';
 import {offset,places,dist,clamp,blend,delta,nearestPlace} from './map.js';
 import {Hud} from './hud.js';
+import {DistantTraffic} from './distant-traffic.js';
+import {avenueCars} from './avenue-cars.js';
 import {TouchControls} from './touch.js';
 import {FollowCamera} from './follow.js';
 import {cycleCamera} from './vehicles/camera-modes.js';
@@ -40,6 +42,8 @@ export class Game{
     this.dress=await dressStreets(city.world,city.mat.uniforms);
     this.rooms=await createInteriors(this.scene,city,assets.rooms);
     this.life=new StreetLife(this.scene,this.s,this.audio,t=>this.say(t),city.ground,city.footfall);
+    this.life.distant=new DistantTraffic();
+    this.life.showAvenues=avenueCars(T,this.life.group,city.mat.uniforms);
     this.life.onTransferInterrupted=()=>this.checkpoint();
     this.gigs=new Gigs(this);this.navigation=new Navigation(this);this.hud=new Hud(this);
     this.staff=new Map();this.guest=makeActor('civilian',4);this.staff.set('clinic',this.guest);this.guest.visible=false;this.scene.add(this.guest);

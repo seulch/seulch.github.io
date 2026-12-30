@@ -587,6 +587,7 @@ export class StreetLife{
   }
   traffic(dt){
     this.flow.frame++;
+    this.distant?.tick(this,dt);
     this.flow.refresh(this);
     for(const c of this.flow.pool){
       if(!c.active||c.task!=='traffic'||c.recover>0||c.disabled||c.stranded)continue;
@@ -995,6 +996,7 @@ export class StreetLife{
         w.shadow.visible=w.model.visible;
       }
     }
+    this.showAvenues?.(this,quality);
     this.steam(this.cars,p,dt,quality);
     this.wreckage.tick(this.cars,p,dt);
     this.contacts.update(false,dt,rain,quality);

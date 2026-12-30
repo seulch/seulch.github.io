@@ -68,7 +68,9 @@ A near head-on collision spreads the force across the overlapping bumper faces. 
 
 After a spin, [traffic drivers](traffic.js) check the lanes near their wheels before trying to rejoin. A stranded driver waits with the hazards on. Severe impacts can disable an ordinary traffic car. It coasts to a stop, stays solid and cannot be driven. The car can clear once you leave the area. A mission pickup keeps its reserved parking space.
 
-The [street fleet](vehicles/fleet.js) includes crossovers and liftbacks. Their different roof heights affect the chase camera. They share the existing save format.
+The [street fleet](vehicles/fleet.js) includes crossovers and liftbacks. Headlamps and brake lights stay visible as cars move away, with [reflections](avenue-cars.js) on wet roads. Their different roof heights affect the chase camera. They share the existing save format.
+
+On broad streets, [distant traffic](distant-traffic.js) follows the mapped carriageways and queues at red lights. As an approaching car enters the nearby simulation, it can take a departing car’s slot. The game checks the space for people, vehicles and obstacles before the handoff. Only nearby cars take part in crashes. On High, the game tracks up to 40 ordinary traffic cars with full physics, with lighter traffic animation extending to about 416 metres.
 
 Traffic follows the painted lanes, including the bus corridor and merges where a road changes width. Drivers watch the queue ahead, give way to cross traffic and follow the same signal phases that light the junctions. Drivers brake when someone steps into their path. A late crossing can still lead to contact. The bumper can knock the player sideways, interrupt movement and cause injury. The driver brakes as the player regains their footing. The game checks for walls and other obstacles during that movement.
 
@@ -82,7 +84,7 @@ Police look for a clear approach lane before a cruiser appears. The check includ
 
 Patrol cars brake before an officer steps out through an unobstructed door. Officers and guards check parked cars and fallen objects as they move, and can go around a row of vehicles.
 
-Nearby pedestrians watch for traffic in both directions, including reversing or skidding cars. They slow down, step away from an approaching bumper and leave more space for open umbrellas. A horn draws glances. A hard crash between two cars can make bystanders turn toward the sound, brace and run. Someone who sees the player aiming a weapon can back away. A short pause between reactions keeps the same crash from repeatedly startling the crowd. If a vehicle strikes someone, the direction of contact and nearby obstacles guide their fall. A released umbrella moves separately.
+Commuters carry shopping bags, briefcases and backpacks. Their hand positions and arm swings follow what they carry. Nearby pedestrians watch for traffic in both directions, including reversing or skidding cars. They slow down, step away from an approaching bumper and leave more space for open umbrellas. A horn draws glances. A hard crash between two cars can make bystanders turn toward the sound, brace and run. Someone who sees the player aiming a weapon can back away. A short pause between reactions keeps the same crash from repeatedly startling the crowd. If a vehicle strikes someone, the direction of contact and nearby obstacles guide their fall. A released umbrella moves separately.
 
 [Forecourts](forecourts.js) include planters with seating, district maps and small kiosks. They are scenery with solid footprints. The district maps show nearby streets, and the kiosks have no shop menus.
 
@@ -137,6 +139,8 @@ GitHub Pages serves the committed `runtime.min.js`. After editing the game, run 
 Starting play fetches character rigs, textures, terrain and interior finishes in parallel. The district map pair is chosen after the renderer reports the hardware texture limit. The first loading counter tracks decoded assets. The next three stages cover street setup and preparing the indoor and outdoor renderers.
 
 Run `npm test` in this directory with Node 22.12 or newer. The tests cover acceleration and stopping at several frame rates, passenger and driver approaches, camera recentering, oblique and reverse impacts, wheel contact on curbs, vehicle clearance, damage persistence, guardrail bends and doorway clearance, lane marking placement, lamp failure, pedestrian passing and traffic reactions, street furniture, the district scale, roads, all directed journeys between story stops, collisions, chapter structure, time limits, checkpoint validation, prop decoding, atlas integrity and release URLs. For a browser check, drive from the garage to the apartment, try an interior, use both map views, escape a pursuit, switch cars, and export and restore a checkpoint.
+
+The [traffic tests](tests/distant-traffic.test.js) check handoffs into the nearby fleet at all three detail levels. They drive into approaching cars at 15, 30, 60 and 120 simulation steps per second, in both gears, with centre and offset hits. Each test checks for contact, momentum transfer and separation.
 
 Run `node tools/check-street-impacts.mjs` for the longer curbside test. It approaches each loose street object from 24 directions using a sedan in drive and a van in reverse. It varies the speed and simulation rate, skips blocked starting positions and reports the first overlap of 1 mm or more. It checks the car body and plate, nearby street geometry and the changing footprints of the displaced objects. This samples the simulation, so it cannot establish that every possible crash is clear.
 

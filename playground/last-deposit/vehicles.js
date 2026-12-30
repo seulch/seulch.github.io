@@ -1,5 +1,5 @@
 import {dimensions} from './collision.js';
-import {coachwork,validFleet,fleetStyle,fleetBody,fleetPaint,fleetTrim,fleetLabels,fleetPlate,deliverySide,cabLight} from './vehicles/fleet.js';
+import {coachwork,fleetNose,validFleet,fleetStyle,fleetBody,fleetPaint,fleetTrim,fleetLabels,fleetPlate,deliverySide,cabLight} from './vehicles/fleet.js';
 import {support} from './vehicles/ground.js';
 import {contact as tireContact} from './vehicles/scrub.js';
 import {registerCabin,windowOpticsGLSL,windscreenEdges,rearScreenEdges} from './vehicles/cockpit.js';
@@ -37,6 +37,7 @@ const finishes = (color, roughness = .46, metal = .2, paint = 0, light = 0) =>
 
 const paint = finishes(0xffffff, .218, .59, 1);
 const glass = finishes(0x071522, .132, .31, -1);
+const farScreen=finishes(0x0b171d,.098,.14,-.81);
 const backlight = finishes(0x0d1c1d,.112,.26,-1.25);
 const windscreen = finishes(0x0b1921,.083,.15,-2);
 const doorGlass = finishes(0x081820,.108,.23,-3);
@@ -289,7 +290,7 @@ const badges = { hero:'D U S K   G T', sedan:'M I R A E   S', taxi:'M I R A E   
 const carNames = Object.keys(numbers);
 const plateRect = name => [128, 5 + carNames.indexOf(name) * 83, 353, 76];
 const badgeRect = name => [505, 5 + carNames.indexOf(name) * 43, 300, 40];
-const policeRect = [509,270,490,95], taxiRect = [510,386,256,92];
+const policeRect = [509,270,490,95], taxiRect = [510,386,125,92],cityCabRect=[641,386,125,92];
 let atlas, waterMap;
 
 // Packed, repeatable surface relief. R/G store normals, B a droplet mask,
@@ -392,7 +393,16 @@ function carAtlas() {
     label(badgeRect(name),badges[name],'#eeeef3','#10141b',31);
   });
   label(policeRect,'경 찰   POLICE','#fff','#0d54ad',72);
-  label(taxiRect,'TAXI','#152030','#ffe7a4',84);
+  label(taxiRect,'택시','#152030','#ffe7a4',66);
+  const [tx,ty,tw,th]=cityCabRect;
+  ctx.save();
+  ctx.translate(tx,ty);ctx.scale(1,2);
+  ctx.fillStyle='#20232a';ctx.fillRect(0,0,tw,th/2);
+  ctx.fillStyle='#f5f1e7';ctx.font='900 25px "Apple SD Gothic Neo",sans-serif';
+  ctx.fillText('서울택시',tw/2,17,107);
+  ctx.fillStyle='#ffb72e';ctx.font='bold 10px Arial,sans-serif';
+  ctx.fillText('S E O U L   T A X I',tw/2,35,103);
+  ctx.restore();
   fleetLabels(ctx,label);
   dashImprint(ctx);
   instruments(ctx);
@@ -489,7 +499,7 @@ function carMaterial(uniforms,sport,glazing=false) {
       shader.fragmentShader
         .replace('#include <map_fragment>', `
           // These UVs carry windscreen edge distances instead of paint.
-          if(abs(vPart.z+2.)>.1&&abs(vPart.z+1.25)>.04){
+          if(abs(vPart.z+2.)>.1&&abs(vPart.z+1.25)>.04&&abs(vPart.z+.81)>.02){
             #include <map_fragment>
           }
         `)
@@ -790,6 +800,26 @@ function carMaterial(uniforms,sport,glazing=false) {
             outgoingLight+=vec3(.215,.008,.007)*(.533+.28*ridges)*(.46+.54*driveLights);
             outgoingLight*=.83+.14*ridges+.23*topLip;
           }
+          if(vPart.z<-.7&&vPart.z> -1.1) {
+            // Dark interior under a reflected skyline. The headrests and
+            // sun band stay visible after the occupants are beyond range.
+            outgoingLight*=.53;
+            if(vPart.z>-.9){
+              float x=abs(vPanel.x),y=vMapUv.y;
+              float driver=step(0.,vPanel.x)*interior.x;
+              float back=abs(x-.378);
+              float head=length(vec2(back*1.29,(y-.64+.056*driver)*.63));
+              float seat=1.-smoothstep(.115,.19,head);
+              seat=max(seat,smoothstep(.60,.79,y)*(1.-smoothstep(.167,.266,back)));
+              float post=smoothstep(.87,.996,vMapUv.x);
+              float shade=1.-smoothstep(.03,.28,y);
+              float dash=smoothstep(.76,.97,y);
+              float rearView=1.-smoothstep(.085,.14,max(x,abs(y-.208)*1.55));
+              outgoingLight*=.98-.155*seat;
+              outgoingLight*=1.-.55*max(max(post,rearView),max(shade,dash));
+              outgoingLight+=vec3(.004,.006,.007)*(1.-seat)*(1.-post)*vehicleDay;
+            }
+          }
           if(windowPane) {
             float clearPane=1.-step(.14,abs(vPart.z+2.));
             float sidePane=1.-step(.14,abs(vPart.z+3.));
@@ -814,9 +844,12 @@ function carMaterial(uniforms,sport,glazing=false) {
                 diffuseColor.a=max(.79,diffuseColor.a);
                 outgoingLight*=vec3(.759,.868,.819);
               }
-              // At distance the darkened cabin masks the transition to simple traffic.
-              float distanceFade=smoothstep(11.5,16.6,length(vViewPosition));
-              diffuseColor.a=mix(diffuseColor.a,.94,distanceFade);
+              // Hide the occupants' LOD switch through the cabin panes only.
+              // A headlamp or brake-light lens stays clear at every distance.
+              if(vPart.z> -4.5){
+                float distanceFade=smoothstep(11.5,16.6,length(vViewPosition));
+                diffuseColor.a=mix(diffuseColor.a,.94,distanceFade);
+              }
             } else {
               diffuseColor.a=.20+.08*edge;
               outgoingLight=vec3(.003,.009,.013);
@@ -1469,8 +1502,8 @@ function details(b,spec,panes) {
   }
   b.section(panel.grille);
   // A graphite grille surround, nested intakes and body-coloured splitter.
-  const g = van?.62:sport?.572:crossover?.613:liftback?.479:.521, bottom = sill+.092;
-  const grilleH = van?.726:sport?.521:crossover?.568:liftback?.363:.56;
+  const signature=fleetNose(spec);
+  const {g,base:bottom,top:grilleH,h,corners:front,path:day,bulbs}=signature;
   for (const [d,mat,pad] of [[.009,sport?satin:chrome,.022],[.012,gap,0]]) {
     fascia(1,[[-g*.83-pad,bottom-pad],[g*.83+pad,bottom-pad],
       [g+pad,grilleH+pad],[-g-pad,grilleH+pad]],d,mat);
@@ -1487,19 +1520,57 @@ function details(b,spec,panes) {
     b.box(0,.306,L+.021,.802,.01,.012,graphite);
     b.box(0,.657,L+.018,.696,.051,.019,smoked);
     b.box(0,.674,L+.033,.694,.012,.008,led);
+  }else if(spec.estate){
+    // Strong shoulder spanning both pockets. Bright leading bevels on
+    // a recessed matrix of short vanes catch the sky, not the road.
+    for(let i=-7;i<=7;i++){
+      const x=i*.051;
+      b.box(x,.508,L+.018,.019,.256,.012,graphite);
+      b.box(x+.004,.507,L+.027,.005,.252,.005,brushed);
+    }
+    b.box(0,.655,L+.022,.861,.017,.017,chrome);
+    b.box(0,.546,L+.028,.184,.058,.013,satin);
+    decal(1,0,.544,L+.04,.154,.028,plate,badgeRect(type));
+    fascia(1,[[-.626,.213],[.626,.213],[.581,.306],[-.581,.306]],.019,black);
+    b.box(0,.234,L+.022,1.21,.015,.013,brushed);
+  }else if(van){
+    for(let k=0;k<4;k++){
+      const y=.437+k*.091;
+      b.box(0,y,L+.018,.703+k*.031,.039,.013,graphite);
+      b.box(0,y+.01,L+.029,.703+k*.031,.009,.012,brushed);
+    }
+    fascia(1,[[-.74,.253],[.74,.253],[.78,.424],[-.78,.424]],.012,graphite);
+    b.box(0,.347,L+.021,1.081,.071,.013,black);
+    b.box(0,.768,L+.031,.793,.017,.016,brushed);
+  }else if(hatch){
+    for(let i=0;i<4;i++){
+      const w=lerp(.477,.551,i/3);
+      b.box(0,.266+i*.071,L+.021,w*1.916,.027,.012,black);
+      b.box(0,.275+i*.071,L+.028,w*1.911,.004,.006,brushed);
+    }
+    b.box(0,.248,L+.034,.909,.015,.012,reflector);
   }else if(spec.cab){
-    for(let i=-9;i<=9;i++)b.box(i*.044,(bottom+grilleH)/2,L+.016,.009,grilleH-bottom-.005,.014,chrome);
+    for(let i=-8;i<=8;i++)b.box(i*.038,(bottom+grilleH)/2,L+.016,.009,grilleH-bottom-.005,.014,chrome);
   }else for(let i=1;i<7;i++) {
     const w=lerp(g*.83,g,i/7);
     b.box(0,lerp(bottom,grilleH,i/7),L+.014,w*1.934,.012,.008,satin);
   }
   for (const s of [-1,1]) {
     b.section(panel.trim);
-    const intake = crossover?[[.583,bottom],[.781,bottom+.012],[.783,.552],[.666,.552]]:
+    const intake = van?[[.584,.459],[.773,.459],[.772,.607],[.584,.607]]:
+      spec.estate?[[.532,.257],[.782,.267],[.749,.456],[.65,.432]]:
+      spec.cab?[[.491,.273],[.776,.273],[.76,.467],[.563,.404]]:
+      crossover?[[.583,bottom],[.781,bottom+.012],[.783,.552],[.666,.552]]:
       liftback?[[.634,.306],[.77,.322],[.78,.532],[.733,.528]]:[[.571,bottom],[.771,bottom+.009],[.787,.468],[.639,.455]];
     const orient = points => s>0 ? points : points.map(([x,y])=>[-x,y]).reverse();
     fascia(1,orient(intake),.012,black);
-    if(crossover||liftback){
+    if(spec.estate||van||spec.cab){
+      const y=van?.512:spec.estate?.317:.338;
+      b.box(s*.683,y,L+.028,van?.132:.145,.045,.018,optic);
+      b.box(s*.683,y+.013,L+.042,.123,.009,.008,van?brushed:led);
+      if(spec.estate)b.line([[s*.553,.315,L+.029],[s*.658,.454,L+.026],[s*.764,.479,L+.024]],.011,brushed);
+      if(spec.cab)b.line([[s*.514,.279,L+.024],[s*.752,.279,L+.024],[s*.764,.453,L+.024]],.009,chrome);
+    }else if(crossover||liftback){
       const x=crossover?.744:.762;
       b.line([[s*x,.351,L+.028],[s*x,.515,L+.028],[s*(x-.025),.539,L+.028]],crossover?.014:.006,crossover?led:satin);
       b.line([[s*(x-.039),.351,L+.025],[s*(x-.039),.501,L+.025]],.008,brushed);
@@ -1512,20 +1583,21 @@ function details(b,spec,panes) {
     }
     b.section(panel.lamp);
     panes.section(panel.lamp);
-    const h = van?.758:.633;
-    const front = [[.30,h-.046],[.725,h-.072],[.793,h+.047],[.399,h+.043]];
     fascia(1,orient(front),.019,smoked);
     const guide=(points,r,material,depth,end=-1)=>
       b.line(points.map(([x,y])=>[s*x,y,end*(L+depth)]),r,material);
-    const day = crossover?[[.346,h+.035],[.765,h+.044],[.767,h-.081],[.71,h-.081]]:
-      liftback?[[.324,h+.041],[.642,h+.041],[.755,h+.04],[.784,h+.023]]:[[.346,h-.023],[.539,h-.034],[.697,h-.039],[.727,h-.03],[.765,h+.024]];
+    if(van){
+      guide([[.691,h-.029],[.746,h-.029]],.024,ochre,.035,1);
+      guide([[.487,h-.08],[.662,h-.08]],.009,brushed,.042,1);
+    }
+    if(spec.estate)guide([[.608,h-.019],[.677,h-.013]],.009,prism,.042,1);
     guide(day,.017,graphite,.031,1);
     guide(day,.0095,led,.043,1);
-    // Three recessed, concentric projector bowls. Thin glass over the entire
+    // Recessed, concentric projector bowls. Thin glass over the entire
     // aperture catches long building highlights without washing out the dark gaps.
     b.section(panel.bowl);
-    for(let i=0;i<3;i++){
-      const x=s*(.459+i*.101),y=h+.009-.001*i;
+    for(let i=0;i<bulbs.length;i++){
+      const [centre,y]=bulbs[i],x=s*centre;
       const ring=(w,r,d)=>Array.from({length:15},(_,k)=>{
         const a=k*PI/7;
         return [x+w*cos(a),y+r*sin(a),L+d];
@@ -1632,7 +1704,7 @@ function details(b,spec,panes) {
   b.box(0,sill+.028,L-.009,1.61,.048,.114,black);
   b.box(0,sill+.027,L+.052,1.52,.014,.014,hero?cyan:satin);
   b.section(panel.frame);
-  if (sport) {
+  if (sport&&!hatch) {
     fascia(1,[[-.275,.572],[.275,.572],[.326,.671],[-.326,.671]],.012,black);
     b.box(0,.647,L+.021,.577,.008,.012,satin);
     decal(1,0,.613,L+.025,.206,.034,plate,badgeRect(type));
@@ -1842,11 +1914,10 @@ function service(b,spec) {
       b.sideStrip(zs.map(z=>[side(z,.166),side(z,.195)]),ochre,s<0,spec,s);
       b.hinged(s,()=>b.grid([.449,.198].map(y=>[side(.348+s*.509,y),side(.348-s*.509,y)]),plate,true,policeRect));
     } else {
-      b.sideStrip(zs.map(z=>[side(z,.096),side(z,.152)]),black,s<0,spec,s);
-      for (let i=-10;i<11;i++) {
-        const tile=()=>b.box(s*(W+.015),.794,i*.088,.009,.041,.044,plate);
-        b.hinged(i*.088>spec.door.rear?s:2*s,tile);
-      }
+      b.sideStrip(zs.map(z=>[side(z,.099),side(z,.127)]),black,s<0,spec,s);
+      b.sideStrip(zs.map(z=>[side(z,.132),side(z,.14)]),plate,s<0,spec,s);
+      b.hinged(s,()=>b.grid([.444,.511,.595,.666].map((y,i)=>
+        [1,.5,0,-.5,-1].map(t=>[s*(W-([.025,.021,.012,.006][i])),y,.38+s*t*.286])),plate,true,cityCabRect));
     }
   }
 }
@@ -1994,7 +2065,7 @@ function contactPatch({W,L,axle}) {
 const tireProxy = new THREE.CylinderGeometry(1,1,1,12);
 const hubProxy = new THREE.CircleGeometry(1,10);
 function distant(spec) {
-  const b = new Shell();
+  const b = new Shell(),signature=fleetNose(spec);
   const {L,W,sill,top,crown:h,sport,van,width,radius:r,axle,type} = spec;
   const rear=spec.rearBase??(van?-L+.06:sport?-1.95:-1.77), front=van?2.03:1.2;
   const a=spec.rearCrown??(van?rear+.16:sport?-.764:-.92), c=van?1.13:sport?.26:.35;
@@ -2002,20 +2073,30 @@ function distant(spec) {
   // At this distance a curved facing replaces the boxed, subdivided
   // housing. Retain a vertex at the midpoint for bumper deformation.
   const facing=(end,x,y,w,height,d,mat)=>{
-    const row=v=>[-.5,0,.5].map(k=>[x+k*w,v,end*(L+d)]);
+    const row=v=>(w>.27?[-.5,0,.5]:[-.5,.5]).map(k=>[x+k*w,v,end*(L+d)]);
     b.grid([row(y-height*.5),row(y+height*.5)],mat,end>0);
   };
   for(const s of [-1,1]) {
-    const stations=[-L,-L+.2,rear,a,c,front,L-.19,L].sort((x,y)=>x-y);
+    const stations=[-L,-L+.092,-L+.2,rear,a,c,front,L-.19,L-.086,L];
+    for(const z of [-axle,axle])for(const k of [-1.09,-1.05,-.771,0,.771,1.05,1.09])stations.push(z+k*r);
+    stations.sort((x,y)=>x-y);
     b.grid(stations.map(z=>{
       const w=width(z), y=top(z);
-      return [[0,y,z],[s*w*.905,y-.028,z],[s*w,y-.109,z],[s*(w-.034),sill,z]];
+      const delta=(abs(z)-axle)/r;
+      const base=abs(delta)>1.06?sill:r*(1+sqrt(max(0,1.137-delta*delta)));
+      return [[0,y,z],[s*w*.905,y-.028,z],[s*w,y-.109,z],[s*(w-.034),base,z]];
     }),paint,s<0);
     const ring=(z,rise)=>[[0,rise?h:top(z),z],
       [s*(rise?edge:width(z)*.905),rise?h-.064:top(z)-.028,z]];
-    b.grid([ring(rear,false),ring(a,true)],spec.delivery?paint:glass,s<0);
-    b.grid([ring(a,true),ring(c,true)],spec.hatch?graphite:paint,s<0);
-    b.grid([ring(c,true),ring(front,false)],glass,s<0);
+    // One crown between the centre line and each A-pillar rounds the
+    // reflected skyline while sharing the exact seam at the roof edge.
+    const ringArc=(z,rise)=>{
+      const [mid,end]=ring(z,rise);
+      return [mid,[end[0]*.74,lerp(mid[1],end[1],.54),z],end];
+    };
+    b.grid([ringArc(rear,false),ringArc(a,true)],spec.delivery?paint:glass,s<0);
+    b.grid([ringArc(a,true),ringArc(c,true)],spec.hatch?graphite:paint,s<0);
+    b.grid([ringArc(c,true),ringArc(front,false)],farScreen,s<0,[0,0,1024,512]);
     if(spec.delivery){
       b.grid([[ring(rear,false)[1],ring(a,true)[1]],[ring(-1.115,false)[1],ring(-1.115,true)[1]]],paint,s>0);
       b.box(s*(W-.112),1.345,-1.734,.044,.296,.819,graphite);
@@ -2035,9 +2116,11 @@ function distant(spec) {
     b.line([ring(c,true)[1],ring(front,false)[1]],.04,paint);
     for (const z of [-axle,axle]) {
       rotation.setFromAxisAngle(new V(0,0,1),PI/2);
-      b.primitive(tireProxy,new V(s*(W-.07),r,z),new V(r,.24,r),rubber,rotation);
+      // Keep the tyre wall behind the hub even after baking the shoulder
+      // taper. A millimetre of separation vanished in the far depth buffer.
+      b.primitive(tireProxy,new V(s*(W-.148),r,z),new V(r,.218,r),rubber,rotation);
       rotation.setFromAxisAngle(up,s*PI/2);
-      b.primitive(hubProxy,new V(s*(W+.051),r,z),new V(.68*r,.68*r,1),alloy,rotation);
+      b.primitive(hubProxy,new V(s*(W-.007),r,z),new V(.67*r,.67*r,1),brushed,rotation);
     }
     // Carry the shoulder bevel and the recessed number-plate area across
     // the distance switch. The same curved end profile is baked below.
@@ -2045,7 +2128,32 @@ function distant(spec) {
     const w=width(s*L),cap=top(s*L);
     b.grid([face(sill,0,w-.034),face(.36,0,w-.021),face(.626,0,w),
       face(cap-.038,-.004,w*.964),face(cap,-.013,w*.879)],paint,true);
-    facing(1,s*.555,.638,.405,.056,.044,led);
+    // The folded-mirror shader uses the same tag on both bodies.
+    const zPod=van?1.46:.814,yPod=top(zPod)+.054;
+    const tag=b.parts.length;
+    b.box(s*(W+.016),yPod,zPod,.283,.089,.13,graphite,0,0,s*.14);
+    b.box(s*(W+.054),yPod+.037,zPod+.018,.212,.059,.117,sport?graphite:paint);
+    for(let k=tag+3;k<b.parts.length;k+=4)b.parts[k]=-3;
+    b.line([[s*(W-.02),top(-.86)-.102,-.86],[s*(W-.022),top(.88)-.095,.88]],.014,brushed);
+    const pocket=(corners,d,mat)=>{
+      const [[x0,y0],[x1,y1],[x2,y2],[x3,y3]]=corners;
+      const row=(x,y,u,v)=>[0,.5,1].map(t=>[s*lerp(x,u,t),lerp(y,v,t),L+d]);
+      b.grid([row(x0,y0,x1,y1),row(x3,y3,x2,y2)],mat,s>0);
+    };
+    const {corners,path,bulbs}=signature;
+    pocket(corners,.029,smoked);
+    // Coarse light guides remain physically separate from the bright bulbs.
+    const edgeRow=path.map(([x,y],i)=>{
+      const [x0,y0]=path[i-1]??path[i],[x1,y1]=path[i+1]??path[i];
+      const amount=.012/Math.hypot(x1-x0,y1-y0);
+      return [-1,1].map(u=>[s*(x+(y0-y1)*amount*u),y+(x1-x0)*amount*u,L+.044]);
+    });
+    b.grid(edgeRow,led,s<0);
+    for(const [x,y] of bulbs)facing(1,s*x,y,.059,.038,.051,projector);
+    pocket(van?[[.547,.423],[.783,.427],[.79,.601],[.567,.601]]:
+      [[.572,.259],[.771,.281],[.771,.492],[.658,.425]],.022,graphite);
+    if(spec.estate||van||spec.cab)facing(1,s*.681,van?.515:.331,.135,.019,.035,van?brushed:led);
+    if(spec.estate)b.box(s*.579,h-.024,-.631,.044,.034,1.677,brushed);
     if(spec.crossover)facing(1,s*.742,.485,.032,.23,.032,led);
     if(spec.crossover){
       facing(-1,s*.663,.666,.241,.302,.032,smoked);
@@ -2082,7 +2190,21 @@ function distant(spec) {
   if(spec.liftback){
     facing(1,0,.309,.921,.101,.027,black);
     facing(1,0,.674,.715,.017,.029,led);
-  }else facing(1,0,.389,1,.22,.027,black);
+  }else{
+    const {base,top:y,g}=signature;
+    const row=(h,w,d)=>[-1,-.57,0,.57,1].map(k=>[k*w,h,L+d]);
+    b.grid([row(base-.013,g*.83+.016,.012),row(y+.013,g+.016,.012)],sport?graphite:brushed,true);
+    b.grid([row(base,g*.83,.019),row(y,g,.019)],gap,true);
+    if(spec.estate||spec.cab){
+      for(let i=-4;i<=4;i++)facing(1,i*g*.193,(base+y)/2,.014,y-base,.027,brushed);
+    }else for(let i=1;i<=3;i++)facing(1,0,lerp(base,y,i*.25),g*1.72,.011,.03,satin);
+  }
+  // Shadowed road beneath the axles closes the visible slit under the
+  // simplified undertray without reintroducing a transparent decal draw.
+  const shadowRow=(z,w)=>[[-w,.022,z],[w,.022,z]];
+  b.grid([shadowRow(-L*.91,W*.749),shadowRow(-axle,W*.967),
+    shadowRow(axle,W*.967),shadowRow(.91*L,W*.749)],gap);
+  facing(1,0,sill+.037,1.522,.052,.019,graphite);
   // Keep the shaded turn-under of the rear valance and the inner tyre
   // contact edges visible in the one-draw silhouette at long range.
   const valance=(y,d,w)=>[-1,-.78,0,.78,1].map(t=>[w*t,y+.027*t*t,-L-d]);

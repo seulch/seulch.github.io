@@ -165,24 +165,26 @@ function finish(id,vinyl,grain,probe,wet){
 
 // The stock grip morph closes both hands. Reuse its positions and indices,
 // but restrict the finger curl to the carrying hand. Shared by rig and side.
-function curl(r,side,amount){
+export function curl(r,side,amount){
   if(!r.details)return;
-  const {mesh}=r.details, u=r.rainGear;
-  const source=u.restHands??=mesh.geometry;
+  const {mesh}=r.details;
+  const source=r.restHands??=mesh.geometry;
   if(amount<.01){
     mesh.geometry=source;
     return;
   }
   let pair=grips.get(source);
   if(!pair){pair=[];grips.set(source,pair);}
-  if(!pair[side]){
+  const both=r.carryHand>=0&&side!==r.carryHand;
+  const index=side+(both?2:0);
+  if(!pair[index]){
     const g=new T.BufferGeometry();
     for(const [name,data] of Object.entries(source.attributes))g.setAttribute(name,data);
     g.setIndex(source.index);g.morphTargetsRelative=true;
     const keys=source.attributes.skinIndex,hand=r.body.skeleton.bones.indexOf(r.sides[side].hand);
     for(const key of ['position','normal']){
       const attr=source.morphAttributes[key][0].clone();
-      for(let i=0;i<attr.count;i++)if(keys.getX(i)!==hand)attr.setXYZ(i,0,0,0);
+      if(!both)for(let i=0;i<attr.count;i++)if(keys.getX(i)!==hand)attr.setXYZ(i,0,0,0);
       g.morphAttributes[key]=[attr];
     }
     // The umbrella grip is rounder than the stock grip. Fit the inside of
@@ -225,9 +227,9 @@ function curl(r,side,amount){
       shape.setY(j,shape.getY(j)-size*(.020*t+.003*bow-.0018*pad));
       shape.setZ(j,shape.getZ(j)+size*(.009*bow+.003*t+.0036*pad));
     }
-    pair[side]=g;
+    pair[index]=g;
   }
-  mesh.geometry=pair[side];mesh.morphTargetInfluences[0]=amount;
+  mesh.geometry=pair[index];mesh.morphTargetInfluences[0]=both?1:amount;
 }
 
 const gripPoint=new V(),carry=new V(),wanted=new V(),skull=new V(),away=new V();

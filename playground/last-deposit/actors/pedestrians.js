@@ -18,6 +18,11 @@ const rack=[
   ['4S','3KH','7P','6CB','5G','1GC','2BM','0TL'],
   ['1C','5P','4LK','2H','7B','0GS','6U','3CG']
 ];
+// Keep a hand free for a phone or the straps of a pack. The remaining
+// commuters carry different loads, independent of the coat palette.
+const parcels={0:'paper',3:'case',6:'canvas',11:'canvas',13:'paper',16:'case',
+  19:'case',21:'canvas',24:'case',28:'paper',30:'canvas',32:'paper',
+  39:'case',42:'canvas',45:'case'};
 const looks=[];
 const wave=(i,k)=>((i+1)*k)%1;
 function makeLook(i){
@@ -34,7 +39,7 @@ function makeLook(i){
   const second=elder?(row%2?'joon':'student'):long?(age>.44?'elder':'tae'):
     age>.48?'elder':slot===3?'joon':slot===7?'student':row%2?'tae':'joon';
   const mix=long?.07+.25*age:elder?.18+.29*build:.18+.48*pace;
-  return {id:i,cut,code,jacket,pants,tee,trim,age,build,second,mix,
+  return {id:i,cut,code,jacket,pants,tee,trim,age,build,second,mix,parcel:parcels[i],
     height:(long?.882:elder?.905:.934)+.115*wave(i,.5832),
     width:.90+.196*build,depth:.939+.13*wave(i,.5437),
     complexion:.72+.37*wave(i,.3535),hair:wave(i,.28466),

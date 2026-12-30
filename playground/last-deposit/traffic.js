@@ -157,7 +157,7 @@ for(const r of roads){
 
 function stripe(r,lane,z){return roadLanes(r).lane(lane+.5,z);}
 function along(c,p){return (p.x-c.x)*sin(c.yaw)+(p.z-c.z)*cos(c.yaw);}
-function install(c,r,dir,lane){
+export function install(c,r,dir,lane){
   c.edge=r;c.dir=dir;c.end=dir>0?r.b:r.a;c.bearing=r.yaw+(dir<0?PI:0);
   c.track=clamp(lane,0,roadLanes(r).count-1);
   c.lane=-stripe(r,c.track,dir>0?r.len:0);
@@ -205,7 +205,7 @@ function rejoinLane(c){
 const arc=(r,dir)=>r.id*2+(dir<0);
 const minTurn=cos(2.05);
 let exits;
-function through(r,dir){
+export function through(r,dir){
   if(!exits){
     exits=new Uint8Array(roads.length*2);
     const queue=[];
@@ -234,7 +234,24 @@ function through(r,dir){
   return exits[arc(r,dir)]>0;
 }
 
-function choose(c){
+// A stopped player vehicle can fill the only usable lane on a side
+// street. Route approaching drivers around the block before they commit
+// to the junction. Leave the opposing lane and every other street open.
+function occupiedApproach(life,previous){
+  const car=life.p.car||life.ride;
+  if(!car||Math.abs(car.speed)>.48||Math.abs(car.slip||0)>.48||dist(life.p,car)>95)return null;
+  if(previous?.car===car&&dist(previous,car)<1.3)return previous;
+  const q=world.snapRoad(car),r=q.edge;
+  const slot={car,x:car.x,z:car.z,edge:null};
+  if(r.width>9||roadLanes(r).count>1||q.distance>r.width*.5+1)return slot;
+  const side=(car.x-q.x)*cos(r.yaw)-(car.z-q.z)*sin(r.yaw);
+  const dir=r.oneway||side<=0?1:-1;
+  const across=side*dir-stripe(r,0,dist(q,r.a));
+  if(abs(across)<2.04){slot.edge=r;slot.dir=dir;}
+  return slot;
+}
+
+function choose(c,reserved){
   const node=c.end;
   let best,score=Infinity;
   const lanes=roadLanes(c.edge).count;
@@ -248,7 +265,8 @@ function choose(c){
     const allowed=turn<0?c.track===0:c.track===lanes-1;
     const exit=allowed&&abs(turn)>.73&&r.width>=7&&
       (node.id*17+c.serial*23)%11===0;
-    const cost=abs(turn)+(r.name===c.edge.name?-.48:0)+(r.kind==='service'?1.6:0)
+    const blocked=reserved?.edge===r&&reserved.dir===dir;
+    const cost=(blocked?7:0)+abs(turn)+(r.name===c.edge.name?-.48:0)+(r.kind==='service'?1.6:0)
       +(abs(turn)>.73&&!allowed?2:0)-(exit?2.65:0);
     if(cost>=score)continue;
     const count=roadLanes(r).count;
@@ -318,16 +336,31 @@ export class TrafficFlow{
   }
   place(life,c,initial){
     if(c.serial>=this.limit)return false;
+    c.seenNear=false;
+    if(!initial&&life.distant?.promote?.(life,c,this.quality))return true;
     const {p,cars}=life;
     if(!this.anchor||dist(this.anchor,p)>32){
       this.anchor={x:p.x,z:p.z};
       this.options=sampleRoads(p,this.rand);
     }
-    const rand=this.rand,opening=!life.s.free&&!life.s.chapter&&!life.s.step;
-    const nearGarage=dist(p,places.garage)<48;
+    const rand=this.rand;
     let best=0,choice=null;
     const radius=spawnRadius[this.quality];
     const sn=sin(p.yaw),cs=cos(p.yaw);
+    // The previous uniform sampler could fill the whole fleet with cars
+    // heading away through a green wave. Measure inbound and following
+    // traffic separately, so a gap is fed from the correct end of the road.
+    let meeting=0,following=0;
+    if(!initial)for(const o of this.pool){
+      if(!o.active||o.task!=='traffic'||o===c)continue;
+      const dx=o.x-p.x,dz=o.z-p.z,z=dx*sn+dz*cs;
+      if(abs(dx*cs-dz*sn)>38)continue;
+      const direction=cos(o.yaw-p.yaw);
+      if(z>0&&direction<-.74)meeting++;
+      else if(z> -60&&direction>.74)following++;
+    }
+    const wantOncoming=meeting<this.limit*.18;
+    const wantFollowing=following<this.limit*.25;
     const start=floor(rand()*this.options.length);
     const slots=this.options;
     for(let i=0;i<slots.length;i++){
@@ -350,19 +383,22 @@ export class TrafficFlow{
       // A newly recycled vehicle must approach from outside the visible
       // stretch of road. The shorter rear margin keeps cross streets busy.
       if(!initial&&d2<(front>0?vehicleRange[this.quality]+2:69)**2)continue;
-      if(nearGarage&&d2<(opening?53:42)**2||opening&&dist(q,places.garage)<43)continue;
+      if(this.reserved?.edge===q.r&&this.reserved.dir===q.dir&&along(q,this.reserved)>0)continue;
       if(front>0&&front<31&&lateral<3.2)continue;
       const forward=front>0&&lateral<front*.56+5;
       const inbound=dx*sin(q.yaw)+dz*cos(q.yaw)<0;
-      const weight=q.weight*(.35+rand()*.65)*(forward?1.22:1)*(d2<85*85?1.13:1)*
-        (initial?1:inbound?1.6:.61);
+      const axis=cos(q.yaw-p.yaw);
+      const feeder=this.pool.length&&q.r.width>=9&&lateral<38&&(front>0&&axis<-.74&&wantOncoming||front<=0&&axis>.74&&wantFollowing);
+      const flow=initial?1:feeder?3.35:inbound?1.45:.55;
+      const weight=q.weight*(.35+rand()*.65)*(forward?1.22:1)*(d2<85*85?1.13:1)*flow;
       if(weight<=best)continue;
       if(cars.some(o=>{
         if(o===c||!o.active||abs(o.x-q.x)>13||abs(o.z-q.z)>13)return false;
         const dx=o.x-q.x,dz=o.z-q.z,s=sin(q.yaw),f=cos(q.yaw);
         return abs(dx*f-dz*s)<2.55&&abs(dx*s+dz*f)<(initial?10.5:12.8);
       }))continue;
-      if(!spawnFits({x:q.x,z:q.z,yaw:q.yaw,type:c.type},life,c))continue;
+      const place={x:q.x,z:q.z,yaw:q.yaw,type:c.type};
+      if((!initial&&life.distant?.occupied?.(place))||!spawnFits(place,life,c))continue;
       choice=q;best=weight;
     }
     if(!choice){c.active=false;c.model.visible=false;c.pending=true;return false;}
@@ -398,6 +434,7 @@ export class TrafficFlow{
     this.footX=walking?clamp((p.x-this.last.x)/dt,-9,9):0;
     this.footZ=walking?clamp((p.z-this.last.z)/dt,-9,9):0;
     this.sampleTime=life.time;
+    this.reserved=occupiedApproach(life,this.reserved);
     this.last??={};this.last.x=p.x;this.last.z=p.z;
     if(warp){
       this.cursor=0;this.retry=null;
@@ -421,7 +458,17 @@ export class TrafficFlow{
         }
         continue;
       }
-      if(!warp&&(c.active?dist(c,p)<range:!c.pending))continue;
+      if(!warp){
+        if(!c.active&&!c.pending)continue;
+        if(c.active){
+          const d=dist(c,p);
+          if(d<vehicleRange[this.quality])c.seenNear=true;
+          // Release a departing car once it is past the rear of the live
+          // view. Cars approaching from behind still have time to catch up.
+          if(d<range&&(!c.seenNear||d<vehicleRange[this.quality]+3||c.disabled||c.stranded||c.edge?.width<9||
+             along(p,c)>-53||along(c,p)>0))continue;
+        }
+      }
       if(waiting||!warp&&tried>=2){
         // Still retire distant cars even when the spawn budget is blocked.
         if(c.active){c.active=c.model.visible=false;c.pending=true;}
@@ -539,11 +586,11 @@ export function driveTraffic(c,life,dt,steer){
   const {p,cars,time}=life;
   c.changed=max(0,c.changed-dt);
   c.cool=max(0,c.cool-dt);
-  let remaining,turn=0;
+  let remaining,turn=0,turnGap=Infinity;
   for(let i=0;i<4;i++){
     remaining=(c.end.x-c.x)*sin(c.bearing)+(c.end.z-c.z)*cos(c.bearing);
     if(remaining>39)break;
-    c.next??=choose(c);
+    c.next??=choose(c,life.flow.reserved);
     if(!c.next)break;
     const next=c.next;
     turn=abs(next.turn);
@@ -552,7 +599,20 @@ export function driveTraffic(c,life,dt,steer){
     const narrow=turn>.73&&next.r.width<9;
     const lead=narrow?min(7.8,(c.type==='van'?5.75:4.88)*Math.tan(turn*.5)+c.speed*.13)
       :min(5.2,2.35+c.speed*.18);
-    if(remaining+next.corner>lead||narrow&&stopFor(c,remaining,time)!==Infinity)break;
+    // On a neighbourhood left turn the oncoming lane sits inside the
+    // steering arc. Yield before committing, while the through driver can
+    // still pass. Once across the centre line, finish clearing the lane.
+    if(narrow&&next.turn>0&&!c.edge.oneway&&c.edge.width<9&&remaining>2&&remaining<24){
+      const sx=sin(c.bearing),sz=cos(c.bearing);
+      for(const o of cars){
+        if(o===c||!o.active||o.speed<.5||cos(o.yaw-c.bearing)>-.88)continue;
+        const x=o.x-c.end.x,z=o.z-c.end.z,ahead=x*sx+z*sz,side=x*sz-z*sx;
+        if(side>.1&&side<3.8&&ahead> -5&&ahead<o.speed*2.45+4.8){
+          turnGap=remaining-max(5.8,lead-next.corner+1);break;
+        }
+      }
+    }
+    if(turnGap<Infinity||remaining+next.corner>lead||narrow&&stopFor(c,remaining,time)!==Infinity)break;
     install(c,next.r,next.dir,next.lane);
     turn=0;
   }
@@ -561,12 +621,14 @@ export function driveTraffic(c,life,dt,steer){
   const straight=turn<.52,laneRoom=remaining>20&&roadLanes(edge).count>1;
   const plus=sin(c.yaw),ahead=cos(c.yaw);
   let goal=min(c.cruise,edge.width>=9?15:8.5);
-  let gap=stop,block=false,emergency=false,urgent=false;
+  let gap=min(stop,turnGap),block=false,emergency=false,urgent=false;
   if(!c.next&&remaining<22)gap=min(gap,remaining-3);
   else if(!straight)goal=min(goal,5.15+max(0,remaining-6)*.34);
   if(edge.width<9&&cos(c.yaw-c.bearing)<.836)goal=min(goal,5.15);
   if(c.cool>0)goal=0;
-  if(!life.s.free&&!life.s.chapter&&!life.s.step&&dist(p,places.garage)<48&&dist(c,places.garage)<48&&along(c,places.garage)>0)goal=0;
+  // Traffic passes the tutorial garage at neighbourhood speed. Normal
+  // following and pedestrian prediction still protect the car and crew.
+  if(!life.s.free&&!life.s.chapter&&!life.s.step&&dist(p,places.garage)<40&&dist(c,places.garage)<30)goal=min(goal,5.3);
 
   if((life.flow.frame+c.serial)%6===0||c.fixed===undefined){
     c.fixed=obstruction(c,plus,ahead);
@@ -588,6 +650,13 @@ export function driveTraffic(c,life,dt,steer){
     const aligned=cos(o.yaw-c.yaw);
     const stopped=o.disabled||o.stranded;
     const merging=!stopped&&c.edge===o.edge&&c.dir===o.dir&&c.track===o.track;
+    // A driver already rounding a corner has priority over a stopped
+    // approach. Their current headings can point at one another even
+    // though the turning car's exit lane leads well clear of the queue.
+    if(aligned<-.54&&!stopped&&o.task==='traffic'&&o.speed<.35&&
+       remaining>edge.len-5&&abs(x*f-z*s)>5.35&&forward>5){
+      goal=min(goal,3.1);continue;
+    }
     // A lane change can turn the nose past a stopped car before the rear
     // axle has cleared it. Keep the original lane in the driver's checks.
     const cross=sin(o.yaw-c.yaw);
