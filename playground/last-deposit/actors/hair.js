@@ -191,9 +191,9 @@ export function groom(source,model,head,emit,indices,start,random){
             .107-.158*v-.058*u+.027*bend);
         }
       };
-      const rise=(long?.0065:hero?.0064:.0058)*(.65+.72*random());
+      const rise=(long?.0065:hero?.0052:.0058)*(.68+.63*random());
       const tone=(long?.72:.83)+random()*.49;
-      lock(11,path,(long?.00125:.00047)+.00108*random(),rise,tone);
+      lock(11,path,(long?.00094:.00043)+.00079*random(),rise,tone);
       if(i%2===0)lock(10,path,.00016+.00018*random(),rise+.0015,tone*1.05,true);
     }
   }
@@ -227,7 +227,7 @@ export function shadeLocks(shader,wet){
         float strandNoise=texture2D(skinGrain,coord/256.).g;
         float fine=texture2D(skinGrain,(coord*vec2(2.2,2.65)+12.)/256.).g;
         glintStrand=.40*attenuation*sin(wave+phase)+1.42*(strandNoise-.5)+1.4*(fine-.5);
-        bendStrand=.19*glintStrand+.061*cos(phase+vFiber.x*5.);
+        bendStrand=.139*glintStrand+.052*cos(phase+vFiber.x*5.);
         float split=.13+.41*abs(vLock.w)+.19*smoothstep(.54,1.,vFiber.x);
         float openFiber=strandNoise+.24*(fine-.5);
         if(openFiber<split*min(1.,.41+.66*attenuation))discard;
@@ -246,7 +246,7 @@ export function shadeLocks(shader,wet){
         // collection of unrelated round specular spots across the crown.
         float angle=dot(strand,eye);
         float streak=exp(-8.*angle*angle);
-        outgoingLight*=.785+.105*streak+.105*glintStrand;
+        outgoingLight*=.677+.146*streak+.084*glintStrand;
         outgoingLight+=reflectedLight.directSpecular*(.18+.095*hairMoisture)*streak;
       }
       #include <opaque_fragment>

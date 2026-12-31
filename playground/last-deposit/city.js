@@ -26,6 +26,7 @@ import {sportsGround,makeJamsil} from './jamsil.js';
 import {makeSkyline} from './skyline.js';
 import {makeLens} from './lens.js';
 import {meadowMaps,meadow} from './parkland.js';
+import {loadSuites} from './office-interiors.js';
 import {makeSurfaces} from './surfaces.js';
 import {setVehicleEnvironment} from './vehicles.js';
 import * as T from 'three';
@@ -256,11 +257,12 @@ export async function createCity(renderer,scene,assets){
   shadows.uniforms.displayCount.value=0;
   const {facade:mat,ground:deck,uniforms:u}=makeSurfaces({
     windowBounds:windows.bounds,windowAxes:windows.axes,windowCount:0,
-    signs:toTex(lightboxSheet(electronic),true),
+    signs:toTex(lightboxSheet(electronic),true),floorPlan:atlas,roomDepth:0,
     wheelField:paths.wheelField,pathOrigin:paths.pathOrigin,
     ...meadowMaps(parkMask,toTex(turf,true),toTex(trail,true),toTex(turfNormal,false)),
     solarColor:new T.Vector3(1,1,1),atlas,hotelAtlas:toTex(hotel,true),vergeField,edgeAtlas:makeEdgeAtlas(),solarAxis:new T.Vector3(),sunrise:toTex(sunrise,true),overcast:0,wind:new T.Vector3(),noon:toTex(skyAtlas(noon,rainSky),true),stairwell:new T.Vector4(entry.x,entry.z,Math.cos(entry.yaw),-Math.sin(entry.yaw)),lightField:lighting,asphalt:toTex(asphalt,true),normalField:toTex(normal,false),asphaltARD:toTex(asphaltARD,false),paverNormal:toTex(paverNormal,false),paving:toTex(paving,true)
   },reflection,shadows.uniforms);
+  loadSuites(u,toTex);
   const lens=makeLens(renderer,u);
   const movingLights=roadLighting(u),props=streetProps(world),spray=tireSpray(world,u);
   const leaves=makeFoliage(toTex(tree,true),u);

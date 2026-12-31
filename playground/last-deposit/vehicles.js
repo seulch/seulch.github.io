@@ -232,6 +232,7 @@ class Shell {
         n.setXYZ(i,0,cos(a),sin(a));
       }
     }
+    if(spec?.type==='hero'&&this.panels.length)deckNormals(this.pos,this.parts,g.attributes.normal,spec.L);
     g.computeBoundingSphere();
     const kinds=new Uint8Array(this.pos.length/3);
     if(this.sections.length){
@@ -831,7 +832,10 @@ function carMaterial(uniforms,sport,glazing=false) {
               diffuseColor.a=clamp(tint+.23*edge+.22*wet*film.b,.24,.93);
               outgoingLight=outgoingLight*1.41+vec3(.0008,.002,.003);
               float shade=clearPane*smoothstep(1.211,1.382,vPanel.y);
-              if(vPart.z< -4.5)diffuseColor.a=.105+.23*edge+.08*film.b*wet;
+              if(vPart.z< -4.5){
+                diffuseColor.a=.105+.23*edge+.08*film.b*wet;
+                if(vPanel.z<0.)diffuseColor.a+=.083+.116*abs(localSurface.y);
+              }
               diffuseColor.a+=shade*(1.-diffuseColor.a)*.61;
               outgoingLight*=1.-shade*.21;
               if(clearPane>.5){
@@ -880,6 +884,12 @@ function carMaterial(uniforms,sport,glazing=false) {
                 smoothstep(.312,.423,abs(vPanel.x));
               float underbody=1.-smoothstep(.227,.441,vPanel.y);
               outgoingLight*=1.-.57*shadow-.33*under-.39*underbody;
+              // Short-range occlusion on the upper fold, under the spoiler.
+              if(vBend.w==1.&&halfSize.x>.94&&halfSize.y<2.45){
+                float line=vPanel.z+halfSize.y-.133-.13*vPanel.x*vPanel.x;
+                float edge=1.-smoothstep(.0,.05,abs(line));
+                outgoingLight*=1.-edge*.52;
+              }
             }
             // A little of the tail-lamp energy reflects off the adjacent lacquer.
             // Restrict the spill to its local surround rather than the entire body.
@@ -915,14 +925,15 @@ function carMaterial(uniforms,sport,glazing=false) {
             // Occlude the recessed brake pack beneath the machined wheel
             // lip. A small reflected streak follows the turned edge.
             float radius=length(vPanel.yz);
-            float castShadow=abs(vPart.z-.46)<.012?.37:.91;
+            float castShadow=abs(vPart.z-.46)<.012?.265:.91;
             float reach=smoothstep(.067,.113,abs(vPanel.x));
             float relief=mix(.43,1.,reach)*castShadow;
             outgoingLight*=vWheelAO*(tyre>.5?.61:relief);
             if(tyre<.5&&vPart.y>.62&&reach>.3){
               float bevel=1.-smoothstep(.001,.007,abs(radius-.218));
               float shoulder=clamp(normal.y*.59+.37,0.,1.);
-              outgoingLight+=vec3(.24,.252,.26)*shoulder*reach*(.21+.64*bevel)*vehicleDay;
+              float shoulderLight=smoothstep(.56,.87,incidence);
+              outgoingLight+=vec3(.24,.252,.26)*shoulder*reach*(.075+.16*shoulderLight+.59*bevel)*vehicleDay;
             }
           #endif
           if(vPart.z>.065 && vPart.z<.12) {
@@ -958,6 +969,62 @@ function carMaterial(uniforms,sport,glazing=false) {
               outgoingLight=rearColor*vec3(.78,.88,.94)+vec3(.007,.012,.014);
             }
           }
+          #ifndef USE_INSTANCING
+          if(vPanel.z<.32-halfSize.y){
+            float kind=vBend.w;
+            float across=abs(vPanel.x);
+            float h=vPanel.y;
+            float live=vPanel.x>0.?bulbs.z:bulbs.w;
+            if(kind>3.5&&kind<4.5&&vPart.z<.02){
+              // Recessed registration. The two downward-facing lenses cast
+              // overlapping pools of light with a dark line under the lip.
+              vec2 lens=vec2(across-.156,.573-h);
+              float beam=.046+.58*lens.y;
+              float beam2=beam*beam;
+              float spread=beam2/(beam2+lens.x*lens.x);
+              float farX=across+.156;
+              spread+=beam2/(beam2+farX*farX);
+              float cone=spread/(1.+37.*lens.y*lens.y);
+              float lip=1.-.39*smoothstep(.532,.553,h);
+              float illumination=mix(.27,.676,vehicleDay);
+              outgoingLight*=illumination*lip;
+              outgoingLight+=diffuseColor.rgb*vec3(.90,.889,.846)*cone*lip*
+                driveLights*mix(.762,.14,vehicleDay)*mix(.24,1.,live);
+            }else if(kind>5.5&&kind<7.5&&h<.35){
+              // The lip occludes the sky. The polished edge of each pipe
+              // reflects the road, but light cannot reach its inner wall.
+              float ledge=smoothstep(.144,.333,h);
+              float reach=halfSize.y+vPanel.z;
+              if(kind<6.5){
+                float rib=1.-smoothstep(.0,.017,abs(h-.268));
+                outgoingLight*=.15+.29*ledge+.11*rib;
+              }else{
+                float cavity=1.-smoothstep(-.027,.045,reach);
+                float rim=smoothstep(.699,.767,vPart.y);
+                float facing=.52+.48*smoothstep(.14,.82,incidence);
+                outgoingLight*=mix(.113+.32*cavity,.53+.42*cavity,rim)*facing;
+                outgoingLight+=vec3(.036,.034,.031)*rim*cavity*(.18+.82*vehicleDay);
+              }
+            }else if(kind>4.5&&kind<5.5&&h>.595){
+              // The smoked carrier is darker along the return, the prisms
+              // reflect a small part of their neighbours' output into it.
+              float guide=.717+.027*smoothstep(.286,.745,across);
+              float coupling=1.-smoothstep(.003,.047,abs(h-guide));
+              if(id<.5&&vPart.z>=0.&&vPart.y<.82){
+                outgoingLight*=.47+.19*coupling;
+                outgoingLight+=vec3(.087,.002,.001)*coupling*live*(driveLights+.82*signals.x);
+              }
+              if(id>1.5&&id<2.5){
+                float lobe=smoothstep(.17,.92,incidence);
+                // The centre guide is fed from both ends of the lid.
+                float bridge=1.-smoothstep(.234,.326,across);
+                float flux=.79+.39*lobe;
+                outgoingLight*=flux*(1.-bridge*(.58-.24*smoothstep(.012,.29,across)));
+                outgoingLight+=vec3(.234,.017,.008)*live*driveLights*lobe*lobe*(1.-bridge*.79);
+              }
+            }
+          }
+          #endif
           // Outer strips double as hazard indicators. Apply the broken
           // lens and LED circuitry afterwards, including at traffic LOD.
           if(hazardFlash>.0&&id>.5&&id<2.5&&abs(vPanel.x)>.538&&abs(vPanel.z)>halfSize.y-.43){
@@ -1005,9 +1072,62 @@ function blueprint(type) {
   return { type, van, sport, L, W, axle, radius, roof, width, sill, top, door };
 }
 
+// Softly rolled upper boot edge. The apron and deck use independent
+// buffers so the lid can peel away in a crash. Match their factory normals
+// on the intact seam without welding those buffers or moving a vertex.
+function deckNormals(positions,parts,normal,L){
+  for(let i=0;i<normal.count;i++){
+    const x=positions[i*3],y=positions[i*3+1],z=positions[i*3+2]+L;
+    if(z>.43||y<.764||abs(x)>.766||parts[4*i+2]!==1||normal.getY(i)<-.06)continue;
+    const smooth=THREE.MathUtils.smoothstep;
+    const shoulder=max(0,abs(x)-.19);
+    const reach=z-.32*shoulder*shoulder;
+    const along=.196+.42*smooth(y,.759,.844)+.371*smooth(reach,.014,.196);
+    const edge=sqrt(max(.001,1-along*along));
+    const weight=(1-smooth(abs(x),.598,.765))*(1-smooth(z,.284,.43))*smooth(y,.764,.806);
+    point.set(x*.078+Math.sign(x)*shoulder*.64*edge,along,-edge).normalize();
+    point.set(lerp(normal.getX(i),point.x,weight),lerp(normal.getY(i),point.y,weight),
+      lerp(normal.getZ(i),point.z,weight)).normalize();
+    normal.setXYZ(i,point.x,point.y,point.z);
+  }
+}
+
+// A rolled rectangular exhaust reveal supports each pair of circular
+// sleeves. Both move with the same rigid pipe mount on a rear impact.
+function exhaustPod(b,s,L,y){
+  const cut=t=>Math.sign(t)*abs(t)**.58;
+  const lip=(w,h,d)=>Array.from({length:25},(_,i)=>{
+    const t=i*PI/12,dx=w*cut(cos(t)),dy=h*cut(sin(t));
+    return [s*(.562+dx),y+dy+.029*dx,-L+d+.26*dx-.10*dy];
+  });
+  const row=[lip(.184,.093,.111),lip(.173,.09,.029),lip(.163,.084,.011),
+    lip(.156,.082,.009),lip(.151,.075,.014),lip(.143,.07,.05),lip(.001,.001,.061)];
+  b.grid(row.slice(0,3),carbon,s<0);
+  b.grid(row.slice(2,4),satin,s<0);
+  b.grid(row.slice(3),gap,s<0);
+}
+
+// At three centimetres high these letters still catch separate highlights
+// under the running light. The name is read from behind the car (−Z).
+function deckBadge(b,L){
+  const strokes=[
+    [[0,0],[0,1],[.64,1],[1,.76],[1,.24],[.64,0],[0,0]],
+    [[0,1],[0,.2],[.2,0],[.8,0],[1,.2],[1,1]],
+    [[1,1],[.19,1],[0,.84],[0,.66],[1,.33],[1,.16],[.81,0],[0,0]],
+    [[0,1],[0,0],[0,.44],[1,1],[.25,.58],[1,0]],
+    [[1,1],[.17,1],[0,.83],[0,.18],[.18,0],[1,0],[1,.455],[.55,.455]],
+    [[0,1],[1,1],[.5,1],[.5,0]]
+  ];
+  for(const [i,stroke] of strokes.entries()){
+    const x=.131-.046*i-(i>3?.014:0);
+    b.line(stroke.map(([u,v])=>[x-.022*u-.004*v,.661+v*.026,-L-.034]),.00255,chrome);
+  }
+}
+
 function lowerBody(b, spec) {
   const { type,van,sport,L,W,axle,radius:r,width,sill,top } = spec;
   const arch = r+.041;
+  const deckJoin=[];
   const stations = [-L,-L+.022,-L+.045,-L+.078,-L+.107,-L+.17,-L+.226,-L+.28,
     -L+.366,-1.85,-.83,-.5,-.23,.08,.39,.58,.85,1.88,L-.39,L-.28,L-.208,L-.15,L-.091,L-.055,L];
   for (const sign of [-1,1]) {
@@ -1064,6 +1184,7 @@ function lowerBody(b, spec) {
         const k=i<9?0:1,t=k?(i-9)/11:i/9;
         return [lerp(r[k][0],r[k+1][0],t),lerp(r[k][1],r[k+1][1],t),r[0][2]];
       }));
+      if(type==='hero'&&!nose)deckJoin.push([...lid[0],...section[0].slice(3,7)]);
       b.grid(lid,paint,s<0);
       if(van&&!nose)continue;
       const underside=lid.map(r=>r.map(([x,y,z])=>[x,y-.023,z]));
@@ -1167,7 +1288,16 @@ function lowerBody(b, spec) {
       [t-.14,w-.004],[t-.114,w],[t-.073,w*.984],[t-.039,w*.94],[t-.023,w*.867],
       [t-.014,w*.714],[t-.004,w*.36],[t,.002]];
     rows.sort((a,b)=>a[0]-b[0]);
-    b.grid(rows.map(([y,x])=>Array.from({length:17},(_,i)=>[(i/8-1)*x,y,z])),paint,sign>0);
+    const join=sign<0&&deckJoin.length;
+    const apron=join?rows.filter(([v])=>v<=t-.114):rows;
+    b.grid(apron.map(([y,x])=>Array.from({length:17},(_,i)=>[(i/8-1)*x,y,z])),paint,sign>0);
+    if(join){
+      // Meet the folded edge at its actual stations. A single triangular
+      // crown used to leave a hairline of exposed backing under the lid.
+      const lip=[...deckJoin[0].slice(1).reverse(),...deckJoin[1]];
+      const station=f=>lip.map(([x,y])=>[x*lerp(1/.984,1,f),lerp(t-.114,y,f),z]);
+      b.grid([station(0),station(.38),station(.7),lip],paint);
+    }
     // Bridge the cut line to the quarter-panels beside the bumper moulding.
     for(const s of [-1,1]) {
       const bridge = rows.slice(0,11).map(([y,x])=>[[s*x,y,z],[s*(x+.022),y,z-sign*.082]]);
@@ -1619,7 +1749,15 @@ function details(b,spec,panes) {
         const t=k/8;
         return [lerp(q[0],r[0],t),lerp(q[1],r[1],t),(rear?-1:1)*(L+(rear?.069:.059)+.004*sin(PI*t))];
       });
-      panes.grid([row(corners[0],corners[1]),row(corners[3],corners[2])],lensCap,!rear);
+      const bottom=row(corners[0],corners[1]),top=row(corners[3],corners[2]);
+      if(hero&&rear){
+        // A folded optic. Rounded upper and lower returns can pick up the
+        // skyline even when the central lens faces directly down the road.
+        const arc=(t,inset)=>bottom.map(([x,y,z],i)=>[
+          lerp(x,top[i][0],t),lerp(y,top[i][1],t),z+inset]);
+        panes.grid([arc(0,.019),arc(.055,.005),arc(.166,.001),arc(.69,0),
+          arc(.887,.003),arc(.975,.009),arc(1,.025)],lensCap);
+      }else panes.grid([bottom,top],lensCap,!rear);
     }
     // A smoked housing with a curved inner reflector and individual
     // light pipes. Their stepped profile remains readable from the chase camera.
@@ -1658,9 +1796,19 @@ function details(b,spec,panes) {
       guide(upper,.017,darkRed,.044);
       guide(upper,.011,lamp,.053);
       // The van's flatter rear panel has less recess at the inner lens.
-      guide(upper.map(([x,y])=>[x,y+.004]),.0038,jewel,van?.059:.061);
+      guide(upper.map(([x,y])=>[x,y+.004]),.0038,jewel,van||hero?.059:.061);
       guide(blade,.0115,lamp,.052);
       guide([[.311,.624],[.556,.63],[.747,.636],[.814,.742]],.005,graphite,.026);
+      if(hero){
+        // Reflector cups extend back to the dark carrier between LEDs.
+        guide([[.311,.64],[.442,.643],[.54,.649],[.59,.655]],.005,smoked,.045);
+        guide([[.312,.69],[.523,.698],[.591,.701]],.019,darkRed,.039);
+        guide([[.33,.653],[.327,.698],[.326,.714]],.005,brushed,.043);
+        for(let i=0;i<8;i++){
+          const x=.6+i*.017;
+          guide([[x,.687],[x+.003,.706]],.004,optic,.044);
+        }
+      }
       // Segmented optical prisms behind a clear reverse strip.
       const count=sport?10:6;
       for(let i=0;i<count;i++){
@@ -1724,7 +1872,8 @@ function details(b,spec,panes) {
     fascia(-1,[[-.316,.635],[.316,.635],[.343,.746],[-.343,.746]],.021,smoked);
     b.box(0,.72,-L-.041,.619,.023,.013,sport?darkRed:graphite);
     b.box(0,.719,-L-.051,.619,.011,.008,sport&&!hatch?lamp:brushed);
-    decal(-1,0,.677,-L-.032,.311,.04,plate,badgeRect(type));
+    if(hero)deckBadge(b,L);
+    else decal(-1,0,.677,-L-.032,.311,.04,plate,badgeRect(type));
   }
   b.section(panel.frame);
   fascia(-1,[[-.345,.405],[.345,.405],[.305,.597],[-.305,.597]],.013,graphite);
@@ -1781,8 +1930,7 @@ function details(b,spec,panes) {
     const line=(points,r,d,mat)=>b.line(points.map(([x,h])=>[sign*x,h+sill,-L-d]),r,mat);
     line([[.566,.208],[.677,.213],[.745,.227],[.772,.254]],.024,.021,black);
     line([[.568,.207],[.677,.213],[.744,.227],[.769,.251]],.013,.039,reflector);
-    line([[.435,.165],[.504,.153],[.697,.155],[.788,.099]],.014,.035,graphite);
-    if(sport)line([[.442,.164],[.51,.155],[.661,.155]],.0045,.049,hero?cyan:satin);
+    if(!sport)line([[.435,.165],[.504,.153],[.697,.155],[.788,.099]],.014,.035,graphite);
   }
   // The metallic exhausts are rigid tubes and stay circular where they pass
   // through the curved rear valance. A dark inner sleeve gives them real depth.
@@ -1790,16 +1938,14 @@ function details(b,spec,panes) {
   b.pipesStart=b.pos.length;
   for (const sign of [-1,1]) {
     if (crossover||liftback||van&&sign>0)continue;
+    if(sport)exhaustPod(b,sign,L,sill+.085);
     for (let i=0;i<(sport?2:1);i++) {
       const x=sign*(.506+i*.113), y=sill+.084;
       const hoop = (radius,z) => Array.from({length:21},(_,k)=>
         [x+cos(k*PI/10)*radius*1.04,y+sin(k*PI/10)*radius,z-.12*sin(k*PI/10)*radius]);
       const z = -L-.045+.032*i;
-      // Matte pocket around each tip, then the rolled stainless rim.
-      if(sport){
-        b.grid([hoop(.084,z+.066),hoop(.075,z+.029),hoop(.063,z+.017),hoop(.052,z+.021)],carbon);
-        b.grid([hoop(.067,z+.018),hoop(.064,z+.016),hoop(.062,z+.019)],black);
-      }
+      // A heat-darkened inner barrel returns behind the rolled edge.
+      if(sport)b.grid([hoop(.058,z+.108),hoop(.056,z+.028),hoop(.055,z+.012)],black);
       b.grid([hoop(.054,z+.114),hoop(.053,z+.008),hoop(.052,z+.002)],graphite);
       b.grid([hoop(.052,z+.002),hoop(.051,z),hoop(.048,z),hoop(.047,z+.002)],brushed);
       b.grid([hoop(.047,z+.002),hoop(.046,z+.022),hoop(.041,z+.034),hoop(0,z+.035)],gap);
@@ -1816,6 +1962,10 @@ function details(b,spec,panes) {
     b.grid([arch(.024,.021,.467),arch(.033,.061,.441),arch(.131,.058,.394),
       arch(.151,.05,.401),arch(.165,.025,.429)],carbon);
     b.line(arch(.157,.047,.427),.006,carbon);
+    b.grid([arch(.135,.059,.396),arch(.142,.057,.398)],satin);
+    // The horizontal lip returns underneath. The middle stays behind the
+    // tip surrounds, leaving a narrow air gap at each side.
+    b.grid([arch(.029,.061,.441),arch(.012,.055,.452),arch(.017,-.06,.438)],black,true);
     for (const sign of [-1,1]) for(const x of [.094,.236,.369]){
       const fin=d=>[[sign*x+d,sill+.011,-L+.034],[sign*x+d,sill+.025,-L-.071],
         [sign*x+d,sill+.077,-L-.074],[sign*x*.96+d,sill+.131,-L-.061]];

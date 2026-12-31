@@ -102,6 +102,25 @@ export const reflectedBlockGLSL=`
     float sun=max(0.,dot(normal,solarAxis.xz))*(1.-.87*overcast);
     vec3 face=mix(stone,vec3(.031,.055,.078)*(.62+room.y*.63),pane)*(.53+sun);
     vec3 lit=vec3(.006,.012,.02)+mix(vec3(.165,.201,.254),vec3(.294,.195,.102),room.y)*light*pane;
+    #ifdef SUITE_INTERIORS
+    // Detail only the building actually struck by the ray. Adjacent bays
+    // share a wall, with the reflected window frame in front of the image.
+    float span=d+nearest;
+    if(roomDepth>.5&&span<136.&&pane>0.){
+      vec2 tile=vec2(floor(3.999*room.y),floor(1.999*fract(room.x*8.51)));
+      vec2 offset=vec2(.09+.82*fract(uv.x*.5),.89-.76*unit.y);
+      float mip=clamp(log2(span*.38),2.45,4.45);
+      vec3 photo=textureLod(floorPlan,vec2(0.,1.)+vec2(1.,-1.)*(tile+offset)*.25,mip).rgb;
+      float aa=.012+span*.00086;
+      float frame=1.-.78*roomBar(unit.x-.5,.014,aa);
+      float bulb=roomBar(unit.y-.78,.028,aa)*roomBar(unit.x-.48,.19,aa);
+      float detail=(1.-smoothstep(52.,136.,span))*pane;
+      vec3 tint=mix(vec3(.76,.95,1.23),vec3(1.16,.88,.64),room.y);
+      vec3 interior=(.018+light*.35)*tint*photo+(.004+light*.248)*bulb*tint;
+      lit=mix(lit,vec3(.006,.011,.016)+interior*frame,detail);
+      face=mix(face,face*(.72+frame*.15)+photo*frame*(.048+.053*sun),detail);
+    }
+    #endif
     vec3 reflected=mix(lit,face,day);
     reflected=mix(reflected,haze,.2*smoothstep(37.,164.,nearest));
     return vec4(reflected,address.w*(1.-smoothstep(118.,180.,nearest)));

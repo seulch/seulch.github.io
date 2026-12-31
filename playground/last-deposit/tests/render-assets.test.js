@@ -62,7 +62,7 @@ test('lower-detail trees use the installed branch and trunk vertices',()=>{
 
 test('shipped pavement, canopy, cast and interior atlases are WebP',()=>{
   const paths=['art/grass_path_2','art/leafy_grass','art/leaf-normal','art/parkland',
-    'art/asphalt_02_ard','art/electronic','art/paver-normal','art/sky-day','art/sky-dawn','art/sky-rain','art/canopy/leaf','art/canopy/alpha','art/facade-retail','art/facade-floors',
+    'art/asphalt_02_ard','art/electronic','art/suites','art/paver-normal','art/sky-day','art/sky-dawn','art/sky-rain','art/canopy/leaf','art/canopy/alpha','art/facade-retail','art/facade-floors',
     'art/verges','art/irradiance','art/verges-mobile','art/irradiance-mobile','art/coex-hotel','actors/bomber','actors/faces','actors/hair','actors/profiles'];
   const rooms=readdirSync(new URL('interiors/',root)).filter(n=>n.endsWith('-light.webp'));
   assert.equal(rooms.length,13);

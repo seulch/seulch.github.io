@@ -31,10 +31,14 @@ export function roofSigns(c,font){
 // Upper faces use linear tints in [0,1). Store the address in the integer
 // part of each channel, leaving the fractional tint intact. This avoids a
 // fourth attribute on every curb, tree base and shop in a sector.
-export function addressPane(c,design,level,column,flip,turn=0){
+export function addressPane(c,design,level,column,flip,turn=0,width=0,height=0){
   c.r+=design.key;
-  c.g+=level;
-  c.b+=turn*128+column*2+Number(flip);
+  // Sending the bay pitch with the face avoids reconstructing it from
+  // screen-space derivatives of world positions several kilometres away.
+  // Cap tint below one so float32 rounding cannot carry into the address.
+  const w=Math.min(254,Math.round(width*32)),h=Math.min(254,Math.round(height*32));
+  c.g=Math.min(.995,c.g)+level+128*h;
+  c.b=Math.min(.995,c.b)+turn*128+column*2+Number(flip)+512*w;
   return c;
 }
 

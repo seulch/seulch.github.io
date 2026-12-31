@@ -11,3 +11,7 @@ The [digital display sheet](electronic.webp) contains nine original product illu
 All depicted businesses and the story locations are fictional.
 
 See [Street materials](facade-materials.md) for the workshop, utility surfaces, retail interiors, upper stories and COEX plaza.
+
+## Upper floors
+
+[Suites](suites.webp) contains 16 original wall images made with OpenAI image tools for Last Deposit. The sheet measures 1536 × 1024 pixels. Its four rows show offices, workspaces, small businesses and homes. Window frames, ceilings, furniture silhouettes and blinds are rendered separately.

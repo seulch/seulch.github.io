@@ -57,3 +57,23 @@ for(const name of ['joon','mina','tae'])test(name+' close eyes keep a smooth, ro
     assert.ok(inside>0&&outside>0&&front>outside+.00085,'corneal curve at both corners');
   }
 });
+
+test("Mina's swept hair covers the ear without inheriting its recessed normals",()=>{
+  const source=scan('mina'),original=source.attributes.normal.array.slice();
+  const near=refineHead(source,'mina',T);
+  assert.deepEqual(source.attributes.normal.array,original,'leave the far rig unchanged');
+  const {position:p,normal:n}=near.attributes;
+  let covered=0,folds=0;
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+    if(x<.081||y<1.589||y>1.647||z<-.027||z>.022)continue;
+    if(i<source.attributes.position.count&&source.attributes.normal.getX(i)<.5)folds++;
+    // At this side of the head the hair falls down and back. An upward,
+    // downward or inward-facing fold picks up a false ear-shaped highlight.
+    assert.ok(n.getX(i)>.82);
+    assert.ok(Math.abs(n.getY(i))<.23);
+    assert.ok(Math.abs(new T.Vector3().fromBufferAttribute(n,i).length()-1)<.009);
+    covered++;
+  }
+  assert.ok(folds>1&&covered>50,'sample the actual ear and its subdivided neighbours');
+});

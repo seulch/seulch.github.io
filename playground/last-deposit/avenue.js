@@ -5,6 +5,54 @@ import {rng,dist} from './map.js';
 import {propSource} from './props.js';
 const root=new URL('./art/canopy/',import.meta.url);
 const slots=7,secondRing=44;
+
+// The field scan is a wide, low-forked tree. At urban scale its first
+// crotch was waist high, with solid limbs extending through the sidewalk.
+// Train a clear stem under the old crown. Work in the scan's metre frame,
+// before applying the individual trees' height, rotation and width.
+const blend=(lo,hi,x)=>{const t=Math.max(0,Math.min(1,(x-lo)/(hi-lo)));return t*t*(3-2*t);};
+function crownHeight(y){
+  return 7.48+(y-2.34)*.695;
+}
+function trainStreetTree(v,leaves=false){
+  const {y}=v;
+  if(leaves){
+    // Some hanging fronds extend below their branch by over a metre.
+    v.y=crownHeight(Math.max(2.31,y));
+    return v;
+  }
+  if(y<4.85){
+    // Remove the lean at chest height without losing the root flare.
+    // Blend back into the unmodified branches above the first fork.
+    const stem=(1-blend(2.17,4.85,y))*(1-blend(2.5,3.97,Math.hypot(v.x,v.z)));
+    const x=v.x-Math.max(0,Math.min(.50,y*.256));
+    const z=v.z+.39+.175*Math.max(0,Math.min(1,y));
+    const r=Math.hypot(x,z),root=1-blend(.01,.092,y);
+    const scale=Math.min(1.05,.78/Math.max(.01,r))+.16*root;
+    v.x+=stem*(x*scale-v.x);
+    v.z+=stem*(z*scale-v.z);
+  }
+  v.y=y<2.34?y*(7.48/2.34):crownHeight(y);
+  return v;
+}
+
+// Decode the original packed positions once. The detailed tree and the
+// reduced triangle list share the result, including the shadow pass.
+export function streetWood(source,matrix){
+  const geometry=new T.BufferGeometry(),v=new T.Vector3();
+  for(const [k,a] of Object.entries(source.attributes))geometry.setAttribute(k,a);
+  geometry.setIndex(source.index);
+  const pos=source.attributes.position,trained=new T.BufferAttribute(new Float32Array(pos.count*3),3);
+  for(let i=0;i<pos.count;i++){
+    v.fromBufferAttribute(pos,i).applyMatrix4(matrix);
+    trainStreetTree(v);
+    trained.setXYZ(i,v.x,v.y,v.z);
+  }
+  geometry.setAttribute('position',trained);
+  geometry.deleteAttribute('normal');geometry.computeVertexNormals();
+  return geometry;
+}
+
 function crownGeometry(data,reduced=false){
   const pos=[],uv=[],weights=[],index=[],v=new T.Vector3(),dir=new T.Vector3(),axis=new T.Vector3();
   const rand=rng(36980),pi=Math.PI;
@@ -20,6 +68,7 @@ function crownGeometry(data,reduced=false){
       const u=j/2;
       v.set(x,y,z).addScaledVector(dir,u-.5).addScaledVector(axis,side-.5);
       v.y-=.38*size*Math.pow(u-.31,2);
+      trainStreetTree(v,true);
       pos.push(v.x,v.y,v.z);uv.push(sx+(ex-sx)*u,1-(sy+(ey-sy)*side));
       weights.push(shade,u);
     }
@@ -99,11 +148,11 @@ async function buildTrees(world,u){
   let start=2;
   tree.traverse(o=>{
     if(!o.isMesh)return;
-    const parent=o.matrixWorld.clone(),g=new T.BufferGeometry();
+    const wood=streetWood(o.geometry,o.matrixWorld),g=new T.BufferGeometry();
     const size=list[objects[0].length];
-    for(const [k,v] of Object.entries(o.geometry.attributes))g.setAttribute(k,v);
+    for(const [k,v] of Object.entries(wood.attributes))g.setAttribute(k,v);
     g.setIndex(new T.BufferAttribute(list.subarray(start,start+size),1));start+=size;
-    append(o.geometry,o.material,parent,0);append(g,o.material,parent,1);
+    append(wood,o.material,new T.Matrix4(),0);append(g,o.material,new T.Matrix4(),1);
   });
   for(const ring of [0,1])append(crownGeometry(new Uint8Array(bytes),!!ring),mat,new T.Matrix4(),ring);
   return objects;

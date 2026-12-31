@@ -16,6 +16,7 @@ import {Hud} from './hud.js';
 import {DistantTraffic} from './distant-traffic.js';
 import {avenueCars} from './avenue-cars.js';
 import {TouchControls} from './touch.js';
+import {ResolutionControl} from './resolution.js';
 import {FollowCamera} from './follow.js';
 import {cycleCamera} from './vehicles/camera-modes.js';
 import {FootMotion,recenter} from './movement.js';
@@ -79,6 +80,7 @@ export class Game{
     this.conversation=conversation(this);
   }
   configure(){
+    this.frames.length=0;this.resolution=new ResolutionControl();
     this.native=this.ui.prefs.quality===3;this.quality=min(2,this.ui.prefs.quality);this.scale=1;this.resize();
   }
   resize(){
@@ -529,8 +531,7 @@ export class Game{
       this.frameInfo={fps:Math.round(1000/avg),p95:Math.round(this.frames[85]),worst:Math.round(this.frames.at(-1))};
       const scale=this.scale;
       if(this.ui.prefs.adaptive&&!this.native){
-        if(avg>26||this.frames[85]>36)this.scale=max(.63,this.scale-.08);
-        else if(avg<18&&this.frames[85]<20)this.scale=min(1,this.scale+.04);
+        this.scale=this.resolution.choose(scale,this.frames,avg);
         if(abs(this.scale-scale)>.001)this.resize();
       }
       this.frames=[];

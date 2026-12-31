@@ -57,11 +57,20 @@ export function refineHead(source,model,{Vector3,BufferAttribute,BufferGeometry,
     if(!a||!b||!c)continue;
     a.links.add(b).add(c);b.links.add(a).add(c);c.links.add(a).add(b);
   }
-  // Fair only the crown and the outer jaw contour. A light pass keeps
+  // Fair the crown and the outer jaw contour. A light pass keeps
   // the artist's part, hairline and cheekbones, without planar highlights.
   for(const a of welded.values()){
     a.n.normalize();
     const {x,y,z}=a.p;
+    // Mina's combed-back side is textured as an unbroken lock. The ear
+    // underneath still has a deep concha and a sharp rim on the scan.
+    // Lay the lock over that relief so it catches one continuous highlight.
+    if(model==='mina'&&x>.059&&z>-.058&&z<.046&&y>1.546&&y<1.686){
+      const cover=smoothstep(x,.059,.081)*smoothstep(y,1.546,1.589)*
+        (1-smoothstep(y,1.647,1.686))*smoothstep(z,-.058,-.027)*(1-smoothstep(z,.022,.046));
+      const curtain=new Vector3(1,1.9*(y-1.644)-.051,.43+4.5*(z+.006)).normalize();
+      a.n.lerp(curtain,cover).normalize();
+    }
     const skull=smoothstep(y,1.67,1.728);
     const jaw=(1-smoothstep(y,1.526,1.57))*smoothstep(y,1.48,1.512);
     const cheek=smoothstep(abs(x),.047,.074)*(1-smoothstep(abs(z+.02),.058,.107));

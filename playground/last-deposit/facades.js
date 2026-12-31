@@ -1194,7 +1194,7 @@ function cornerGlazing(a,base,H,design,tower,tint){
     const start=(key+i)%(cols-count+1);
     for(let j=0;j<levels;j+=4){
       const floors=Math.min(4,levels-j);
-      const pane=addressPane(tint.clone(),design,j+floors,i+21,false,plan.round?i+1:2);
+      const pane=addressPane(tint.clone(),design,j+floors,i+21,false,plan.round?i+1:2,len/count,height);
       const image=crop(sheet,start/cols,0,count/cols,floors/4);
       section(0,len,0,base+j*height,floors*height,pane,image);
     }
@@ -1231,7 +1231,8 @@ function roofLevel(b,w,l,h,design,tint){
     for(let j=0;j<count;j++){
       const u=width*((j+.5)/count-.5);
       const cut=family===2?.5:1;
-      const pane=addressPane(new T.Color(tint),design,design.levels+floors,j,false);
+      const pane=addressPane(new T.Color(tint),design,design.levels+floors,j,false,0,
+        width/count/(cut*(ELEVATIONS[family][0].length-1)),(drop-.061)/(floors-.002));
       a.face(u,0,base+.086,width/count,drop-.061,pane,
         crop(WINDOW(family),cut===1?0:.5,.001,cut,(floors-.002)/rows));
     }
@@ -1416,7 +1417,8 @@ function upper(a,width,base,h,style,tint,rand,brick,front,tower,design) {
       const band=count===rows?0:Math.floor(rand()*(rows-count+1));
       const t=crop(tex,flip?1:0,band/rows,flip?-1:1,count/rows);
       const shade=new T.Color(tint).multiplyScalar((.84+.18*rand())*(.92+.08*j/floors));
-      addressPane(shade,design,j+count+band,i,flip);
+      const bays=(ELEVATIONS[style][0].length-1)*(simpleBrick?.5:1);
+      addressPane(shade,design,j+count+band,i,flip,0,W/bays,height);
       a.face(u,0,base+j*height,W,count*height,shade,t);
       if(j===0&&front&&design.near&&style!==2&&style!==7)
         windowReveal(a,u,base,W,height,style,shade,tex,band,count,flip);

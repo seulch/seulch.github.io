@@ -1,3 +1,4 @@
+import {suiteGLSL} from './office-interiors.js';
 import {reflectedBlockGLSL} from './window-cast.js';
 import {rainSkyGLSL} from './sky-state.js';
 import {displayGLSL,spillGLSL} from './shopfront-light.js';
@@ -125,6 +126,7 @@ const blockVS=`
   varying vec3 tint;
   flat varying vec2 lotAxis;
   flat varying vec3 suiteSeed;
+  flat varying vec2 pitch;
   const vec4 apertures[8]=vec4[8](${elevationBays});
   flat varying vec4 bay;
 `+vertex.replace('coord=uv;',`
@@ -132,10 +134,13 @@ const blockVS=`
   ${signalVertex}
   vec2 plate=floor(vec2(uv.x,1.-uv.y)*vec2(2048./416.,2048./208.));
   bay=apertures[int(clamp(plate.x+2.*plate.y,0.,7.))];
-  suiteSeed=floor(color);
+  suiteSeed=floor(color);pitch=vec2(0.);
   float angle=bearing*3.14159265;
   if(plate.x<2.&&plate.y<4.&&suiteSeed.r>0.){
     tint=fract(color);
+    pitch=floor(suiteSeed.zy/vec2(512.,128.));
+    suiteSeed.zy-=pitch*vec2(512.,128.);
+    pitch*=1./32.;
     float turn=floor(suiteSeed.z/128.);
     suiteSeed.z-=128.*turn;
     // Exact 15, 45 and 75 degree bay normals avoid derivative shimmer.
@@ -148,10 +153,12 @@ const blockFS=common+skylineGLSL+`
   varying vec3 tint;
   flat varying vec2 lotAxis;
   flat varying vec3 suiteSeed;
+  flat varying vec2 pitch;
   flat varying vec4 bay;
   uniform sampler2D atlas,sunrise,noon,edgeAtlas,hotelAtlas;
   uniform samplerCube streetProbe;
   ${displayGLSL}
+  ${suiteGLSL}
   ${reflectedBlockGLSL}
   uniform vec3 probeOrigin;
   vec3 skyInGlass(vec3 ray,vec2 uv,float mip){
@@ -176,7 +183,8 @@ const blockFS=common+skylineGLSL+`
   void main(){
     vec3 V=cameraPosition-wp;
     float d=length(V);V/=d;
-    vec3 N=normalize(cross(dFdx(wp),dFdy(wp)));
+    vec3 wallDx=dFdx(wp),wallDy=dFdy(wp);
+    vec3 N=normalize(cross(wallDx,wallDy));
     if(suiteSeed.r<-.5){
       // The inset reflector and the rows of diodes resolve only near the
       // stop line. Blend to their mean as the pitch drops below a pixel.
@@ -246,7 +254,8 @@ const blockFS=common+skylineGLSL+`
     // stable at the boundaries of two unrelated rooms and on long approaches.
     bool upper=px.y<832.&&px.x<832.;
     vec2 rooms=coord,cell=vec2(0.),suite=vec2(.5),moduleUV=vec2(0.);
-    float glassMask=0.,valance=0.,occupied=0.,warm=0.,coating=0.,business=0.,finishId=0.;
+    vec2 tenant=vec2(.5),roomSize=vec2(1.),start=vec2(.5),metrics=vec2(1.);
+    float storey=1.,glassMask=0.,valance=0.,occupied=0.,warm=0.,coating=0.,business=0.,finishId=0.;
     vec2 ux=dFdx(coord),uy=dFdy(coord);
     if(upper){
       // Nearby pixels can be millimetres apart over kilometre-scale world
@@ -270,13 +279,21 @@ const blockFS=common+skylineGLSL+`
       float floorId=suiteSeed.y-address.y;
       float building=suiteSeed.x;
       vec2 level=hash2(vec2(building*.031,floorId+20.47));
+      storey=floorId;
       float style=page.x+page.y*2.;
       float privateRoom=step(5.5,style)+float(style==2.);
       business=1.-privateRoom;
       finishId=mod(building,7.);
       float size=mix(2.+floor(3.*level.x),1.,privateRoom);
       vec2 lease=hash2(vec2(floor((lane+level.y*size)/size)+building*.087,floorId));
+      tenant=lease;
       suite=hash2(vec2(lane+building*.731,floorId+building*.0123));
+      metrics=pitch;
+      float col=mod(lane+floor(level.y*size),size);
+      float frac=mix(f.x,1.-f.x,mod(suiteSeed.z,2.));
+      float top=max(.02,bay.z-.064);
+      start=metrics*vec2(col+frac,f.y-top);
+      roomSize=metrics*vec2(size,.995-top);
       float late=smoothstep(21.,27.,hour<8.?hour+24.:hour);
       // An occupied floor has a recognizable colour temperature and
       // opening hours. Cleaning shifts leave a small minority on overnight.
@@ -454,6 +471,19 @@ const blockFS=common+skylineGLSL+`
         strip*=smoothstep(.55,.67,suite.x)*occupied*(1.-valance)*inset*(1.-smoothstep(52.,97.,d));
         room+=lightColour*strip*(.84-.57*day);
       }
+      float facing=clamp(dot(V,N),0.,1.);
+      float range=lodDistance<224.?53.:lodDistance<300.?88.:119.;
+      float resolved=roomDepth*step(.1,pitch.x)*(1.-porch)*(1.-smoothstep(range*.55,range,d));
+      resolved*=smoothstep(.115,.41,facing);
+      if(resolved>0.&&glassMask>0.&&mirrorPass<.5){
+        float pixel=clamp(.5*(length(wallDx)+length(wallDy)),.002,.34);
+        vec3 ray=vec3(-dot(V.xz,vec2(N.z,-N.x)),V.y,facing);
+        vec3 inside=insideSuite(start,roomSize,ray,pixel,tenant,storey,business,lightColour,occupied);
+        vec3 drape=blind*(.092+.54*day+1.05*occupied);
+        float hem=1.-.48*roomBar(valance-.5,.28,.24);
+        inside=mix(inside,drape*hem,.93*valance);
+        room=mix(room,inside*inset,resolved);
+      }else resolved=0.;
       vec3 view=mix(room,base*(.21+1.64*occupied+.52*day),porch);
       // Some facades have silver low-E glass, others bronze or sea green.
       // Small changes to each pane normal break up continuous reflections.
@@ -500,6 +530,18 @@ const blockFS=common+skylineGLSL+`
       float spillY=max(0.,cell.y-1.);
       masonry+=lightColour*(1.-day)*occupied*(.018+.032*lamps)*(1.-smoothstep(.0,.143,spillY))*step(1.,cell.y)*inset;
       view+=glazing(N,V,d,.58+micro*1.2)*(.24+.29*spec+.36*day)*(1.-.57*lamps*occupied)*(1.-.82*porch);
+      if(resolved>.0){
+        // Narrow glazing bars stay in front of both the room and reflection.
+        float divisions=clamp(floor(metrics.x*bay.y*.73+.73),1.,4.);
+        float seam=abs(fract(cell.x*divisions+.5)-.5)*metrics.x*bay.y/divisions;
+        float frame=min(seam,min(cell.y,1.-cell.y)*metrics.y*(bay.w-bay.z));
+        float aa=clamp(length(vec2(wallDx.y,wallDy.y))*.58,.005,.13);
+        float rail=roomBar(frame,.026,aa);
+        float bead=roomBar(frame-.028,.008,aa);
+        float dim=1.-smoothstep(.02,.117,aa);
+        vec3 metal=vec3(.018,.024,.031)*(.163+.61*day)+vec3(.029,.035,.038)*bead*(.37+day);
+        view=mix(view,metal,rail*resolved*dim*.96);
+      }
       c=mix(masonry,view,glassMask);
     }else if(px.y>1505.&&px.y<1636.&&px.x>256.&&px.x<512.){
       c=base*(.26+.46*day+smoothstep(.04,.66,high)*(1.62-.51*day));

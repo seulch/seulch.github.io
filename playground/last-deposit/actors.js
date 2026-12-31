@@ -312,15 +312,15 @@ function clothing(model, role, index,face,look=null) {
       float skinValue=dot(diffuseColor.rgb,vec3(.299,.587,.114));
       diffuseColor.rgb*=1.+faceSkin*.19*(skinValue-.42);
       float eyeMask=0.,wetLip=0.;
-      float glint=0.;
-      float surfaceDetail=0.;
+      float glint=0.,lidRelief=0.;
+      float surfaceDetail=0.,coveredEar=0.;
       float strands=0.;
       if(y>1.476) {
         float back=1.-step(-.024,p.z);
         vec2 panelXY=vec2(p.x*(1.-2.*back),y-1.638);
         vec2 sheetUV=panelXY/.312+.5;
         vec3 facePigment;
-        if(back<.5)facePigment=portraitFront(p,sheetUV,eyeMask,glint,wetLip);
+        if(back<.5)facePigment=portraitFront(p,sheetUV,eyeMask,glint,wetLip,lidRelief);
         else facePigment=texture2D(haircutMap,(sheetUV+portrait.xy)/vec2(3.,2.)).rgb;
         float sideArea=smoothstep(.024,.06,abs(p.x))*(1.-smoothstep(.018,.08,abs(p.z+.022)));
         vec2 profileUV=(vec2(p.z,y-1.638)/.312+.5+portrait.xy)/vec2(3.,2.);
@@ -330,9 +330,18 @@ function clothing(model, role, index,face,look=null) {
           // The front scan contains a visible ear that is covered by the
           // side-swept hair in profile. Keep that lock continuous instead
           // of projecting the ear onto hair and stretching it over the jaw.
-          float line=.018+clamp((y-1.588)*.368,-.02,.042);
-          float curtain=smoothstep(.044,.070,abs(p.x))*(1.-smoothstep(line-.006,line+.009,p.z));
+          float line=.023+clamp((y-1.588)*.426,-.021,.046);
+          // The lock on her right temple sweeps past the ear towards the
+          // chin. Do not let the cheek print project through the part.
+          float overEar=smoothstep(.051,.073,p.x)*smoothstep(1.543,1.584,y)*
+            (1.-smoothstep(1.619,1.669,y));
+          line+=overEar*(.015+.0027*sin(y*93.));
+          float curtain=smoothstep(.038,.067,abs(p.x))*(1.-smoothstep(line-.011,line+.007,p.z));
+          float swept=overEar*(1.-smoothstep(line-.003,line+.003,p.z));
+          curtain=max(curtain,swept);
+          coveredEar=swept;
           vec2 wave=vec2(p.z*.71-.006+.023*(y-1.643),y-1.638);
+          wave.x-=overEar*.009;
           vec3 temple=texture2D(profileMap,((wave/.312+.5)+portrait.xy)/vec2(3.,2.)).rgb;
           facePigment=mix(facePigment,temple,curtain);
           sideArea=max(sideArea,curtain);
@@ -428,7 +437,7 @@ function clothing(model, role, index,face,look=null) {
         diffuseColor.rgb=mix(diffuseColor.rgb,tinted,useMap*.945);
         worn=sqrt(dot(rgb,vec3(.2126,.7152,.0722)))*useMap;
       }
-      float occlusion=clamp(cavity,.0,1.);
+      float occlusion=mix(clamp(cavity,.0,1.),.93,coveredEar);
       // The inside panel on Mina's scan is in full shadow in the bind
       // pose. Bring its knit around the elbow when she raises an arm.
       if(fabric.z<.83&&sleeve>.22&&y>.803&&y<1.322){
@@ -446,9 +455,9 @@ function clothing(model, role, index,face,look=null) {
       float skyFacing=smoothstep(-.23,.74,restNormal.y);
       float wetHide=rainFilm*leather*(.36+.64*skyFacing);
       // A single projection stretches drops into lines over the shoulder.
-      // Cross-fade front, flank and top on leather. Other roles only need pores.
+      // Cross-fade front, flank and top so both hide and pores follow the contour.
       vec3 grain=texture2D(grainMap,p.xy*4.85).rgb;
-      if(insignia==1.&&y>.895&&y<1.55){
+      if((insignia==1.&&y>.895&&y<1.55)||(y>1.41&&faceSkin>.02)){
         vec3 sides=restNormal*restNormal;
         sides*=sides;
         sides/=max(.001,sides.x+sides.y+sides.z);
@@ -474,13 +483,18 @@ function clothing(model, role, index,face,look=null) {
         float soft=max(pinna,blush);
         // A wider, softer sheen on the forehead and cheekbones, stronger
         // at the nose. Keep the grain anchored to skin as the head turns.
+        // Soft falloff at the temples and beneath the jaw. The original
+        // projection is front-lit and its fill flattens these planes.
+        float temple=smoothstep(.038,.071,abs(p.x))*smoothstep(1.548,1.623,y);
+        float chin=1.-smoothstep(1.492,1.539,y);
+        diffuseColor.rgb*=1.-complexion*max(.16*temple,.20*chin);
         float midline=1.-smoothstep(.009,.028,abs(p.x-mouth.x));
         float forehead=smoothstep(.006,.026,under.y)*(1.-smoothstep(.046,.07,under.y));
         float bridge=midline*smoothstep(-.061,-.04,under.y)*(1.-smoothstep(.003,.035,under.y));
         sebum=complexion*frontFace*max(max(bridge,.63*forehead),.55*blush);
         if(y>1.504&&p.z>.016){
-          vec2 variation=texture2D(grainMap,vec2(p.x+.6*p.z,y)*1.19).rg-.5;
-          diffuseColor.rgb*=1.+complexion*(.067*variation.x+.048*variation.y);
+          vec2 variation=texture2D(grainMap,vec2(p.x-.62*smoothstep(.009,.058,abs(p.x))*sign(p.x)*p.z,y)*1.19).rg-.5;
+          diffuseColor.rgb*=1.+complexion*(.086*variation.x+.069*variation.y);
           pores+=.23*variation.y*complexion;
         }
         vec3 tint=mix(vec3(.958,.941,.936),vec3(1.006,.814,.774),soft);
@@ -489,7 +503,7 @@ function clothing(model, role, index,face,look=null) {
           (1.-smoothstep(1.554,1.599,y))*(1.-wetLip)*(1.-smoothstep(.048,.07,abs(p.x))):0.;
         diffuseColor.rgb*=1.-complexion*stubble*(.07+.23*smoothstep(.19,.41,pores));
       }
-      diffuseColor.rgb*=1.+.125*leatherNoise*leather-.28*wetHide-.18*droplets+.044*pores;
+      diffuseColor.rgb*=1.+.125*leatherNoise*leather-.28*wetHide-.18*droplets+.079*pores;
       // Chin and collar both cut off light falling onto the throat.
       float shade=neckMask*faceSkin*(1.-smoothstep(1.48,1.561,y));
       float throat=shade*smoothstep(1.37,1.462,y);
@@ -509,8 +523,8 @@ function clothing(model, role, index,face,look=null) {
       float orbit=(1.-smoothstep(.85,1.79,length(dome*vec2(.76,1.04))))*smoothstep(.027,.063,p.z);
       occlusion=mix(occlusion,.935,smoothstep(.11,.84,orbit)*.83);
       float cornealDome=max(0.,1.-dot(dome,dome))*eyeMask;
-      float fibreHeight=.052*cornealDome+relief*cloth*(1.-throat)*(1.-smoothstep(1.412,1.523,y))*(insignia==1.?.32:1.)
-        +.72*worn + lightness*faceSkin*.032+surfaceDetail+.018*pores
+      float fibreHeight=lidRelief+.047*cornealDome+relief*cloth*(1.-throat)*(1.-smoothstep(1.412,1.523,y))*(insignia==1.?.32:1.)
+        +.72*worn + lightness*faceSkin*.032+surfaceDetail+.029*pores
         +.034*leather*leatherNoise+.149*droplets;
     `).replace('#include <roughnessmap_fragment>',`
       #include <roughnessmap_fragment>
@@ -533,10 +547,21 @@ function clothing(model, role, index,face,look=null) {
       vec3 toEye=normalize(vViewPosition);
       float edge=1.-clamp(dot(normal,toEye),0.,1.);
       float sheen=edge*edge*edge;
+      // Break up the broad plastic highlight of the scalp under the
+      // groom. Black hair reflects less fill perpendicular to its fibres.
+      float roots=hair*smoothstep(1.566,1.689,y);
       outgoingLight*=1.-(.22+.12*rainFilm)*hair;
+      outgoingLight-=.23*roots*reflectedLight.indirectSpecular;
       vec3 skinBounce=diffuseColor.rgb*vec3(.118,.044,.026)*complexion*edge;
-      // Compress the last fraction of sun glare on skin without dimming the
-      // cornea, highlights on wet hair, or lights reflected on the jacket.
+      // Incidence-dependent skin sheen. Diffuse skin retains colour in
+      // bright sky fill while the oilier nose and lips keep a highlight.
+      if(complexion>.001&&y>1.41){
+        vec3 sheenLight=reflectedLight.indirectSpecular+reflectedLight.directSpecular;
+        float dry=complexion*(1.-.59*sebum)*(1.-wetLip);
+        outgoingLight-=sheenLight*dry*(.51-.25*sheen);
+        float sunlit=smoothstep(.32,.98,outgoingLight.r);
+        outgoingLight*=1.-dry*(.044+.138*sunlit);
+      }
       float skinPeak=max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
       outgoingLight/=1.+.44*max(0.,skinPeak-.34)*complexion;
       // Use the same scene-linear frontage reflection as parked cars. A
@@ -548,7 +573,7 @@ function clothing(model, role, index,face,look=null) {
         reflection/=1.+max(0.,max(reflection.r,max(reflection.g,reflection.b))-.27)*.81;
         float intensity=leather*(.048+.148*wetHide+.37*sheen+.17*droplets)
           +hair*(.034+.135*sheen);
-        outgoingLight+=reflection*(rainFilm*intensity+(.091+.089*sheen)*eyeMask);
+        outgoingLight+=reflection*(rainFilm*intensity+(.056+.068*sheen)*eyeMask);
       }
       outgoingLight+=vec3(.79,.89,1.)*(glint+.033*droplets);
       outgoingLight=(outgoingLight+skinBounce)*mix(.28,1.02,pow(occlusion,1.34))*mix(.53,1.,heightAO);
